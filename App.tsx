@@ -1,4 +1,5 @@
 import 'react-native-url-polyfill/auto';
+import { useCarPlay } from './src/hooks/useCarPlay';
 import { startConnectivity,useConnectivity } from './src/state/connectivity';
 import { loadRecommendationFeedback,useRecommendationFeedback } from './src/state/recommendationFeedback';
 import { refreshSuggestionPreferences } from './src/state/recomendacoes';
@@ -128,6 +129,7 @@ definirEmSegundoPlano(() => AppState.currentState === 'background');
 registarAntesDeSair(() => usePlayer.getState().close());
 
 export default function App() {
+  useCarPlay();
   // O acento segue a capa a tocar quando esse modo esta escolhido. Aqui em
   // cima porque a App e a raiz das duas plataformas -- um so sitio a ligar.
   useAcompanharCapa();

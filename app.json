@@ -16,7 +16,7 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.joao.duotone",
+      "bundleIdentifier": "com.tyrobertson.duotone",
       "infoPlist": {
         "LSApplicationQueriesSchemes": [
           "spotify"
@@ -40,6 +40,9 @@
             "UIApplicationShortcutItemIconSymbolName": "shuffle"
           }
         ]
+      },
+      "entitlements": {
+        "com.apple.developer.carplay-audio": true
       }
     },
     "android": {
@@ -69,7 +72,8 @@
         "expo-build-properties",
         {
           "ios": {
-            "deploymentTarget": "16.4"
+            "deploymentTarget": "16.4",
+            "enableSceneSupport": true
           }
         }
       ],
@@ -85,7 +89,8 @@
       ],
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "./plugins/carplay-audio"
     ]
   }
 }
