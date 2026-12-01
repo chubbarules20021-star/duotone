@@ -19,6 +19,17 @@
     },
     "production": {
       "autoIncrement": true
+    },
+    "carplay-wax": {
+      "distribution": "internal",
+      "autoIncrement": false,
+      "ios": {
+        "image": "latest",
+        "withoutCredentials": true,
+        "simulator": false,
+        "buildConfiguration": "Release",
+        "config": "carplay-wax.yml"
+      }
     }
   },
   "submit": {

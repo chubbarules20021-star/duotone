@@ -1,0 +1,32 @@
+build:
+  name: Experimental unsigned CarPlay device IPA
+  steps:
+    - eas/checkout
+    - run:
+        name: Install JavaScript dependencies
+        command: npm install --no-audit --no-fund
+    - run:
+        name: Generate iOS project
+        command: npx expo prebuild --platform ios --clean --no-install
+    - run:
+        name: Install CocoaPods
+        command: cd ios && pod install
+    - run:
+        name: Compile device app without signing
+        command: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$workspace"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/ios/build-carplay" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$(find ios/build-carplay/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          mkdir -p ios/wax-output/Payload
+          ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
+          cd ios/wax-output
+          ditto -c -k --keepParent Payload Duotone-CarPlay-unsigned.ipa
+    - eas/upload_artifact:
+        name: Upload unsigned device IPA for personal testing
+        inputs:
+          path: ios/wax-output/Duotone-CarPlay-unsigned.ipa
+          type: application-archive
