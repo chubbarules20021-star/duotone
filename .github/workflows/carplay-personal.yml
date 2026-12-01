@@ -1,8 +1,5 @@
 name: CarPlay personal test build
 on:
-  push:
-    branches: [carplay-audio-experiment]
-    paths: ['.github/workflows/carplay-personal.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +37,8 @@ jobs:
         env:
           CI: '1'
         run: npx expo prebuild --platform ios --no-install --clean
+      - name: Register CarPlay scene after Expo prebuild
+        run: python3 scripts/register-carplay-scene.py
       - name: Check generated scene configuration
         run: |
           python3 - <<'PY'

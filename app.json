@@ -89,8 +89,7 @@
       ],
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser",
-      "./plugins/carplay-audio"
+      "expo-web-browser"
     ]
   }
 }

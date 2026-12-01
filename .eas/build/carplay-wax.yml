@@ -9,6 +9,9 @@ build:
         name: Generate iOS project
         command: npx expo prebuild --platform ios --clean --no-install
     - run:
+        name: Register CarPlay scene after Expo prebuild
+        command: python3 scripts/register-carplay-scene.py
+    - run:
         name: Install CocoaPods
         command: cd ios && pod install
     - run:
