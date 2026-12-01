@@ -1,0 +1,87 @@
+name: CarPlay personal test build
+on:
+  push:
+    branches: [carplay-audio-experiment]
+    paths: ['.github/workflows/carplay-personal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/carplay-audio-experiment'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install dependencies and update local lockfile
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Prepare authorised app configuration
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -n "$ENV_FILE" ]; then
+            umask 077
+            printf '%s' "$ENV_FILE" > .env
+          else
+            echo "::warning::No ENV_FILE supplied. This run is a compile check only; sign-in and music services will not be configured."
+          fi
+      - name: Generate iOS project
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform ios --no-install --clean
+      - name: Check generated scene configuration
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          with open("ios/Duotone/Info.plist", "rb") as f:
+              p = plistlib.load(f)
+          roles = p["UIApplicationSceneManifest"]["UISceneConfigurations"]
+          assert "UIWindowSceneSessionRoleApplication" in roles
+          assert "CPTemplateApplicationSceneSessionRoleApplication" in roles
+          print("Phone and CarPlay scene entries found")
+          PY
+      - name: Install pods
+        run: cd ios && pod install
+      - name: Compile unsigned device app
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace ios/Duotone.xcworkspace -scheme Duotone -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$PWD/build/Duotone.xcarchive" archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package encrypted personal artifact
+        id: package
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+          ARTIFACT_PASSWORD: ${{ secrets.CARPLAY_ARTIFACT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ENV_FILE" ] || [ -z "$ARTIFACT_PASSWORD" ]; then
+            echo "::notice::Compile check complete; no public IPA is uploaded. Set the authorised ENV_FILE and a strong CARPLAY_ARTIFACT_PASSWORD to enable a private encrypted package."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#ARTIFACT_PASSWORD}" -lt 20 ]; then
+            echo "::error::Use a unique random password of at least 20 characters."
+            exit 1
+          fi
+          mkdir -p Payload
+          ditto build/Duotone.xcarchive/Products/Applications/Duotone.app Payload/Duotone.app
+          ditto -c -k --keepParent Payload Duotone-CarPlay-unsigned.ipa
+          if ! command -v 7zz >/dev/null 2>&1; then brew install sevenzip; fi
+          7zz a -t7z -mhe=on -p"$ARTIFACT_PASSWORD" Duotone-CarPlay-private.7z Duotone-CarPlay-unsigned.ipa
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.package.outputs.ready == 'true'
+        with:
+          name: Duotone-CarPlay-personal-encrypted
+          path: Duotone-CarPlay-private.7z
+          retention-days: 1
