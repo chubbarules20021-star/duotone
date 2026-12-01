@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/carplay-audio-experiment'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,7 @@ jobs:
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: '26.2'
       - name: Install dependencies and update local lockfile
         run: npm install --no-audit --no-fund
       - name: Typecheck
