@@ -1,3 +1,4 @@
+import { cachedAlbumArtwork } from './albumArtwork';
 import { supabase } from '../lib/supabase';
 import { idDaConta } from '../lib/idDaConta';
 import { trackKey, upsertTrack, upsertTracks } from './library';
@@ -423,7 +424,7 @@ export async function getPlaylistTracks(
       artworkUrl: row.tracks.artwork_url,
       durationSeconds: row.tracks.duration_seconds,
       position: row.position,
-    }));
+    })).map(cachedAlbumArtwork);
 }
 
 async function nextPosition(playlistId: string): Promise<number> {
