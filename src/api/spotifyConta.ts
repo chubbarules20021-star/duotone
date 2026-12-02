@@ -121,12 +121,12 @@ export async function abrirBibliotecaDoSpotify(): Promise<BibliotecaDoSpotify> {
   const ler = async (lista: ListaDoSpotify) => {
     const { ler: quantas, cortada } = quantasLer(lista.total);
     const gostadasDaConta = lista.id === 'gostadas';
-    const passo = gostadasDaConta ? 50 : 100;
+    const passo = 50;
     const linhas: LinhaDaPlaylist[] = [];
     for (let offset = 0; offset < quantas; offset += passo) {
       const caminho = gostadasDaConta
         ? `/me/tracks?limit=50&offset=${offset}`
-        : `/playlists/${encodeURIComponent(lista.id)}/tracks?limit=100&offset=${offset}`;
+        : `/playlists/${encodeURIComponent(lista.id)}/items?limit=50&offset=${offset}`;
       const d = await lerDoSpotify(caminho, token);
       linhas.push(...linhasDosItens(d?.items));
       if (!d?.next) break;
