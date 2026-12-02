@@ -654,7 +654,7 @@ export function SettingsScreen({ navigation }: Props) {
         {Platform.OS === 'ios' && <Grupo titulo="Software Update" rodape="Compatible updates download automatically on launch and apply the next time you open Duotone.">
           <Linha icone="refresh-outline" rotulo="Check for Updates" valor={checkingUpdate ? 'Checking…' : updateState.isUpdatePending ? 'Ready to install' : null} chevron aoTocar={() => { void checkForAppUpdate(); }} />
           <Linha icone="information-circle-outline" rotulo="Update channel" valor={Updates.channel || 'Not enabled'} />
-          <Linha icone="checkmark-circle-outline" rotulo="OTA revision" valor={Updates.isEmbeddedLaunch ? 'V5 embedded' : 'Midnight Plus 2 – HD artwork'} />
+          <Linha icone="checkmark-circle-outline" rotulo="OTA revision" valor={Updates.isEmbeddedLaunch ? 'CarPlay V6' : 'CarPlay V6 OTA'} />
         </Grupo>}
         <Grupo titulo="Listening" rodape="Your private listening history and top songs.">
           <Linha icone="stats-chart-outline" rotulo="Listening statistics" chevron aoTocar={() => navigation.navigate('ListeningStats')} />
