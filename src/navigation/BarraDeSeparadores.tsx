@@ -7,7 +7,7 @@ import { Animated, InteractionManager, Pressable, StyleSheet, Text, View } from 
 import { StateIcon } from '../components/StateIcon';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { ESTADO, SEPARADOR_ACTIVO } from '../lib/movimento';
-import { publicarSeparadores } from '../state/doca';
+import { publicarSeparadores, useDoca } from '../state/doca';
 import { useNotifications } from '../state/notifications';
 import { useTheme } from '../state/theme';
 import { colors, ESCALA_MAXIMA } from '../theme';
@@ -232,6 +232,26 @@ export function IconesDosSeparadores({ state, navigation }: Pick<MaterialTopTabB
           </Pressable>
         );
       })}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Search"
+        onPress={() => {
+          const home = state.routes.find(route => route.name === 'Search');
+          if (!home) return;
+          const pilha = home.state as { key?: string; index?: number } | undefined;
+          if (pilha?.key && (pilha.index ?? 0) > 0) {
+            navigation.dispatch({ ...StackActions.popToTop(), target: pilha.key });
+          }
+          useDoca.setState({ pesquisaPedida: true });
+          if (state.routes[state.index]?.key !== home.key) navigation.navigate(home.name);
+        }}
+        style={styles.separador}
+      >
+        <SeparadorActivo activo={false} tamanho={TAMANHO}>
+          <Ionicons name="search-outline" size={TAMANHO} color={colors.textTertiary} />
+        </SeparadorActivo>
+        {rotulos ? <Text numberOfLines={1} style={[styles.nome, { color: colors.textTertiary }]}>Search</Text> : null}
+      </Pressable>
     </View>
   );
 }
