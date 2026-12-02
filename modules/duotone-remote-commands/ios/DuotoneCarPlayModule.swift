@@ -142,14 +142,24 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   private func coverShelf(_ rows: [[String: String]], title: String, action: String) -> CPListImageRowItem? {
-    let covers = Array(rows.filter { !($0["artwork"] ?? "").isEmpty && $0["token"] != nil }.prefix(4))
+    // The same track can appear in several feeds, but never twice within a shelf.
+    var seen = Set<String>()
+    let covers = Array(rows.filter {
+      guard $0["token"] != nil else { return false }
+      let key = ($0["title"] ?? "") + "|" + ($0["detail"] ?? "")
+      return seen.insert(key).inserted
+    }.prefix(max(1, min(4, CPMaximumNumberOfGridImages))))
     guard !covers.isEmpty else { return nil }
     let placeholder = tileImage(symbol: "music.note", color: UIColor(red: 0.28, green: 0.22, blue: 0.46, alpha: 1))
     var images = covers.map { _ in placeholder }
     let shelf: CPListImageRowItem
+    let useCards = ["daily", "playlists"].contains(action)
     if #available(iOS 26.0, *) {
-      let titles = covers.map { $0["title"] ?? "Music" }
-      shelf = CPListImageRowItem(text: title, images: images, imageTitles: titles)
+      if useCards {
+        shelf = CPListImageRowItem(text: title, cardElements: makeCards(covers, images: images, action: action), allowsMultipleLines: false)
+      } else {
+        shelf = CPListImageRowItem(text: title, elements: makeRows(covers, images: images), allowsMultipleLines: false)
+      }
     } else {
       shelf = CPListImageRowItem(text: title, images: images)
     }
@@ -172,10 +182,31 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       loadArtwork(row["artwork"]) { [weak self, weak shelf] image in
         guard self?.connection == currentConnection, let shelf = shelf else { return }
         images[index] = image
-        shelf.update(images)
+        if #available(iOS 26.0, *) {
+          if useCards { shelf.elements = self?.makeCards(covers, images: images, action: action) ?? [] }
+          else { shelf.elements = self?.makeRows(covers, images: images) ?? [] }
+        } else {
+          shelf.update(images)
+        }
       }
     }
     return shelf
+  }
+
+  @available(iOS 26.0, *)
+  private func makeCards(_ rows: [[String: String]], images: [UIImage], action: String) -> [CPListImageRowItemCardElement] {
+    rows.enumerated().map { index, row in
+      CPListImageRowItemCardElement(image: images[index], showsImageFullHeight: false,
+        title: row["title"], subtitle: row["detail"],
+        tintColor: action == "daily" ? UIColor(red: 0.22, green: 0.16, blue: 0.38, alpha: 1) : UIColor(red: 0.12, green: 0.19, blue: 0.31, alpha: 1))
+    }
+  }
+
+  @available(iOS 26.0, *)
+  private func makeRows(_ rows: [[String: String]], images: [UIImage]) -> [CPListImageRowItemRowElement] {
+    rows.enumerated().map { index, row in
+      CPListImageRowItemRowElement(image: images[index], title: row["title"], subtitle: row["detail"])
+    }
   }
 
   private func tileImage(symbol: String, color: UIColor) -> UIImage {
@@ -189,6 +220,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       ctx.fill(CGRect(origin: .zero, size: size))
       if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0,1]) {
         ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 120, y: 120), options: [])
+      }
+      // Layer a restrained highlight over the indigo base for a consistent premium look.
+      let glow = [UIColor.white.withAlphaComponent(0.14).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+      if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glow, locations: [0,1]) {
+        ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 25, y: 15), startRadius: 0, endCenter: CGPoint(x: 25, y: 15), endRadius: 110, options: [])
       }
       let config = UIImage.SymbolConfiguration(pointSize: 48, weight: .semibold)
       if let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
@@ -206,10 +242,22 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func renderHome() {
     guard let home = homeTemplate else { return }
-    let order = ["recent", "daily", "heavy", "liked", "playlists"]
+    let order = ["recent", "playlists", "daily", "heavy", "liked"]
     let shelves = order.compactMap { homeShelves[$0] }
     let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem })]
-    home.updateSections(visual + homeSections)
+    // The system caps list content; keep navigation shortcuts reachable even with a short display.
+    let maxSections = max(1, CPListTemplate.maximumSectionCount)
+    let maxItems = max(1, CPListTemplate.maximumItemCount)
+    let merged = visual + homeSections
+    var remaining = maxItems
+    var bounded: [CPListSection] = []
+    for section in merged.prefix(maxSections) {
+      guard remaining > 0 else { break }
+      let items = Array(section.items.prefix(remaining))
+      if !items.isEmpty { bounded.append(CPListSection(items: items)) }
+      remaining -= items.count
+    }
+    home.updateSections(bounded)
   }
 
   private func refreshHome(attempt: Int = 0) {
