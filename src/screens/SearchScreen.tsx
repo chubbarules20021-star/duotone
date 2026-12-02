@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
+  TextInput,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,7 +32,7 @@ import { useMisturaDoDia } from '../state/misturaDoDia';
 import { capasDaFila, chaveDoRecente, recentesParaMostrar, type Recente } from '../lib/recentes';
 import { Toque } from '../components/Toque';
 import { Animated, useWindowDimensions } from 'react-native';
-import { useNavigation, useScrollToTop } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useScrollToTop } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { useDestinos } from '../navigation/destinos';
@@ -68,7 +69,7 @@ import {
   contextoDaPrateleira, contextoParaAnalytics, notaDaPrateleira, type DiscoveryContext,
 } from '../lib/contextoDaDescoberta';
 import { registar } from '../lib/eventos';
-import { useAlturaDosSeparadores } from '../state/doca';
+import { useAlturaDosSeparadores, useDoca } from '../state/doca';
 import { avisarErro } from '../lib/avisoDeRemocao';
 import { mensagemDeErro } from '../lib/mensagemDeErro';
 import { estadoDaPesquisa, FRASES_DA_PESQUISA } from '../lib/estadoDaPesquisa';
@@ -193,6 +194,18 @@ export function SearchScreen() {
   
   // Search focus state
   const [isFocused, setIsFocused] = useState(false);
+  const inputDaPesquisa = useRef<TextInput>(null);
+  const ecraEmFoco = useIsFocused();
+  const pesquisaPedida = useDoca(s => s.pesquisaPedida);
+  useEffect(() => {
+    if (!ecraEmFoco || !pesquisaPedida) return;
+    const timer = setTimeout(() => {
+      if (!inputDaPesquisa.current) return;
+      useDoca.setState({ pesquisaPedida: false });
+      inputDaPesquisa.current.focus();
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [ecraEmFoco, pesquisaPedida]);
 
   const hasFeedback=useRecommendationFeedback(s=>s.items.length>0);
   const recs = useRecomendacoes();
@@ -677,6 +690,7 @@ export function SearchScreen() {
           <View style={styles.linhaDaPesquisa}>
             <View style={{ flex: 1 }}>
               <Input
+                inputRef={inputDaPesquisa}
                 icon="search"
                 placeholder="Songs, artists, playlists…"
                 value={query}
