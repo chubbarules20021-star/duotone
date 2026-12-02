@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { ESPERAS_PARA_REPETIR_MS, candidatasDaCapaGrande, capaDeRecurso, faltaConfirmada } from '../lib/capaGrande';
+import { ESPERAS_PARA_REPETIR_MS, candidatasDaCapaGrande, capaDeRecurso, capasDoAlbum, faltaConfirmada } from '../lib/capaGrande';
 import { downloadsEmCurso, ouvirDownloads } from '../lib/youtubeCache';
 import type { Track } from '../types';
 
@@ -35,6 +35,9 @@ export function ouvirCapasGrandes(ouvir: () => void): () => void {
 }
 
 export function capaGrande(t: FaixaComCapa): string | null {
+  // Prefer real artwork even when the audio prefetch has already cached video thumbnails.
+  const album = capasDoAlbum(t).filter(u => !falhadas.has(u));
+  if (album.length) return album.find(u => prontas.has(u)) ?? album[album.length - 1];
   // A melhor que já cá está, pela ordem: a maior primeiro.
   for (const u of candidatasDaCapaGrande(t)) {
     if (!falhadas.has(u) && prontas.has(u)) return u;
@@ -141,7 +144,8 @@ function carregarAGrande(faixa: FaixaComCapa): void {
       if (ok) return;
       // Só se passa à seguinte se esta não existir; uma falha de rede tenta-se
       // outra vez mais tarde (e entretanto mostra-se a pequena).
-      if (await marcarCapaFalhada(url)) tentar(i + 1);
+      await marcarCapaFalhada(url);
+      tentar(i + 1);
     });
   };
   tentar(0);
@@ -150,6 +154,8 @@ function carregarAGrande(faixa: FaixaComCapa): void {
 export function preCarregarCapasGrandes(faixas: readonly FaixaComCapa[]): void {
   for (const faixa of faixas) {
     // Não esperar pelo erro da grande para começar a de recurso.
+    const album = capasDoAlbum(faixa);
+    if (album.length > 1) void carregar(album[album.length - 1]);
     const recurso = capaDeRecurso(faixa);
     if (recurso) void carregar(recurso);
     carregarAGrande(faixa);
