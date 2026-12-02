@@ -1,0 +1,27 @@
+# Entrar com a conta de teste (os secrets do CI).
+#
+# Desde o `6b4b38e8` (B0) o ecrã de entrar já não é um só elemento, e os campos
+# acham-se pelo nome; desde o `f48734d4` (B5/B6) o campo diz "Email or username" e
+# o "go" da password entra. Serve também ao iPhone pequeno, onde as posições não
+# serviam. Com uma build anterior (a cache do `e2f8e555`) usar as posições: o
+# toque fora para fechar o teclado (22 %) cai no "Create account".
+appId: com.joao.duotone
+---
+- takeScreenshot: 0000-ecra-de-entrar
+- runFlow:
+    when:
+      true: ${EMAIL && EMAIL.length > 0}
+    commands:
+      - tapOn: "Email or username"
+      - inputText: ${EMAIL}
+      - tapOn: "Password"
+      - inputText: ${PASSWORD}
+      - pressKey: Enter
+      # O iOS pode oferecer guardar a palavra-passe.
+      - tapOn:
+          text: "Not Now"
+          optional: true
+      - extendedWaitUntil:
+          visible: ".*Open your drawer.*|Home|Songs|Liked Songs|.*Skip.*"
+          timeout: 45000
+      - takeScreenshot: 0002-depois-de-entrar

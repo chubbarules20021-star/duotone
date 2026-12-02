@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FundoDaFolha } from './FundoDaFolha';
 import { CoracaoAnimado } from './CoracaoAnimado';
 import { useCoracaoAoCarregar } from '../hooks/useCoracaoAoCarregar';
-import { posicaoDoMenu } from '../lib/posicaoDoMenu';
+import { lugarComPrevia, posicaoDoMenu, RECUO_DA_PLACA } from '../lib/posicaoDoMenu';
 import { useTheme } from '../state/theme';
 import { Toque } from './Toque';
 import { hapticSelection } from '../lib/haptics';
@@ -15,7 +15,10 @@ import { useReducedMotion } from '../hooks/useReducedMotion';
 import { ESTADO } from '../lib/movimento';
 import { colors, radii, spacing, type } from '../theme';
 import type { PlayerAction } from './PlayerActionsSheet';
+import { DesfocadoQueEntra } from './DesfocadoQueEntra';
 import { DentroDeUmModal } from './dentroDeUmModal';
+import { levarPrevia, type PreviaDoMenu } from '../state/previaDoMenu';
+import { pedirFluidez } from '../state/fluidez';
 
 export type Ancora = { x: number; y: number; width: number; height: number };
 
@@ -94,13 +97,18 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
   const reduzido = useReducedMotion();
   const entrada = React.useRef(new Animated.Value(0)).current;
   const mostrar = visivel && !!ancora;
-  const mostrarRef = React.useRef(mostrar);
-  mostrarRef.current = mostrar;
+  const mostrarRef = React.useRef(false);
   // Os pais limpam a âncora e as ações ao fechar. Conservar a última escolha
   // mantém o mesmo Modal visível até acabar a saída; sem isto, o onDismiss
   // podia chegar antes de se registar a ação que abre o seletor de imagens.
+  // Segurar e levantar (25/11, item 2 do plano): a cópia de quem se segurou,
+  // deixada mesmo antes de este menu abrir (`state/previaDoMenu.ts`). Lê-se ao abrir.
+  const previa = React.useRef<PreviaDoMenu | null>(null);
+  const abriuAgora = mostrar && !mostrarRef.current;
+  if (abriuAgora) previa.current = levarPrevia();
   const apresentacao = React.useRef({ ancora, accoes, titulo, faixa, atalhos, aviso });
   if (mostrar) apresentacao.current = { ancora, accoes, titulo, faixa, atalhos, aviso };
+  mostrarRef.current = mostrar;
   const insets = useSafeAreaInsets();
   // O `Modal` só desmonta quando a saída acaba: fechá-lo no toque cortava a
   // animação a meio e o menu desaparecia de um fotograma para o outro.
@@ -126,6 +134,9 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
       fechoPendente.current = false;
       setMontado(true);
       if (reduzido) { entrada.setValue(1); return; }
+      // A 120 Hz (28/11, A3 da análise do iPhone): sem isto a entrada, e o
+      // "segurar e levantar" preso a ela, corriam a 60.
+      pedirFluidez(500);
       const mola = Animated.spring(entrada, { toValue: 1, ...ESTADO, useNativeDriver: true });
       mola.start();
       return () => mola.stop();
@@ -148,6 +159,7 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
       setMontado(false);
     };
     if (reduzido) { entrada.setValue(0); desmontar(); return; }
+    pedirFluidez(300);
     const saida = Animated.timing(entrada, { toValue: 0, duration: 130, useNativeDriver: true });
     saida.start(desmontar);
     return () => { ativo = false; saida.stop(); };
@@ -169,7 +181,9 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
     notificationDismiss();
     avisarFechado();
   };
-  const ancoraVisivel = apresentacao.current.ancora;
+  // Com a cópia levantada, o menu ancora-se à linha (por baixo ou por cima dela), e não ao dedo.
+  const previaVisivel = previa.current;
+  const ancoraVisivel = previaVisivel ? { x: previaVisivel.ret.x, y: previaVisivel.ret.y, width: previaVisivel.ret.width, height: previaVisivel.ret.height } : apresentacao.current.ancora;
   const accoesVisiveis = apresentacao.current.accoes;
   const tituloVisivel = apresentacao.current.titulo;
   const faixaVisivel = apresentacao.current.faixa ?? null;
@@ -189,8 +203,17 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
     + spacing.sm * 2;
   // Dentro da zona segura (16/10, I1): sem lugar em baixo, subia até 12 pt do
   // topo -- por baixo da ilha. Mais alto do que ela, rola por dentro.
-  const { topo, altura } = posicaoDoMenu(ancoraVisivel, alturaEstimada, { altura: height, topo: insets.top, fundo: insets.bottom }, MARGEM);
+  const posicao = posicaoDoMenu(ancoraVisivel, alturaEstimada, { altura: height, topo: insets.top, fundo: insets.bottom }, MARGEM);
+  // Com a linha levantada (26/11, o João: "o menu nunca deve ficar por cima da
+  // música"): o menu vai por baixo dela, ou por cima; se não couber em nenhum dos
+  // lados, a linha sobe (`desvioDaPrevia`) até o menu caber por baixo.
+  const { topo, altura, desvioDaPrevia } = previaVisivel
+    ? lugarComPrevia(previaVisivel.ret, alturaEstimada, { altura: height, topo: insets.top, fundo: insets.bottom }, MARGEM)
+    : { ...posicao, desvioDaPrevia: 0 };
   const rola = altura < alturaEstimada;
+  // Por cima da linha levantada, o menu prende-se pelo fundo: se a estimativa da
+  // altura falhar para cima, cresce para cima e não para cima da música.
+  const porCimaDaPrevia = !!previaVisivel && topo + altura <= previaVisivel.ret.y + desvioDaPrevia;
   const largura = faixaVisivel ? LARGURA_DA_FAIXA : LARGURA;
   const esquerda = Math.min(
     Math.max(MARGEM, ancoraVisivel.x + ancoraVisivel.width - largura),
@@ -202,13 +225,43 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
       {/* Tocar fora fecha. Ocupa o ecrã todo de propósito: um menu aberto tem
           de se poder dispensar sem se acertar em nada. */}
       <Pressable disabled={!mostrar} style={StyleSheet.absoluteFill} onPress={aoFechar} accessibilityLabel="Close menu">
+        {/* Com a cópia levantada, o resto do ecrã desfoca (a maquete: "o resto desfoca e escurece").
+            O desfocado cresce pela intensidade, fora do véu que desvanece (B4 da análise de 28/11):
+            um desfocado debaixo de uma opacidade a mexer pisca ou some. */}
+        {previaVisivel ? <DesfocadoQueEntra aceso={mostrar} intensidade={24} ms={mostrar ? 260 : 130} /> : null}
         <Animated.View style={[StyleSheet.absoluteFill, styles.veu, { opacity: entrada }]} />
       </Pressable>
+      {previaVisivel ? (
+        // A linha levantada: a mesma, no mesmo sítio, a crescer (3 % as linhas, 4,5 % os cartões) com sombra
+        // e o fundo das superfícies altas. Presa à entrada do menu: sai com ele.
+        // Uma linha (com placa) entra uns pontos dos lados e ganha os cantos
+        // redondos: vê-se que se levantou a barra da música (26/11). A sombra fica
+        // por fora, o recorte por dentro (no iOS o recorte cortava a sombra).
+        <Animated.View pointerEvents="none" style={[styles.previa, previaVisivel.semFundo && styles.previaSemFundo, {
+          left: previaVisivel.ret.x + (previaVisivel.semFundo ? 0 : RECUO_DA_PLACA),
+          top: previaVisivel.ret.y,
+          width: previaVisivel.ret.width - (previaVisivel.semFundo ? 0 : 2 * RECUO_DA_PLACA),
+          height: previaVisivel.ret.height,
+          transform: [
+            { translateY: entrada.interpolate({ inputRange: [0, 1], outputRange: [0, desvioDaPrevia] }) },
+            { scale: entrada.interpolate({ inputRange: [0, 1], outputRange: [1, previaVisivel.semFundo ? 1.045 : 1.03] }) },
+          ],
+          shadowOpacity: entrada.interpolate({ inputRange: [0, 1], outputRange: [0, 0.6] }),
+        }]}>
+          {previaVisivel.semFundo ? previaVisivel.conteudo : (
+            <View style={styles.recorteDaPlaca}>
+              <View style={{ position: 'absolute', top: 0, left: -RECUO_DA_PLACA, width: previaVisivel.ret.width, height: previaVisivel.ret.height }}>
+                {previaVisivel.conteudo}
+              </View>
+            </View>
+          )}
+        </Animated.View>
+      ) : null}
       <Animated.View
         pointerEvents={mostrar ? 'auto' : 'none'}
         style={[
           styles.menu,
-          { top: topo, left: esquerda, width: largura },
+          porCimaDaPrevia ? { bottom: height - (topo + altura), left: esquerda, width: largura } : { top: topo, left: esquerda, width: largura },
           rola && { height: altura },
           {
             opacity: entrada,
@@ -295,6 +348,13 @@ export function MenuFlutuante({ visivel, ancora, accoes, aoFechar, aoFechado, ti
 
 const styles = StyleSheet.create({
   veu: { backgroundColor: colors.overlay },
+  previa: {
+    position: 'absolute', borderRadius: 14, overflow: 'visible', backgroundColor: colors.surfaceHigh,
+    shadowColor: '#000', shadowRadius: 22, shadowOffset: { width: 0, height: 14 },
+  },
+  // Um cartão levanta-se como é: a capa e o nome, sem a placa das linhas.
+  previaSemFundo: { backgroundColor: 'transparent', borderRadius: 0 },
+  recorteDaPlaca: { flex: 1, borderRadius: 14, overflow: 'hidden' },
   menu: {
     position: 'absolute',
     borderRadius: radii.lg,

@@ -4,7 +4,7 @@
  * Correr: node --experimental-strip-types scripts/test-menu-da-faixa.ts
  */
 import assert from 'node:assert/strict';
-import { menuDaFaixa, MOTIVOS, ORDEM, type ContextoDoMenu, type IdDaAcao } from '../src/lib/menuDaFaixa.ts';
+import { GRUPO, menuDaFaixa, MOTIVOS, ORDEM, type ContextoDoMenu, type IdDaAcao } from '../src/lib/menuDaFaixa.ts';
 
 let falhas = 0;
 function caso(nome: string, fn: () => void): void {
@@ -35,6 +35,8 @@ const SITIOS: [string, Partial<ContextoDoMenu>][] = [
   ['fila do PC', { plataforma: 'pc', podeDescarregar: false, onde: 'fila', fila: { emJam: false, mudou: false } }],
   ['barra do leitor do PC', { plataforma: 'pc', podeDescarregar: false, onde: 'barra' }],
   ['capa do Now Playing do PC', { plataforma: 'pc', podeDescarregar: false, onde: 'leitor' }],
+  ['pesquisa do iPhone, posta por um canal', { canal: 'Santuarius Records Rap' }],
+  ['pesquisa do PC, posta por um canal', { plataforma: 'pc', podeDescarregar: false, canal: 'Santuarius Records Rap' }],
 ];
 
 console.log('\na mesma coisa em todo o lado');
@@ -88,11 +90,15 @@ caso('na fila não há "Play next" nem "Add to queue" (já lá está)', () => {
   assert.ok(!tem.includes('tocar-a-seguir') && !tem.includes('por-na-fila'));
   assert.equal(tem[tem.length - 1], 'tirar-da-fila');
 });
-caso('no PC não há download, e no iPhone só nas do YouTube', () => {
+caso('o download só onde se pode descarregar: no iPhone nas do YouTube, no PC com a casca em Tauri (25/11)', () => {
+  // No PC quem diz `podeDescarregar` é a casca (lib/descarregarFaixa.web.ts): sem ela, não há.
   assert.ok(!ids({ plataforma: 'pc', podeDescarregar: false }).includes('descarregar'));
-  assert.ok(!ids({ plataforma: 'pc', podeDescarregar: true }).includes('descarregar'), 'nem que alguém se engane no contexto');
+  assert.ok(ids({ plataforma: 'pc', podeDescarregar: true }).includes('descarregar'));
+  assert.ok(!ids({ plataforma: 'pc', podeDescarregar: true, onde: 'leitor' }).includes('descarregar'), 'no menu curto do leitor não');
   assert.ok(ids({ podeDescarregar: true }).includes('descarregar'));
   assert.ok(!ids({ podeDescarregar: false }).includes('descarregar'));
+  // Sem rede, o Play de uma que não está no PC diz porquê como no iPhone.
+  assert.equal(achar('tocar-agora', { plataforma: 'pc', podeDescarregar: true, semRede: true, tocaSemRede: false }).indisponivel, 'Not downloaded · needs internet');
 });
 caso('tirar da playlist só dentro de uma playlist, e no fim', () => {
   assert.ok(!ids().includes('tirar-da-playlist'));
@@ -178,20 +184,90 @@ caso('Not interested vem antes do Recommendations…, nas listas', () => {
   assert.ok(l.indexOf('nao-interessa') < l.indexOf('recomendacoes'));
 });
 caso('No leitor, uma sugestão continua com o menu curto mais o Not interested', () => {
-  assert.deepEqual(ids({ onde: 'leitor', sugestao: true }), ['guardar', 'por-em-playlist', 'partilhar', 'nao-interessa']);
+  // O "Start and end…" (1/12) também está no curto: é ouvir e marcar.
+  assert.deepEqual(ids({ onde: 'leitor', sugestao: true }), ['guardar', 'por-em-playlist', 'sobre', 'inicio-e-fim', 'partilhar', 'nao-interessa']);
+});
+
+caso('About this song (26/11): nas reticências do iPhone, no leitor e nas listas; nem na fila nem no PC', () => {
+  assert.ok(ids({ onde: 'leitor' }).includes('sobre'));
+  assert.ok(ids({ onde: 'lista' }).includes('sobre'));
+  assert.ok(!ids({ onde: 'fila', fila: { emJam: false, mudou: false } } as any).includes('sobre'));
+  assert.ok(!ids({ plataforma: 'pc', onde: 'lista' } as any).includes('sobre'), 'o PC tem a aba About');
+  const sobre = achar('sobre', { onde: 'leitor', semRede: true });
+  assert.equal(sobre.rotulo, 'About this song');
+  assert.equal(sobre.indisponivel, null, 'sem rede abre na mesma: é tudo do aparelho');
 });
 
 caso('Na barra do leitor do PC (24/10): Open Now Playing primeiro, sem tocar nem pôr na fila (já está a tocar)', () => {
   const pc = { plataforma: 'pc' as const, podeDescarregar: false };
-  assert.deepEqual(ids({ ...pc, onde: 'barra' }), ['abrir-leitor', 'guardar', 'por-em-playlist', 'ver-artista', 'partilhar', 'recomendacoes']);
+  assert.deepEqual(ids({ ...pc, onde: 'barra' }), ['abrir-leitor', 'radio', 'guardar', 'por-em-playlist', 'ver-artista', 'inicio-e-fim', 'partilhar', 'recomendacoes']);
   assert.equal(achar('abrir-leitor', { ...pc, onde: 'barra', semRede: true }).indisponivel, null, 'abrir o leitor não precisa de rede');
   assert.equal(achar('abrir-leitor', { ...pc, onde: 'barra' }).rotulo, 'Open Now Playing');
 });
+// --- "Start Radio" (15/11): o Radio desta música, nas listas, na fila e na barra do PC ---
+caso('Start Radio em todos os menus menos o curto do leitor, logo a seguir ao Add to queue', () => {
+  for (const [sitio, over] of SITIOS) {
+    const tem = ids(over).includes('radio');
+    assert.equal(tem, over.onde !== 'leitor', sitio);
+  }
+  const l = ids();
+  assert.equal(l.indexOf('radio'), l.indexOf('por-na-fila') + 1);
+  const a = achar('radio');
+  assert.equal(a.rotulo, 'Start Radio');
+  assert.equal(a.icone, 'radio-outline');
+  assert.equal(a.indisponivel, null);
+});
+caso('Start Radio sem rede e numa Jam fica à vista e diz porquê', () => {
+  assert.equal(achar('radio', { semRede: true }).indisponivel, MOTIVOS.semRede);
+  assert.equal(achar('radio', { emJam: true }).indisponivel, MOTIVOS.radioNaJam);
+  assert.equal(achar('radio', { plataforma: 'pc', podeDescarregar: false, onde: 'fila', fila: { emJam: true, mudou: false }, emJam: true }).indisponivel, MOTIVOS.radioNaJam);
+});
+caso('Start Radio no grupo de tocar do menu compacto do iPhone', () => {
+  assert.equal(GRUPO.radio, GRUPO['por-na-fila']);
+});
+
 caso('O Open Now Playing só existe na barra', () => {
   for (const [sitio, over] of SITIOS) {
     if (over.onde === 'barra') continue;
     assert.ok(!ids(over).includes('abrir-leitor'), sitio);
   }
+});
+
+console.log('\na tua música do momento, no perfil (24/11)');
+caso('o "Remove from profile" só aparece na tua música do momento, nas duas plataformas', () => {
+  for (const plataforma of ['ios', 'pc'] as const) {
+    assert.ok(!ids({ plataforma }).includes('tirar-do-perfil'), `${plataforma}: numa lista qualquer não há`);
+    const tirar = achar('tirar-do-perfil', { plataforma, momentoDoPerfil: true });
+    assert.equal(tirar.rotulo, 'Remove from profile');
+    assert.equal(tirar.destrutiva, true);
+  }
+});
+caso('fora de uma lista (leitor, fila) nunca aparece', () => {
+  assert.ok(!ids({ onde: 'leitor', momentoDoPerfil: true }).includes('tirar-do-perfil'));
+  assert.ok(!ids({ onde: 'fila', fila: { emJam: false, mudou: false }, momentoDoPerfil: true }).includes('tirar-do-perfil'));
+});
+caso('sem rede fica à vista, apagado, a dizer porquê', () => {
+  assert.ok(achar('tirar-do-perfil', { momentoDoPerfil: true, semRede: true }).indisponivel);
+});
+caso('é o resto do menu de sempre, mais uma linha (não a folha antiga)', () => {
+  assert.deepEqual(ids({ momentoDoPerfil: true }).filter((id) => id !== 'tirar-do-perfil'), ids());
+  assert.equal(GRUPO['tirar-do-perfil'], GRUPO['tirar-da-playlist']);
+});
+
+console.log('\no canal que pôs a música (1/12, o B2)');
+caso('"Go to channel" só quando quem a pôs não é o artista', () => {
+  assert.ok(!ids().includes('ver-canal'));
+  assert.ok(!ids({ canal: null }).includes('ver-canal'));
+  for (const plataforma of ['ios', 'pc'] as const) {
+    const tem = ids({ plataforma, canal: 'Santuarius Records Rap' });
+    assert.equal(tem[tem.indexOf('ver-artista') + 1], 'ver-canal', `logo a seguir ao "View artist" (${plataforma})`);
+  }
+  assert.equal(achar('ver-canal', { canal: 'X' }).rotulo, 'Go to channel');
+  assert.equal(GRUPO['ver-canal'], GRUPO['ver-artista']);
+});
+caso('não no leitor (não tem o "View artist" também), e sem rede apagado', () => {
+  assert.ok(!ids({ onde: 'leitor', canal: 'X' }).includes('ver-canal'));
+  assert.equal(achar('ver-canal', { canal: 'X', semRede: true }).indisponivel, MOTIVOS.semRede);
 });
 
 if (falhas) {

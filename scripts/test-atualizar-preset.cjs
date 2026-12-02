@@ -53,7 +53,7 @@ for (const plataforma of ['ios', 'windows']) {
   memoria = regras.criarPreset(memoria, 'u-outro', 'Other', OUTRO, 200);
   memoria = regras.definirPresetDoCarro(memoria, 'u-top', 300);
   const escritas = [], avisos = [];
-  let recomendado = false, visivel = true, relogio = 1000;
+  let recomendado = false, visivel = true, relogio = 1000, seguido = null;
   const player = { current: { source: 'youtube', sourceId: 'A' }, eqGanhos: TOP.slice(), carro: null, playbackRate: 1, eqAtivo: true, ajustesPorFaixa: {} };
   const mudar = g => { player.eqGanhos = g; recomendado = false; };
   player.setEqGanhos = mudar;
@@ -68,6 +68,7 @@ for (const plataforma of ['ios', 'windows']) {
     react: h.React, 'react-native': native,
     '../lib/equalizer': eq, '../lib/presetsDoEqualizador': regras,
     '../state/presets': presets, '../state/player': { usePlayer, ganhosEmVigor: s => s.eqGanhos, segueABase: () => false },
+    '../state/seguirAmigo': { useSeguirAmigo: select => select({ seguindo: seguido }) },
     '../hooks/useEdicaoDoPreset': edicao, '../hooks/useVelocidadePresa': { useVelocidadePresa: () => null },
     '../state/recomendado': { useRecomendadoNaFaixa: () => recomendado, useRecomendado: sel => sel({ ligado: false }), escolherRecomendadoNaFaixa: () => { recomendado = true; } },
     '../lib/avisoDeRemocao': { avisarFeito: aviso => avisos.push(aviso) },
@@ -79,8 +80,11 @@ for (const plataforma of ['ios', 'windows']) {
   });
   const desktop = carregar('src/desktop/PainelEqualizador.web.tsx', {
     ...comuns, '../components/AdjustmentSyncStatus': { AdjustmentSyncStatus: 'Sync' }, '../components/SelectionPill': { SelectionPill: 'SelectionPill' },
+    '../state/trackAdjustments': { useAdjustmentSync: (f) => f({ status: 'saved' }) }, '../state/connectivity': { useConnectivity: (f) => f({ offline: false }) },
     './RecomendadoDoEq.web': { EscolhaDoModelo: 'Modelo', LinhaDoRecomendado: 'Recomendado' }, './BarraVelocidade.web': { BarraVelocidade: 'Velocidade' },
     './tokens.web': { COR: {}, ESP: {}, ESTADO: {}, RAIO: {}, TIPO: {} }, './ui.web': { Button: 'Button', Field: 'Input', ui: {} },
+    // O balão do que cada banda faz vai para o body por um portal (1/12).
+    'react-dom': { createPortal: (filho) => filho },
   });
   const iphone = carregar('src/components/EqualizadorSheet.tsx', {
     ...comuns, './AdjustmentSyncStatus': { AdjustmentSyncStatus: 'Sync' }, '@expo/vector-icons/Ionicons': 'Icon',
@@ -139,7 +143,7 @@ for (const plataforma of ['ios', 'windows']) {
   escolher('Other');
   mudarBanda(novos);
   const antesDaTroca = memoria['u-outro'];
-  const saveAs = todos(desenhar()).find(n => n.type === equalizador.BotaoGuardarPreset || n.props?.rotulo === 'SAVE AS PRESET');
+  const saveAs = todos(desenhar()).find(n => n.type === equalizador.BotaoGuardarPreset || n.props?.rotulo === 'Save as preset');
   assert.ok(saveAs, 'continua a haver Save as preset');
   (saveAs.props.aoGuardar ?? saveAs.props.aoPremir)();
   todos(desenhar()).find(n => n.type === 'Input').props.onChangeText('Copy');
@@ -164,5 +168,15 @@ for (const plataforma of ['ios', 'windows']) {
   antigo.props.onPress();
   assert.equal(escritas.length, antes, 'um toque atrasado não ressuscita um preset apagado');
   assert.equal(update(), undefined);
+  seguido = { id: 'amigo', nome: 'Ana' };
+  player.eqDaEscuta = TOP;
+  const ganhosAntes = player.eqGanhos, escritasAntes = escritas.length;
+  assert.match(texto(desenhar()), /Following Ana's live EQ and speed/);
+  mudarBanda(OUTRO);
+  assert.equal(player.eqGanhos, ganhosAntes, 'durante Listening with o painel é só de leitura');
+  assert.equal(escritas.length, escritasAntes);
+  assert.equal(update(), undefined, 'os ajustes do amigo não oferecem Update do preset pessoal');
+  player.eqDaEscuta = null;
+  assert.match(texto(desenhar()), /waiting for live EQ/, 'a interface não diz que recebeu um EQ que ainda não chegou');
   console.log(`${plataforma}: selecionar, editar, substituir, copiar e as guardas passaram.`);
 }

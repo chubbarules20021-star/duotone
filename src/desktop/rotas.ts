@@ -3,6 +3,7 @@ import { ICONES } from '../lib/icones';
 import type { Track } from '../types';
 import type { DiscoveryContext } from '../lib/contextoDaDescoberta';
 import type { OrigemDaFila } from '../lib/origemDaFila';
+import type { AlbumPartilhado } from '../lib/albumPartilhado';
 
 /**
  * Navegação do desktop: as rotas e o contrato que as páginas partilham.
@@ -27,6 +28,13 @@ export type Route =
    *  store das recomendacoes e nao na base de dados, por isso viaja por id. */
   | { name: 'mistura'; id: string; titulo: string }
   | { name: 'import' }
+  /** Os álbuns guardados (15/11): a grelha que a pasta das Playlists abre. */
+  | { name: 'albuns' }
+  /** Um álbum do YouTube Music (1/12, a A da `docs/feedback-musica-maquete.html`):
+   *  uma página, como as playlists, em vez da janela pequena. */
+  | { name: 'album'; id: string; titulo: string; capa?: string | null; artista?: string | null; ano?: string | null; formato?: string | null }
+  /** Uma pasta de playlists (16/11): a página das Playlists, só com as dela. */
+  | { name: 'pasta-de-playlists'; nome: string }
   | { name: 'stats';userId?:string }
   | { name: 'spotify-import' }
   /** O Library check, que se abre das Definições. */
@@ -38,7 +46,9 @@ export type Route =
 /** O que se pode partilhar com um amigo. */
 export type ShareTarget =
   | { itemType: 'track'; item: Track; name: string }
-  | { itemType: 'playlist'; item: { id: string; name: string }; name: string };
+  | { itemType: 'playlist'; item: { id: string; name: string }; name: string }
+  /** Um álbum do YouTube Music (16/11, supabase/partilhar-albuns.sql). */
+  | { itemType: 'album'; item: AlbumPartilhado; name: string };
 
 /**
  * O que quase todas as páginas precisam: tocar uma faixa (opcionalmente com a
@@ -61,11 +71,19 @@ export interface CommonPageProps {
    * mudar (o papel real: dono, colaborador ou leitor).
    */
   more: (track: Track, discoveryContext?: DiscoveryContext, origem?: OrigemDoMenu) => void;
+  /** O diálogo "Share with a friend…" da casca (16/11: os discos, em qualquer página). */
+  share?: (target: ShareTarget) => void;
 }
 
 /** De onde abriu o menu de uma faixa (o `more`). */
 /** `leitor` (24/10): a música que toca, na barra do leitor ou na capa do Now Playing. */
-export type OrigemDoMenu = { fila?: number; playlist?: { id: string; podeEditar: boolean }; leitor?: 'barra' | 'capa' };
+export type OrigemDoMenu = {
+  fila?: number; playlist?: { id: string; podeEditar: boolean }; leitor?: 'barra' | 'capa';
+  /** A música do momento do teu perfil: o menu ganha o "Remove from profile" (24/11). */
+  momentoDoPerfil?: { aoTirar: () => void };
+  /** De onde é a lista onde o menu abriu: o "Play now" leva-a para o topo do leitor (24/11). */
+  de?: OrigemDaFila;
+};
 
 export type NavegarFn = (route: Route) => void;
 

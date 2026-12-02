@@ -12,6 +12,31 @@ export function molaIOS(resposta: number, amortecimento: number) {
   return { stiffness: w * w, damping: 2 * amortecimento * w, mass: 1 };
 }
 
+/**
+ * Quanto tempo (ms) uma `molaIOS` leva a assentar À VISTA: o último instante em
+ * que ainda está a mais de `tolerancia` do destino (partindo de 1, parada). É a
+ * conta da mola amortecida, a mesma que o motor nativo faz, sem o limiar de
+ * repouso do React Native (0,001), que só dá a mola por acabada uns 300 ms
+ * depois de ela parecer parada.
+ *
+ * Serve à abertura no toque (1/12): a música nova só entra na store quando a
+ * folha já não se mexe à vista, para o trabalho que ela traz não parar a mola a
+ * meio.
+ */
+export function tempoAteAssentar(resposta: number, amortecimento: number, tolerancia = 0.015): number {
+  const w = (2 * Math.PI) / resposta;
+  const z = Math.min(Math.max(amortecimento, 0), 0.999);
+  const wd = w * Math.sqrt(1 - z * z);
+  const k = z / Math.sqrt(1 - z * z);
+  let ultimo = 0;
+  for (let ms = 0; ms <= 3000; ms++) {
+    const t = ms / 1000;
+    const x = Math.exp(-z * w * t) * (Math.cos(wd * t) + k * Math.sin(wd * t));
+    if (Math.abs(x) > tolerancia) ultimo = ms;
+  }
+  return ultimo;
+}
+
 /** Para os lados, com resistência: um terço do dedo no início, e nunca mais de ~120 pt. */
 export function deLado(x: number): number {
   return Math.sign(x) * (1 - 1 / (Math.abs(x) / 360 + 1)) * 120;

@@ -1,3 +1,4 @@
+import { Saida, useASair } from '../desktop/Saida.web';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -7,6 +8,7 @@ import { capaParaLista } from '../lib/capaDoEcraBloqueado';
 import { textoSobre } from '../lib/corDaCapa';
 import type { InAppNotification, NotificationTarget } from '../lib/inAppNotifications';
 import { haQuantoTempo } from '../lib/social';
+import { origemDaConversa } from '../lib/musicasDaConversa';
 import { useNotifications } from '../state/notifications';
 import { usePlayer } from '../state/player';
 import { useSocial } from '../state/social';
@@ -31,10 +33,10 @@ const FICA_MS = 8000;
  */
 export function NotificationBanner({ onOpen }: { onOpen: (target: NotificationTarget) => void }) {
   const item = useNotifications((s) => s.banners[0]);
-  if (!item) return null;
   // Pela conversa e não pelo id: uma mensagem nova da mesma pessoa troca o
-  // conteúdo sem voltar a animar, e o que se estava a escrever fica.
-  return <Aviso key={item.conversationKey} item={item} onOpen={onOpen} />;
+  // conteúdo sem voltar a animar, e o que se estava a escrever fica. Fechado,
+  // sobe e apaga-se (22/11) em vez de desaparecer.
+  return <Saida aberto={!!item}>{() => <Aviso key={item!.conversationKey} item={item!} onOpen={onOpen} />}</Saida>;
 }
 
 function Aviso({ item, onOpen }: { item: InAppNotification; onOpen: (target: NotificationTarget) => void }) {
@@ -45,6 +47,7 @@ function Aviso({ item, onOpen }: { item: InAppNotification; onOpen: (target: Not
   const [aEnviar, setAEnviar] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const entrada = useRef<TextInput>(null);
+  const aSair = useASair();
   const fechar = () => useNotifications.getState().dismiss(item.id);
 
   // Desaparece sozinho, mas não enquanto se escreve, se tem o rato em cima ou
@@ -59,7 +62,10 @@ function Aviso({ item, onOpen }: { item: InAppNotification; onOpen: (target: Not
   const abrir = () => { fechar(); onOpen(item.target); };
   const tocar = () => {
     if (!item.track) return;
-    void usePlayer.getState().tocarMusica(item.track, [item.track], false, undefined, null);
+    // De onde vem (25/11): a conversa, como o Play dentro dela ("From chat with …").
+    const grupo = item.target.groupId ? useSocial.getState().groups.find((g) => g.id === item.target.groupId) : null;
+    const de = item.target.groupId ? origemDaConversa({ tipo: 'grupo', nome: grupo?.name ?? '' }) : origemDaConversa({ tipo: 'amigo', nome: item.title });
+    void usePlayer.getState().tocarMusica(item.track, [item.track], false, undefined, de);
     fechar();
   };
   const enviar = async () => {
@@ -85,7 +91,7 @@ function Aviso({ item, onOpen }: { item: InAppNotification; onOpen: (target: Not
   return (
     <View pointerEvents="box-none" style={s.host}>
       <View
-        {...(marcar('aviso-msg') as any)}
+        {...(marcar('aviso-msg', aSair ? 'a-sair' : '') as any)}
         {...({ onPointerEnter: () => setPorCima(true), onPointerLeave: () => setPorCima(false) } as any)}
         style={s.card}
       >

@@ -14,7 +14,7 @@ import { useSaved } from './saved';
 
 /**
  * O questionário da primeira vez, a parte que o iPhone e o PC partilham (26/9).
- * Cada lado desenha o seu (`components/BoasVindas.tsx`, `desktop/BoasVindas.web.tsx`);
+ * Cada lado desenha o seu (`components/BoasVindas.tsx`, `desktop/BoasVindasPc.web.tsx`);
  * quando aparece decide o `lib/boasVindas.ts`.
  */
 export function useBoasVindas(): { aberto: boolean; fechar: () => void } {

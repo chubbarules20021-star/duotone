@@ -43,6 +43,9 @@ $$;
 
 grant execute on function public.criar_grupo(text, uuid[]) to authenticated;
 
+-- Desde 1/12 a versão viva é a de `inicio-e-fim.sql` (sete argumentos, com o
+-- início e o fim). Este ficheiro já não se volta a correr inteiro depois dela:
+-- recriava esta de cinco ao lado e o PostgREST deixava de saber qual escolher.
 create or replace function public.guardar_ajuste_da_faixa(
   p_source text, p_source_id text, p_rate real, p_gains real[], p_seen_at timestamptz
 )

@@ -1,5 +1,6 @@
-import { proximaFaixa, decisaoDeControlo, restoDaLista, baralhada, type PonteJam } from '../lib/jam';
+import { proximaFaixa, decisaoDeControlo, restoDaLista, restoBaralhado, baralhada, type PonteJam } from '../lib/jam';
 import { faixasParaAdiantar } from '../lib/adiantarFaixas';
+import { abrirNoToque, esperarQueAssente } from './aberturaNoToque';
 import { juntarSessao, partirSessao, SUFIXO_DA_FILA } from '../lib/sessaoPartida';
 import { passoLinear, primeiraTocavelAoRestaurar, saltarAteTocavel } from '../lib/filaSemRede';
 import { retomaDoHandoff, type RetomaDoHandoff } from '../lib/handoff';
@@ -16,7 +17,7 @@ import {
   recordPlayInSupabase, registarInicioDaFaixa,
 } from '../api/plays';
 import { contagensNoAparelho, incrementPlayCount } from '../lib/playCounts';
-import { barraParaACurva } from '../lib/curvaDoVolume';
+import { barraParaACurva, curvaDe30DbParaANova, curvaQuadraticaParaDb, ganhoFinoDaBarra } from '../lib/curvaDoVolume';
 import { avancarEscuta, novaEscuta, type Escuta } from '../lib/contagemDeEscuta';
 import { reconcileOrder, shuffleKeys, stepIndex, trackKey, upcomingIndexes } from '../lib/shuffle';
 import {
@@ -32,13 +33,17 @@ import { juntarAoLote } from '../lib/lancamentosNoRadio';
 import { chaveDoArtistaPrincipal, lancamentoParaOLote } from './lancamentosNoRadio';
 import { fetchRadioTracks } from '../api/radio';
 import { ancorasDoRadio, rememberRadioListen, rememberRadioSkip, radioSessionSeeds, type RadioListeningSession } from '../lib/radioSession';
-import { comecaListaNova, origemAoTocar, type OrigemDaFila } from '../lib/origemDaFila';
+import { comecaListaNova, origemAoTocar, valeGuardarAFilaDeixada, type OrigemDaFila, type ResumoDaFila } from '../lib/origemDaFila';
+import { chaveDoBaralho, inicioAoAcaso, ouvidasParaOFim } from '../lib/baralhoDoShuffle';
+import { marcarOuvida, ouvidasDaLista } from './baralhoDoShuffle';
 import { candidatasParaDescoberta, loteDaMix } from '../api/descoberta';
 import { lerPerfilDeRecomendacoes } from '../api/perfilDeRecomendacoes';
 import { getLibrary } from '../api/library';
 import { cacheGet, cacheSet } from '../api/cache';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { chavesDaMusica, chavesDeTodas } from '../lib/identidadeDaMusica';
+import { aEvitar, lembrarLote, lerMemoriaDoRadio, naoRepetir, ultimoLote, type MemoriaDoRadio } from '../lib/radioSemRepetir';
+import { baralharDepois, chavesLogoASeguir, porLogoASeguir, postasAMaoAFrente, tirarIndices } from '../lib/filaEmLote';
 import { chaveDeArtista, displayArtist } from '../lib/artistName';
 import {
   intervaloDosPontos, ordenarParaInserir, type Proveniencia,
@@ -71,9 +76,10 @@ import {
 } from '../lib/playbackMachine';
 import { arredondar as arredondarRate, RATE_NORMAL } from '../lib/playbackRate';
 import {
-  aoTocar as ajusteAoTocar, chaveDaFaixa, CHAVE_DO_PADRAO, compensacaoLinear, fundirAjustes,
+  aoTocar as ajusteAoTocar, chaveDaFaixa, CHAVE_DO_PADRAO, compensacaoLinear, definirPreAmpAutomatico, fundirAjustes,
   normalizar as normalizarGanhos, padraoGuardado, PLANO, type Ganhos, type MemoriaDeAjustes,
 } from '../lib/equalizer';
+import { chaveDoCorte, corteDaLinha, duracaoQueConta, inicioEmMs, linhaParaGuardar, type Corte } from '../lib/corteDaFaixa';
 import type { Track } from '../types';
 import {
   contextoDoRadioAutomatico, contextoDoSmartShuffle, contextoParaAnalytics,
@@ -131,14 +137,28 @@ function filaSemMusicasRepetidas(queue: Track[], currentIndex: number): Track[] 
   return unicas;
 }
 
-function novaOrdemDoShuffle(queue: Track[], currentIndex: number): string[] {
-  return shuffleKeys(filaSemMusicasRepetidas(queue, currentIndex), 0);
+/**
+ * Uma ordem nova, com as que já tocaram desta lista no fim (27/11, o baralho do
+ * shuffle, `lib/baralhoDoShuffle.ts`): carregar outra vez em Shuffle, ou a app
+ * reaberta, continua pelas que faltam em vez de sortear outra vez de entre todas.
+ * Sem `origem`, a da fila que está (o `playTrack` de uma lista nova passa a dela).
+ */
+function novaOrdemDoShuffle(queue: Track[], currentIndex: number, origem: OrigemDaFila | null = origemDaFilaAtual()): string[] {
+  const ordem = shuffleKeys(filaSemMusicasRepetidas(queue, currentIndex), 0);
+  return ouvidasParaOFim(ordem, ouvidasDaLista(chaveDoBaralho(origem)));
 }
 
 function reconciliarOrdemDoShuffle(
-  order: string[], queue: Track[], currentIndex: number,
+  order: string[], queue: Track[], currentIndex: number, origem: OrigemDaFila | null = origemDaFilaAtual(),
 ): string[] {
+  // Sem percurso (a app reaberta: a ordem não se guarda), é uma ordem nova.
+  if (!order.length) return novaOrdemDoShuffle(queue, currentIndex, origem);
   return reconcileOrder(order, filaSemMusicasRepetidas(queue, currentIndex), 0);
+}
+
+/** A origem da fila que está agora (a store é criada mais abaixo; só se chama depois). */
+function origemDaFilaAtual(): OrigemDaFila | null {
+  return usePlayer.getState().origemDaFila;
 }
 
 /** Registada sincronamente pela store Jam, sem depender da montagem do player. */
@@ -151,6 +171,31 @@ export function registarOuvirJuntos(fn: typeof ouvirJuntos): void { ouvirJuntos 
  */
 let seguindoAmigo: () => boolean = () => false;
 export function registarSeguirAmigo(fn: typeof seguindoAmigo): void { seguindoAmigo = fn; }
+
+/**
+ * O início e o fim que esta faixa tem marcados (1/12, lib/corteDaFaixa.ts), ou
+ * `null`. É isto que os três motores leem ao arrancar e a cada leitura da
+ * posição. Na Jam e a seguir um amigo não vale: a sala ouve a mesma música do
+ * mesmo sítio, e um fim só deste aparelho tirava-o de sincronia.
+ */
+export function corteAoTocar(faixa: Track | null | undefined, duracaoS?: number | null): Corte | null {
+  if (!faixa || ouvirJuntos() || seguindoAmigo()) return null;
+  const linha = usePlayer.getState().ajustesPorFaixa[chaveDoCorte(faixa)];
+  return corteDaLinha(linha, duracaoS ?? faixa.durationSeconds);
+}
+
+/**
+ * Guarda o início e o fim de uma faixa (a folha "Start and end"). Sem corte
+ * (início 0 e sem fim) também se guarda: a reposição tem de chegar ao outro
+ * aparelho. Vai pela mesma fila dos ajustes: offline espera, e o Realtime leva-o.
+ */
+export function guardarCorte(faixa: Track, inicioS: number, fimS: number | null, duracaoS: number | null): void {
+  const chave = chaveDoCorte(faixa);
+  const value = linhaParaGuardar(inicioS, fimS, duracaoS, Date.now());
+  usePlayer.setState({ ajustesPorFaixa: fundirAjustes(usePlayer.getState().ajustesPorFaixa, { [chave]: value }) });
+  const auth = useAuth.getState(), userId = auth.session?.user.id ?? auth.offlineUserId;
+  if (userId) queueTrackAdjustment(userId, chave, value);
+}
 
 /** Contexto sem conteúdo: acompanha a fila apenas em memória. */
 let contextosDaFila=new Map<string,DiscoveryContext>();
@@ -208,6 +253,7 @@ function comecarEscuta(conta: Track, chave: string, duracaoMs: number | null, ja
   // dele: é por aqui que o Rare Finds não volta a oferecer como novidade uma
   // música que se saltou.
   registarInicioDaFaixa(conta).catch(() => {});
+  scrobbler?.agora(conta);
   return escuta;
 }
 
@@ -223,9 +269,10 @@ function medirEscuta(
   // Uma faixa que não se viu começar -- o handoff, a sessão restaurada no
   // arranque, a seguinte depois de se remover a que tocava. O que já passou
   // conta como ouvido: se foi noutro dispositivo, foi lá que contou.
+  // Com início e fim marcados (1/12), conta o que fica entre os dois.
   const e = escuta && escuta.chave === chave
     ? escuta
-    : comecarEscuta(atual, chave, atual.durationSeconds ? atual.durationSeconds * 1000 : duracaoMs || null, posicaoMs);
+    : comecarEscuta(atual, chave, duracaoQueConta(atual.durationSeconds ? atual.durationSeconds * 1000 : duracaoMs || null, corteAoTocar(atual)), posicaoMs);
   const r = avancarEscuta(e, {
     posicaoMs, instante: Date.now(), ritmo: s.playbackRate, aTocar: s.isPlaying, duracaoMs,
   });
@@ -243,6 +290,7 @@ function medirEscuta(
     const comecouEm = new Date(em.getTime() - posicaoMs / Math.max(0.25, s.playbackRate || 1));
     if (guardarEscutaPorEnviar) guardarEscutaPorEnviar(faixa, em, comecouEm);
     else recordPlayInSupabase(faixa).catch(() => {});
+    scrobbler?.contou(faixa, comecouEm);
     if(contextoAtual)aprenderComEscutaDeRecomendacao(faixaDaEscuta);
   }
 }
@@ -261,19 +309,23 @@ const getInitialVolume = () => {
       if (stored !== null) {
         const parsed = Number(stored);
         if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
-          // A barra passou a uma curva de ouvido (16/10, lib/curvaDoVolume.ts):
-          // na primeira vez, o volume guardado muda de sítio na barra para soar
-          // igual ao de antes.
-          if (window.localStorage.getItem('duotone-volume-curva') !== '1') {
-            const naCurva = barraParaACurva(parsed);
+          // A barra mudou de curva três vezes (lib/curvaDoVolume.ts): linear
+          // até 16/10, quadrática até 4/11, em dB com o fundo a -30 até 5/11,
+          // e agora com o fundo a -50. De cada vez, o volume guardado muda de
+          // sítio na barra para soar igual ao de antes. A marca diz em que
+          // curva ele está.
+          const marca = window.localStorage.getItem('duotone-volume-curva');
+          if (marca !== '3') {
+            const naCurva = marca === '2' ? curvaDe30DbParaANova(parsed)
+              : marca === '1' ? curvaQuadraticaParaDb(parsed) : barraParaACurva(parsed);
             window.localStorage.setItem('duotone-volume', String(naCurva));
-            window.localStorage.setItem('duotone-volume-curva', '1');
+            window.localStorage.setItem('duotone-volume-curva', '3');
             return naCurva;
           }
           return parsed;
         }
       }
-      window.localStorage.setItem('duotone-volume-curva', '1');
+      window.localStorage.setItem('duotone-volume-curva', '3');
     } catch (e) {
       console.warn('Failed to read volume from localStorage', e);
     }
@@ -285,7 +337,23 @@ const getInitialVolume = () => {
 export type RepeatMode = 'off' | 'all' | 'one';
 
 /** A fila antes de uma remoção, para o "Undo" (3/10, `reporFila`). */
-export type FotografiaDaFila = { queue: Track[]; queueIndex: number; shuffleOrder: string[]; atual: string | null };
+export type FotografiaDaFila = {
+  queue: Track[]; queueIndex: number; shuffleOrder: string[]; atual: string | null;
+  /** Só o Undo de Clear repõe também o reabastecimento que a limpeza desligou. */
+  radio?: Pick<PlayerState, 'radioMode' | 'radioTipo' | 'radioContext' | 'radioOwner' | 'radioStopped' | 'radioActive' | 'doRadio' | 'radioListeningSession'>;
+};
+
+/**
+ * A fila que se deixou ao começar outra lista (9/11): o "Back to …" da fila.
+ * Uma só, e só em memória. Ver `valeGuardarAFilaDeixada` em lib/origemDaFila.ts.
+ */
+export type FilaAnterior = {
+  faixa: Track; queue: Track[]; queueIndex: number; posicaoMs: number;
+  origem: OrigemDaFila | null;
+  shuffle: boolean; shuffleInteligente: boolean; shuffleOrder: string[];
+  /** Quantas ficaram por ouvir: é o que a linha diz ("43 left"). */
+  faltam: number;
+};
 
 /** O que vale no carro -- ver `carro` no estado. */
 /**
@@ -300,9 +368,9 @@ export type CarroNoLeitor = {
   aparelho?: string;
 };
 
-/** Os ganhos que se OUVEM: os do carro quando se está nele, os da faixa fora. */
-export function ganhosEmVigor(s: { carro: CarroNoLeitor | null; eqGanhos: Ganhos }): Ganhos {
-  return s.carro?.ganhos ?? s.eqGanhos;
+/** Os ganhos que se OUVEM: Jam, Listening with, carro ou faixa. */
+export function ganhosEmVigor(s: { carro: CarroNoLeitor | null; eqGanhos: Ganhos; eqDaEscuta?: Ganhos | null; eqDaJam?: Ganhos | null }): Ganhos {
+  return s.eqDaJam ?? s.eqDaEscuta ?? s.carro?.ganhos ?? s.eqGanhos;
 }
 
 interface PlayerState {
@@ -347,6 +415,8 @@ interface PlayerState {
   /** De onde veio a fila que toca ("From Chill Vibes" no Now Playing do PC).
    * Só muda quando começa uma lista nova -- ver lib/origemDaFila.ts. */
   origemDaFila: OrigemDaFila | null;
+  /** A fila que se deixou ao começar outra (9/11), para voltar a ela. */
+  filaAnterior: FilaAnterior | null;
   /** Chaves das faixas que o rádio acrescentou: essas não vieram da origem. */
   doRadio: string[];
   /** Chaves das postas na fila à mão ("Play next", "Add to queue") e ainda
@@ -392,6 +462,11 @@ interface PlayerState {
    * o salto de volume entre uploads é o defeito mais audível da fonte.
    * Ver lib/loudness.ts. */
   volumeNormalization: boolean;
+  /**
+   * O "Auto pre-amp" (2/12, `lib/equalizer.ts`): o master baixa pelo pico da curva.
+   * Aqui para o motor do iPhone voltar a aplicar o EQ quando muda.
+   */
+  preAmpAutomatico: boolean;
   /** Segundos de passagem entre faixas. 0 desliga. Vive aqui e nao so nas
    * preferencias porque o player le-o a cada tique, dentro de um intervalo. */
   crossfadeSegundos: number;
@@ -437,6 +512,12 @@ interface PlayerState {
   playbackRate: number;
   /** Os dez ganhos do equalizador, em dB, aplicados pelo motor de cada plataforma. */
   eqGanhos: Ganhos;
+  /** Curva temporária do amigo; não entra nas preferências nem na memória da faixa. */
+  eqDaEscuta: Ganhos | null;
+  eqDaJam: Ganhos | null;
+  eqDaJamAtivo: boolean;
+  _aplicarEqDaJam: (ganhos: Ganhos | null, aReceber: boolean) => void;
+  _aplicarEqDaEscuta: (ganhos: Ganhos | null) => void;
   /** O que cada faixa lembra da ultima vez que a ouviste. */
   ajustesPorFaixa: MemoriaDeAjustes;
   /**
@@ -509,7 +590,18 @@ interface PlayerState {
    * Não conta uma segunda reprodução e mantém a posição da faixa na fila. */
   replaceUnavailableTrack: (failedSourceId: string, replacement: Track) => boolean;
   /** Remove da sessão uma fonte que não toca e avança sem esperar pelo rádio. */
-  skipUnavailableTrack: (failedSourceId: string) => Promise<void>;
+  /**
+   * Salta uma faixa que não toca. Com `limitar` (o iPhone, 28/11, E18 da análise):
+   * à segunda falha seguida, ou sem nada a seguir, pára na que falhou com o aviso
+   * e o "Try again", em vez de varrer a fila em silêncio e fechar o leitor.
+   */
+  skipUnavailableTrack: (failedSourceId: string, o?: { limitar?: boolean }) => Promise<void>;
+  /** Pára na faixa que falhou, com o aviso (que traz o "Try again" e o "Skip"). */
+  pararNaFalha: (mensagem: string) => void;
+  /** Volta a tentar a faixa que falhou (o "Try again" do aviso): o motor resolve-a de novo. */
+  tentarDeNovo: () => void;
+  /** Muda a cada "Try again": o motor do iPhone ouve-o para resolver a mesma faixa outra vez. */
+  tentativaDaFaixa: number;
   /** Assume uma sessão vinda de outro dispositivo (handoff), a partir de uma
    * posição. O que já passou conta como ouvido: se a origem passou do limiar,
    * a reprodução já foi contada lá, e contá-la outra vez inflacionava o "Most
@@ -581,10 +673,20 @@ interface PlayerState {
    * que toca e as que já tocaram ficam, para o "anterior" continuar a ter
    * para onde voltar. Com shuffle, "a seguir" é o percurso que falta, não a
    * ordem da fila. Num Jam não faz nada -- a fila é de todos. Devolve quantas
-   * saíram. Com o rádio automático ligado, a fila volta a encher-se com ele:
-   * é o que acontece a qualquer fila que chega ao fim.
+   * saíram. Desliga o reabastecimento e cancela respostas pendentes: limpar
+   * é uma escolha explícita, não o fim natural da fila.
    */
   limparProximas: () => number;
+  /**
+   * Baralha outra vez o que vem a seguir (16/11, lib/filaEmLote.ts): as postas
+   * à mão ficam à frente, e nunca sai a mesma ordem. Devolve quantas mexeram
+   * (0: nada para baralhar, numa Jam, a seguir um amigo).
+   */
+  baralharProximas: () => number;
+  /** Tira várias de uma vez (16/11), pelos índices REAIS da fila. Nunca a que toca; numa Jam, nada. */
+  tirarVarias: (indices: readonly number[]) => number;
+  /** Põe várias logo a seguir à que toca (16/11), pela ordem em que estavam. */
+  porVariasASeguir: (indices: readonly number[]) => number;
   /** Uma cópia da fila, tirada ANTES de uma remoção, para o "Undo" (3/10). */
   fotografiaDaFila: () => FotografiaDaFila;
   /**
@@ -592,7 +694,11 @@ interface PlayerState {
    * ainda for a mesma -- com outra lista a tocar, repor era trocar-lha. Devolve
    * se repôs. Num Jam não faz nada (a fila é de todos).
    */
-  reporFila: (foto: FotografiaDaFila) => boolean;
+  reporFila: (foto: FotografiaDaFila, opcoes?: { radio?: boolean }) => boolean;
+  /** Volta à fila que se deixou, na música e no segundo onde se ia; a de agora fica no lugar dela. */
+  voltarAFilaAnterior: () => boolean;
+  /** O X do "Back to …" (28/11): esquece a fila que se deixou, e a linha sai. */
+  esquecerFilaAnterior: () => void;
 
   seekTo: (ms: number, interno?: boolean) => Promise<void>;
 
@@ -620,6 +726,8 @@ interface PlayerState {
 
   setAutoplayRadio: (v: boolean) => void;
   setVolumeNormalization: (v: boolean) => void;
+  /** Liga ou desliga o "Auto pre-amp" e ouve-se já (quem chama guarda-o). */
+  setPreAmpAutomatico: (v: boolean) => void;
   /** Acrescenta faixas do rádio à fila, se fizer sentido agora. Devolve se
    * chegou mesmo a acrescentar. Chamado de dois sítios: em antecipação
    * (useAutoplayRadio, para não haver silêncio) e no `next()` como rede de
@@ -648,6 +756,12 @@ interface PlayerState {
 // arrasta a cache de áudio -- por isso entra por aqui, ligado no App.tsx só no
 // iPhone. Sem ligação (PC, testes), ou com rede, pode-se tocar tudo.
 let podeTocarSemRede: ((t: Track) => boolean) | null = null;
+/**
+ * O scrobbling (16/11, state/scrobbling.ts, ligado no App.tsx): "a tocar agora"
+ * quando uma música começa, e a escuta quando conta. Direto ao ListenBrainz.
+ */
+let scrobbler: { agora: (t: Track) => void; contou: (t: Track, comecouEm: Date) => void } | null = null;
+export function definirScrobbler(s: typeof scrobbler): void { scrobbler = s; }
 /** Guarda uma escuta que não chegou ao Supabase (state/escutasPorEnviar.ts, ligado no App.tsx). */
 let guardarEscutaPorEnviar: ((t: Track, em: Date, comecouEm: Date) => void) | null = null;
 export function definirGuardarEscutaPorEnviar(f: ((t: Track, em: Date, comecouEm: Date) => void) | null): void {
@@ -749,6 +863,8 @@ function passo(estado: EstadoDeReproducao, tipo: Evento['tipo']) {
  * unico que sabe as bandas e o que elas somam quando se sobrepoem.
  */
 async function aplicarEqNoMotor(ganhos: number[]): Promise<void> {
+  const st = usePlayer.getState();
+  ganhos = st.eqDaJam ?? st.eqDaEscuta ?? ganhos;
   const ponte = typeof window !== 'undefined' ? window.duotoneDesktop : undefined;
   if (!ponte?.aplicarEqualizador) {
     // No telemovel nao ha ponte nenhuma: quem aplica os ganhos e o modulo
@@ -759,11 +875,34 @@ async function aplicarEqNoMotor(ganhos: number[]): Promise<void> {
     return;
   }
   try {
-    const r = await ponte.aplicarEqualizador({ ganhos, compensacao: compensacaoLinear(ganhos) });
+    // A "compensação" é o nó `margem` do grafo, e leva também o ganho fino do
+    // volume (5/11, lib/curvaDoVolume.ts): o que o inteiro do player não
+    // consegue baixar. Nunca acima de 1 -- a ponte trata um valor maior como 1.
+    ganhoFinoEnviado = ganhoFinoDaBarra(st.volume);
+    const compensacao = Math.min(1, compensacaoLinear(ganhos) * ganhoFinoEnviado);
+    const r = await ponte.aplicarEqualizador({ ganhos, compensacao });
     usePlayer.setState({ eqAtivo: !!r?.ok });
   } catch {
     usePlayer.setState({ eqAtivo: false });
   }
+}
+
+/** O último ganho fino que chegou ao grafo: com a barra em cima é sempre 1. */
+let ganhoFinoEnviado = 1;
+let ganhoFinoAgendado: ReturnType<typeof setTimeout> | null = null;
+/**
+ * O ganho fino acompanha a barra (5/11). Só há o que mandar quando ele muda --
+ * em cima da barra é sempre 1 e não sai pedido nenhum. A arrastar, um envio a
+ * cada 60 ms chega: a ponte põe o ganho numa rampa de 20 ms.
+ */
+function acompanharGanhoFino(volume: number): void {
+  if (typeof window === 'undefined' || !window.duotoneDesktop?.aplicarEqualizador) return;
+  if (Math.abs(ganhoFinoDaBarra(volume) - ganhoFinoEnviado) < 0.002) return;
+  if (ganhoFinoAgendado) return;
+  ganhoFinoAgendado = setTimeout(() => {
+    ganhoFinoAgendado = null;
+    void aplicarEqNoMotor(ganhosEmVigor(usePlayer.getState()));
+  }, 60);
 }
 
 /**
@@ -833,6 +972,26 @@ let radioInFlight = false;
 let radioRequest = 0;
 /** Impede que uma resolucao lenta de uma faixa antiga substitua um clique mais recente. */
 let playRequestId = 0;
+/**
+ * O `playShuffled` liga o shuffle e apaga o percurso ANTES de chamar o
+ * `playTrack`: a fotografia da fila que se deixa tira-se lá, e viaja por aqui.
+ */
+let fotoAntesDoShuffle: FilaAnterior | null = null;
+
+/** A fila de agora, como se deixa: para o "Back to …" (9/11). */
+function fotoParaVoltar(s: PlayerState): FilaAnterior | null {
+  if (!s.current || !s.queue.length) return null;
+  return {
+    faixa: s.current, queue: s.queue, queueIndex: s.queueIndex, posicaoMs: s.positionMs,
+    origem: s.origemDaFila, shuffle: s.shuffle, shuffleInteligente: s.shuffleInteligente,
+    shuffleOrder: s.shuffleOrder, faltam: s.upcomingQueue().length,
+  };
+}
+
+function resumoDaFila(queue: Track[], origem: OrigemDaFila | null): ResumoDaFila {
+  const ultima = queue[queue.length - 1];
+  return { origem, tamanho: queue.length, primeira: queue[0] ? trackKey(queue[0]) : null, ultima: ultima ? trackKey(ultima) : null };
+}
 
 /**
  * Quantas candidatas se pedem por sugestao, e de quantos artistas.
@@ -1154,6 +1313,30 @@ async function comLancamentoNovo(
   return { lote: juntarAoLote(lote, novo.faixa, chaveDoArtistaPrincipal), marcar: novo.marcar };
 }
 
+// O Radio nunca devolve a mesma fila (16/11, lib/radioSemRepetir.ts): os
+// últimos lotes de cada semente, só no aparelho (nenhum pedido ao Supabase).
+const CHAVE_DA_MEMORIA_DO_RADIO = 'duotone:radio-lotes:v1';
+let lotesDoRadio: MemoriaDoRadio | null = null;
+async function lerMemoriaDoRadioGuardada(): Promise<MemoriaDoRadio> {
+  if (lotesDoRadio) return lotesDoRadio;
+  try {
+    const raw = await AsyncStorage.getItem(CHAVE_DA_MEMORIA_DO_RADIO);
+    lotesDoRadio = lerMemoriaDoRadio(raw ? JSON.parse(raw) : {});
+  } catch {
+    lotesDoRadio = {};
+  }
+  return lotesDoRadio;
+}
+/** Para os testes: um Radio como o primeiro de sempre. */
+export function esquecerLotesDoRadio(): void {
+  lotesDoRadio = {};
+}
+function lembrarLoteDoRadio(semente: string, tracks: readonly Track[]): void {
+  const m = lembrarLote(lotesDoRadio ?? {}, semente, tracks.map(trackKey), tracks.flatMap((t) => chavesDaMusica(t)));
+  lotesDoRadio = m;
+  void AsyncStorage.setItem(CHAVE_DA_MEMORIA_DO_RADIO, JSON.stringify(m)).catch(() => {});
+}
+
 async function chavesDasDescobertasRecentes(dono: string | null): Promise<Set<string>> {
   try {
     await trazerHistoricoDaConta(dono);
@@ -1173,6 +1356,17 @@ async function chavesBloqueadasNoSmartShuffle(dono: string | null): Promise<Set<
   return new Set([...descobertas, ...escutadas, ...daBiblioteca]);
 }
 
+/**
+ * As faixas seguidas que não tocaram (28/11, E18 da análise do iPhone). Vai a zero
+ * quando uma toca e quando o utilizador escolhe uma. O PC tem o seu limite no motor
+ * (`SALTOS_SEGUIDOS_NO_MAXIMO`, 4); o iPhone pede este com o `limitar`.
+ */
+let falhasSeguidas = 0;
+const FALHAS_SEGUIDAS_NO_MAXIMO = 2;
+/** A mesma frase do PC quando as músicas deixam de carregar. */
+export const MENSAGEM_DE_FALHAS_SEGUIDAS = "Songs aren't loading right now. Try again in a moment.";
+const MENSAGEM_DA_FALHA = "This song didn't load.";
+
 export const usePlayer = create<PlayerState>()(
   persist(
     (set, get) => ({
@@ -1185,6 +1379,7 @@ export const usePlayer = create<PlayerState>()(
   closing: false,
   closeGain: 1,
   expanded: false,
+  tentativaDaFaixa: 0,
   repeatMode: 'off',
   shuffle: false,
   shuffleOrder: [],
@@ -1201,6 +1396,7 @@ export const usePlayer = create<PlayerState>()(
   radioMode: 'off', radioTipo: 'musica', radioContext: [], radioOwner: null, radioStopped: false, radioError: null,
   radioListeningSession: null,
   volumeNormalization: true,
+  preAmpAutomatico: false,
   crossfadeSegundos: 0,
   automix: false,
   intensidadeSmartShuffle: 'normal',
@@ -1215,6 +1411,9 @@ export const usePlayer = create<PlayerState>()(
   pararNoFimDaFaixa: false,
   playbackRate: RATE_NORMAL,
   eqGanhos: PLANO,
+  eqDaEscuta: null,
+  eqDaJam: null,
+  eqDaJamAtivo: false,
   carro: null,
   ajustesPorFaixa: {},
   padraoRate: RATE_NORMAL,
@@ -1225,6 +1424,7 @@ export const usePlayer = create<PlayerState>()(
   autoplayOnLoad: true,
   resumePositionMs: null,
   retomaDoHandoff: null,
+  filaAnterior: null,
   volume: getInitialVolume(),
   _yt: null,
   activeBackend: 'resolving',
@@ -1232,7 +1432,7 @@ export const usePlayer = create<PlayerState>()(
   playTrack: async (track, queue, shouldExpand, interno = false, discoveryContext, origem) => {
     // O último toque ganha: um Mix que ainda espera pela rede desiste
     // (lib/ultimaEscolha.ts).
-    if (!interno) contarEscolha();
+    if (!interno) { contarEscolha(); falhasSeguidas = 0; }
     if (!interno && ouvirJuntos()) {
       contextosDaFila.clear();
       contextoAtual=null;
@@ -1250,17 +1450,26 @@ export const usePlayer = create<PlayerState>()(
         // desliga: tocar numa música passa a pôr essa e mais nada. Dar play
         // numa LISTA continua a pôr a lista -- isso é o pedido.
         if (!s.semearAoTocar) return;
-        const resto = restoDaLista(queue, track);
+        // Com o shuffle aceso, o resto vai baralhado: é a fila partilhada que
+        // faz de percurso, e pela ordem saía sempre a mesma (lib/jam.ts).
+        const resto = get().shuffle ? restoBaralhado(queue, track) : restoDaLista(queue, track);
         if (resto.length) await s.semearFila(resto);
       });
       return;
     }
     const anterior=get().current;
+    // O leitor do iPhone abre no próprio toque (30/11, state/aberturaNoToque.ts):
+    // antes de qualquer espera e de qualquer `set`, com esta música à vista. Sem
+    // quem o abra (o PC, ou a primeira música), abre como sempre, no `set` dela.
+    const abriuNoToque = !interno && shouldExpand && !get().expanded ? abrirNoToque(track) : false;
     // De onde vem a fila, decidido AGORA: o `queue` que chegou comparado com o
     // da store antes dos awaits, que a podem mudar. Ver lib/origemDaFila.ts.
     const chamada={interno,mesmaFila:!!queue&&queue===get().queue};
     const origemSeguinte=origemAoTocar(get().origemDaFila,origem,chamada);
     const listaNova=comecaListaNova(origem,chamada);
+    // A fila que se deixa (9/11), lida AGORA: o `set` de baixo já lhe apaga as marcas.
+    const deixada = fotoAntesDoShuffle ?? (listaNova ? fotoParaVoltar(get()) : null);
+    fotoAntesDoShuffle = null;
     if (listaNova) { invalidarPedidosDoSmartShuffle(); radioRequest++; set({ radioMode: 'off', radioContext: [], radioOwner: null, radioStopped: false, radioError: null, radioActive: false }); }
     // `applyPlaybackAlternative` e o download podem demorar. O backend da
     // faixa anterior tem de se calar no proprio gesto, antes desses awaits;
@@ -1318,6 +1527,15 @@ export const usePlayer = create<PlayerState>()(
     // só neste dispositivo não pode trocar a faixa por baixo da sincronização.
     const playableTrack = ouvirJuntos() ? track : await applyPlaybackAlternative(track).catch(() => track);
     if (requestId !== playRequestId) return;
+    // Aberto no toque (1/12): a música nova só entra quando a folha assenta à vista.
+    // Era este `set` (o motor a trocar de fonte, o ecrã bloqueado, os componentes
+    // que leem a `current`) que, aos ~110 ms, parava a thread que desenha ~300 ms a
+    // partir dos ~250 ms, com a folha quase no sítio (as medições da 7.6.0). A
+    // prévia mostra a música tocada até lá; o som velho já se calou no gesto.
+    if (abriuNoToque) {
+      await esperarQueAssente();
+      if (requestId !== playRequestId) return;
+    }
     // Durante a resolução ainda se via a fila antiga. Uma procura iniciada
     // nesse intervalo também não pertence à lista que vai ser instalada.
     if (listaNova) invalidarPedidosDoSmartShuffle();
@@ -1328,12 +1546,24 @@ export const usePlayer = create<PlayerState>()(
       ?? replayMountedSource(get().current, playableTrack, get()._yt);
     const q = originalQueue.slice();
     if (q[index]) q[index] = playableTrack;
+    // O percurso nasce com a fila, não só no primeiro Next. Uma lista nova
+    // sorteia de raiz; os saltos dentro da audição mantêm a ordem percorrida.
+    const shuffleOrder = get().shuffle
+      ? listaNova ? novaOrdemDoShuffle(q, index, origemSeguinte) : reconciliarOrdemDoShuffle(get().shuffleOrder, q, index, origemSeguinte)
+      : [];
+    // O baralho do shuffle (27/11): esta já saiu desta lista.
+    if (get().shuffle) marcarOuvida(chaveDoBaralho(origemSeguinte), trackKey(playableTrack), shuffleOrder.length);
     set({
       current: playableTrack,
       queue: q,
       queueIndex: index,
+      shuffleOrder,
       origemDaFila: origemSeguinte,
       ...(abrir ? { expanded: true } : {}),
+      // Outra lista, e a de antes tinha músicas por ouvir: fica guardada para se voltar.
+      ...(listaNova && deixada && valeGuardarAFilaDeixada(
+        { ...resumoDaFila(deixada.queue, deixada.origem), faltam: deixada.faltam }, resumoDaFila(q, origemSeguinte))
+        ? { filaAnterior: deixada } : {}),
       // Numa lista nova, as marcas do rádio da anterior deixam de valer.
       ...(listaNova ? { doRadio: [], postasAMao: [], escutasDaSessao: null } : {}),
       error: null,
@@ -1353,8 +1583,9 @@ export const usePlayer = create<PlayerState>()(
     // A reprodução já não conta no clique: conta quando se ouve metade, ou
     // quatro minutos, e quem mede é o `_setProgress`. Conta a `track` e não a
     // `playableTrack`, porque a cópia aprendida conta como a original.
-    comecarEscuta(track, trackKey(playableTrack),
-      playableTrack.durationSeconds ? playableTrack.durationSeconds * 1000 : null);
+    // Com início e fim marcados (1/12), a metade é a do que se ouve entre os dois.
+    comecarEscuta(track, trackKey(playableTrack), duracaoQueConta(
+      playableTrack.durationSeconds ? playableTrack.durationSeconds * 1000 : null, corteAoTocar(playableTrack)));
 
     // O que ESTA faixa lembra. Sem registo volta ao padrao, de proposito: o
     // ajuste de uma musica nao pode pingar para a seguinte, senao ouvias tudo
@@ -1415,7 +1646,7 @@ export const usePlayer = create<PlayerState>()(
     return replaced;
   },
 
-  skipUnavailableTrack: async (failedSourceId) => {
+  skipUnavailableTrack: async (failedSourceId, o) => {
     const state = get();
     if (!state.current || state.current.sourceId !== failedSourceId) return;
     if (ouvirJuntos()) {
@@ -1423,12 +1654,24 @@ export const usePlayer = create<PlayerState>()(
       await comandarJam(s => s.avancar(true));
       return;
     }
+    if (o?.limitar) falhasSeguidas++;
 
     const { alvo, fila, ordem } = saltoAposFalha(
       { ...state, shuffleOrder: state.shuffle ? state._ensureShuffleOrder() : state.shuffleOrder },
       { trackKey, stepIndex, shuffleKeys: novaOrdemDoShuffle },
     );
     if (ordem !== state.shuffleOrder) set({ shuffleOrder: ordem });
+
+    // O iPhone pára à segunda seguida (E18): sem rede, ou com o YouTube a bloquear,
+    // varria a fila toda em segundos e fechava o leitor sem dizer nada. Sem nada a
+    // seguir também pára, na que falhou, em vez de fechar.
+    if (o?.limitar && (falhasSeguidas >= FALHAS_SEGUIDAS_NO_MAXIMO || !alvo)) {
+      const motivo = falhasSeguidas >= FALHAS_SEGUIDAS_NO_MAXIMO || !state.error || /skipping/i.test(state.error)
+        ? (falhasSeguidas >= FALHAS_SEGUIDAS_NO_MAXIMO ? MENSAGEM_DE_FALHAS_SEGUIDAS : MENSAGEM_DA_FALHA)
+        : state.error;
+      get().pararNaFalha(motivo);
+      return;
+    }
 
     if (alvo) {
       await get().playTrack(alvo, fila, false, true);
@@ -1448,6 +1691,20 @@ export const usePlayer = create<PlayerState>()(
       durationMs: 0,
       activeBackend: 'resolving',
       downloadProgress: null,
+    });
+  },
+
+  pararNaFalha: (mensagem) => {
+    set({ ...passo(get().maquina, 'falhou'), error: mensagem, downloadProgress: null });
+  },
+
+  tentarDeNovo: () => {
+    const { current, maquina, tentativaDaFaixa } = get();
+    if (!current) return;
+    falhasSeguidas = 0;
+    set({
+      tentativaDaFaixa: tentativaDaFaixa + 1, error: null, ...passo(maquina, 'faixa-escolhida'),
+      activeBackend: 'resolving', downloadProgress: null, autoplayOnLoad: true,
     });
   },
 
@@ -1519,7 +1776,8 @@ export const usePlayer = create<PlayerState>()(
     if (tracks.length === 0) return;
     contarEscolha();
     if (ouvirJuntos()) {
-      await get().playTrack(tracks[Math.floor(Math.random() * tracks.length)], tracks, true);
+      const lista = baralhada(tracks);
+      await get().playTrack(lista[0], lista, true);
       return;
     }
     // O que estava nos botões era `sort(() => Math.random() - 0.5)`: um
@@ -1528,7 +1786,9 @@ export const usePlayer = create<PlayerState>()(
     // modo aleatório do player. Resultado: o botão Shuffle e o interruptor
     // do player discordavam, e a fila ficava fisicamente desordenada face à
     // biblioteca. Agora liga-se o modo a sério e a ordem é Fisher-Yates.
-    const start = Math.floor(Math.random() * tracks.length);
+    // A primeira ao acaso entre as que ainda não tocaram desta lista (27/11, o baralho).
+    const start = inicioAoAcaso(tracks.map(trackKey), ouvidasDaLista(chaveDoBaralho(origem)));
+    fotoAntesDoShuffle = fotoParaVoltar(get());
     // Percurso limpo: sem isto o reconcile aproveitaria a ordem da fila
     // anterior e a primeira faixa podia cair no fim do percurso.
     set({
@@ -1807,11 +2067,14 @@ export const usePlayer = create<PlayerState>()(
       if (!recuou) await get().seekTo(0);
       return;
     }
-    const { queue, queueIndex, repeatMode, playTrack, positionMs, seekTo } = get();
+    const { queue, queueIndex, repeatMode, playTrack, positionMs, seekTo, current } = get();
+    // Recomeçar é voltar ao início marcado (1/12, lib/corteDaFaixa.ts): é lá
+    // que a música começa. Os 3 s contam-se a partir dele.
+    const inicio = inicioEmMs(corteAoTocar(current));
     // Comportamento standard (Spotify/Apple Music): com mais de 3s de
     // reprodução, "anterior" recomeça a faixa atual em vez de recuar na fila.
-    if (positionMs > 3000) {
-      await seekTo(0);
+    if (positionMs > inicio + 3000) {
+      await seekTo(inicio);
       return;
     }
     // Com shuffle, "anterior" volta pelo caminho por onde veio — impossível
@@ -1831,7 +2094,7 @@ export const usePlayer = create<PlayerState>()(
         }
       }
       // Sem anterior, recomeça (3/10): o botão não fica morto na primeira.
-      await seekTo(0);
+      await seekTo(inicio);
       return;
     }
     const alvo = saltarAteTocavel(queue, queueIndex, passoLinear(queue.length, -1, repeatMode === 'all'), podeTocarAgora);
@@ -1839,7 +2102,7 @@ export const usePlayer = create<PlayerState>()(
     // Music (3/10). O botão estava apagado e a primeira música nunca se
     // recomeçava por ele, nem passados 3 s.
     if (alvo !== null) await playTrack(queue[alvo], queue, false, true);
-    else await seekTo(0);
+    else await seekTo(inicio);
   },
 
   prepararFecho: async () => {
@@ -1850,6 +2113,7 @@ export const usePlayer = create<PlayerState>()(
 
   close: async () => {
     if (!await get().prepararFecho()) return;
+    set({ filaAnterior: null });
     contarEscolha();
     invalidarPedidosDoSmartShuffle();
     ++playRequestId; // Respostas de uma resolução antiga não reabrem o player.
@@ -1888,33 +2152,60 @@ export const usePlayer = create<PlayerState>()(
     // se ouve DEPOIS de o ligar (a sessão recomeça ao ligar; `ancorasDoRadio`).
     void daMusica;
     const context = [current];
+    const past = before.shuffle && before.shuffleOrder.length
+      ? before.shuffleOrder.slice(0, Math.max(0,before.shuffleOrder.indexOf(trackKey(current))))
+        .map(key => before.queue.find(t=>trackKey(t)===key)).filter((t): t is Track => !!t)
+      : before.queue.slice(0,before.queueIndex);
     set({ radioMode: 'preparing', radioError: null });
     const valid = () => request === radioRequest && playbackRequest === playRequestId && get().current === current && get().queue === before.queue
       && get().radioMode === 'preparing' && donoDoSmartShuffle() === owner && !ouvirJuntos() && !seguindoAmigo() && !useConnectivity.getState().offline;
     try {
-      const [discovered, ouvidas] = await Promise.all([chavesDasDescobertasRecentes(owner), identidadesOuvidas()]);
+      const [discovered, ouvidas, memoria] = await Promise.all([
+        chavesDasDescobertasRecentes(owner), identidadesOuvidas(), lerMemoriaDoRadioGuardada(),
+      ]);
       if (!valid()) return false;
+      // O que os últimos Radios desta semente levaram (as tuas também) vai para o
+      // fim: ligar outra vez traz outras (16/11, lib/radioSemRepetir.ts).
+      const semente = tipo === 'mix' ? 'mix' : trackKey(current);
+      const evitar = aEvitar(memoria, semente);
+      const comMemoria = new Set([...discovered, ...evitar]);
       const heard = before.radioListeningSession?.owner === owner ? before.radioListeningSession.tracks : [];
+      // Like this substitui Up next. Essas sugestões ainda podem servir;
+      // excluem-se a música atual e o percurso que já se ouviu.
+      const excluir = [...(tipo === 'mix' ? before.queue : [...past, current]), ...heard];
       // O Mix (18/10) parte de tudo o que se ouve, e não desta música.
-      const lote = tipo === 'mix'
-        ? await loteDaMix(12, [...before.queue, ...heard], discovered, ouvidas)
-        : filterSuggestions(await fetchRadioTracks(context, [...before.queue, ...heard], 12, discovered, 'session', ouvidas));
+      let lote: Track[] = [];
+      if (tipo === 'mix') lote = await loteDaMix(12, excluir, comMemoria, ouvidas);
+      else {
+        // Um lote já mostrado fica na memória de sugestões. Uma nova escolha
+        // explícita pode reutilizá-lo, sempre com a mesma música como âncora.
+        const tentativas = tentativasDoRadio([
+          { sementes: context, semMemoria: false },
+          { sementes: context, semMemoria: true },
+          { sementes: context, semMemoria: true, comRepetidas: true },
+        ], trackKey);
+        for (const tentativa of tentativas) {
+          // "Sem memória" é sem a das sugestões de toda a app; a desta semente fica sempre.
+          lote = filterSuggestions(await fetchRadioTracks([...tentativa.sementes], excluir, 12,
+            tentativa.semMemoria ? evitar : comMemoria, tentativa.comRepetidas ? 'automatic' : 'session', ouvidas));
+          if (!valid()) return false;
+          if (lote.length) break;
+        }
+      }
       if (!valid()) return false;
       // Ao ligar, só um lançamento do artista desta música: os da sessão de
       // antes (outro género, às vezes) não são deste Radio. O Mix não é desta
       // música: sem lançamento ao ligar.
       const comNovo = tipo === 'mix' ? { lote, marcar: undefined } : await comLancamentoNovo(lote, context, [],
-        crivoDoLancamento([...before.queue, ...heard], lote, discovered, ouvidas, () => false));
-      const tracks = espalharArtistas(comNovo.lote,
+        crivoDoLancamento(excluir, lote, discovered, ouvidas, () => false));
+      // Quase o mesmo lote da última vez (uma semente com poucas parecidas): baralha-se antes de espalhar os artistas.
+      const tracks = espalharArtistas(naoRepetir(comNovo.lote, ultimoLote(memoria, semente), trackKey),
         (t) => chaveDeArtista(displayArtist(t)), [chaveDeArtista(displayArtist(current))]);
       if (!valid()) return false;
-      if (!tracks.length) { set({ radioMode: 'off', radioError: 'No related music found for this session. Your queue is unchanged.' }); return false; }
+      if (!tracks.length) { set({ radioMode: 'off', radioStopped: true, radioError: 'No related music found for this session. Your queue is unchanged.' }); return false; }
+      lembrarLoteDoRadio(semente, tracks);
       invalidarPedidosDoSmartShuffle();
       // Preservar o percurso passado e a faixa atual; substituir só Up next.
-      const past = before.shuffle && before.shuffleOrder.length
-        ? before.shuffleOrder.slice(0, Math.max(0,before.shuffleOrder.indexOf(trackKey(current))))
-          .map(key => before.queue.find(t=>trackKey(t)===key)).filter((t): t is Track => !!t)
-        : before.queue.slice(0,before.queueIndex);
       const queue = [...past, current, ...tracks];
       const discovery = contextoDoRadioAutomatico();
       for (const track of tracks) contextosDaFila.set(trackKey(track),discovery);
@@ -1926,7 +2217,7 @@ export const usePlayer = create<PlayerState>()(
       void chavesDaBiblioteca().then(known=>registarSugestoesGuardadas(owner,tracks.filter(t=>!chavesDaFaixaSugerida(t).some(k=>known.has(k))))).catch(()=>{});
       return true;
     } catch {
-      if (valid()) set({ radioMode: 'off', radioError: "Couldn't start Radio. Your queue is unchanged. Try again." });
+      if (valid()) set({ radioMode: 'off', radioStopped: true, radioError: "Couldn't start Radio. Your queue is unchanged. Try again." });
       return false;
     } finally {
       if (request === radioRequest && get().radioMode === 'preparing') set({ radioMode: 'off' });
@@ -1959,6 +2250,12 @@ export const usePlayer = create<PlayerState>()(
   },
 
   setVolumeNormalization: (v) => set({ volumeNormalization: v }),
+  // O PC reaplica aqui (o nó `margem` do grafo); o iPhone, no efeito do motor que lê isto.
+  setPreAmpAutomatico: (v) => {
+    definirPreAmpAutomatico(v);
+    set({ preAmpAutomatico: v });
+    void aplicarEqNoMotor(ganhosEmVigor(get()));
+  },
 
   extendQueueWithRadio: async () => {
     if (ouvirJuntos() || seguindoAmigo()) return false;
@@ -2050,6 +2347,7 @@ export const usePlayer = create<PlayerState>()(
       set({
         queue: merged,
         radioActive: true,
+        radioError: null,
         // Estas não vieram da lista: o Now Playing diz "From Radio" nelas.
         doRadio: [...live.doRadio, ...tracks.map((t) => trackKey(t))].slice(-200),
         shuffleOrder: live.shuffle
@@ -2430,6 +2728,8 @@ export const usePlayer = create<PlayerState>()(
       }
     }
     get()._yt?.setVolume?.(clamped * get().closeGain);
+    // O que o inteiro do player não baixa, baixa-o o grafo (lib/curvaDoVolume.ts).
+    acompanharGanhoFino(clamped);
   },
 
   registerYtControls: (c) => {
@@ -2455,9 +2755,10 @@ export const usePlayer = create<PlayerState>()(
     }
     if (s === 'ended') {
       if (ouvirJuntos()) { void comandarJam(jam => jam.avancar(true)); return; }
-      const { repeatMode, _yt } = get();
+      const { repeatMode, _yt, current } = get();
       if (repeatMode === 'one') {
-        _yt?.seek(0);
+        // Repete do início marcado (1/12), que é onde a música começa.
+        _yt?.seek(inicioEmMs(corteAoTocar(current)));
         _yt?.play();
         return;
       }
@@ -2466,6 +2767,8 @@ export const usePlayer = create<PlayerState>()(
     }
     // Confirmacao DO MOTOR: mexe na fase, nunca na intencao. Uma confirmacao
     // atrasada ressuscitava a reproducao depois de o utilizador pausar.
+    // Tocou: as falhas deixam de ser seguidas (E18).
+    if (s === 'playing') falhasSeguidas = 0;
     set(passo(get().maquina, s === 'playing' ? 'a-tocar' : 'em-pausa'));
     if (s === 'playing' && get().isPlaying && !get().closing) {
       set({ escutasDaSessao: { dono: donoDoSmartShuffle(), faixas: contextoParaSmartShuffle(get()) } });
@@ -2514,7 +2817,24 @@ export const usePlayer = create<PlayerState>()(
 
   _setDownloadProgress: (p) => set({ downloadProgress: p }),
 
+  _aplicarEqDaJam: (g, aReceber) => {
+    const anterior = get().eqDaJam, ganhos = g === null ? null : normalizarGanhos(g);
+    const igual = anterior === ganhos || !!anterior && !!ganhos && anterior.every((v, i) => v === ganhos[i]);
+    if (igual && get().eqDaJamAtivo === aReceber) return;
+    set({ eqDaJam: igual ? anterior : ganhos, eqDaJamAtivo: aReceber });
+    if (!igual) void aplicarEqNoMotor(ganhosEmVigor(get()));
+  },
+
+  _aplicarEqDaEscuta: (g) => {
+    const anterior = get().eqDaEscuta;
+    const ganhos = g === null ? null : normalizarGanhos(g);
+    if (anterior === ganhos || (anterior && ganhos && anterior.every((v, i) => v === ganhos[i]))) return;
+    set({ eqDaEscuta: ganhos });
+    void aplicarEqNoMotor(ganhosEmVigor(get()));
+  },
+
   setEqGanhos: (g, comoPadrao = false) => {
+    if (!comoPadrao && get().eqDaJamAtivo) return;
     const ganhos = normalizarGanhos(g);
     if (comoPadrao) {
       // SÓ o padrão -- é a mesma decisão, e a mesma razão, do `setPlaybackRate`
@@ -2530,6 +2850,18 @@ export const usePlayer = create<PlayerState>()(
       // pela linha das faixas.
       set({ padraoGanhos: ganhos });
       persistEqPadrao(ganhos).catch(() => {});
+      // A música que toca SEM EQ próprio já está a usar o padrão: ouve a mudança
+      // na hora (1/12, o feedback de um amigo: "tens de mudar de música para o
+      // EQ aplicar"). É o que o Recommended já fazia (`_definirRecomendado`). A
+      // promessa do controlo continua: uma música com EQ seu fica com o dela, e
+      // nada se guarda como EQ da música. No carro manda a curva da viagem; na
+      // Jam e a ouvir com um amigo, o `aplicarEqNoMotor` manda a deles.
+      const st = get();
+      if (!segueABase(st) || st.carro) return;
+      const base = baseDoEq(st);
+      if (base.every((v, i) => v === st.eqGanhos[i])) return;
+      set({ eqGanhos: base });
+      void aplicarEqNoMotor(base);
       return;
     }
     // No carro mexe-se na curva da viagem, e a faixa não aprende nada: o que
@@ -2735,22 +3067,78 @@ export const usePlayer = create<PlayerState>()(
   limparProximas: () => {
     if (ouvirJuntos()) return 0;
     const proximas = get().upcomingQueue();
-    if (proximas.length === 0) return 0;
+    invalidarPedidosDoSmartShuffle();
+    radioRequest++;
+    const parado = { radioMode: 'off' as const, radioStopped: true, radioError: null,
+      radioActive: false, radioContext: [], radioOwner: null, doRadio: [], sugeridas: [] };
+    if (proximas.length === 0) { set(parado); return 0; }
     const sai = new Set(proximas.map((p) => p.index));
     const { queue, queueIndex, shuffle } = get();
     const antes = [...sai].filter((i) => i < queueIndex).length;
-    set({ queue: queue.filter((_, i) => !sai.has(i)), queueIndex: queueIndex - antes, postasAMao: [] });
+    set({ queue: queue.filter((_, i) => !sai.has(i)), queueIndex: queueIndex - antes, postasAMao: [], ...parado });
     // O percurso do shuffle guarda chaves; as que saíram deixam de ter faixa.
     if (shuffle) get()._ensureShuffleOrder();
     return proximas.length;
   },
 
-  fotografiaDaFila: () => {
+  baralharProximas: () => {
+    if (ouvirJuntos() || seguindoAmigo()) return 0;
     const s = get();
-    return { queue: s.queue, queueIndex: s.queueIndex, shuffleOrder: s.shuffleOrder, atual: s.current ? trackKey(s.current) : null };
+    const proximas = s.upcomingQueue();
+    const fixas = postasAMaoAFrente(proximas, new Set(s.postasAMao), (p) => trackKey(p.track));
+    if (proximas.length - fixas < 2) return 0;
+    if (s.shuffle && s.shuffleOrder.length) {
+      const ordem = get()._ensureShuffleOrder();
+      const atual = s.queue[s.queueIndex] ? trackKey(s.queue[s.queueIndex]) : null;
+      const i = atual ? ordem.indexOf(atual) : -1;
+      if (i < 0) return 0;
+      set({ shuffleOrder: [...ordem.slice(0, i + 1), ...baralharDepois(ordem.slice(i + 1), fixas)] });
+    } else {
+      set({ queue: [...s.queue.slice(0, s.queueIndex + 1), ...baralharDepois(s.queue.slice(s.queueIndex + 1), fixas)] });
+    }
+    return proximas.length - fixas;
   },
 
-  reporFila: (foto) => {
+  tirarVarias: (indices) => {
+    if (ouvirJuntos()) return 0;
+    const s = get();
+    const r = tirarIndices(s.queue, s.queueIndex, indices);
+    if (!r.tiradas) return 0;
+    const ficam = new Set(r.queue.map(trackKey));
+    set({ queue: r.queue, queueIndex: r.queueIndex, postasAMao: s.postasAMao.filter((k) => ficam.has(k)) });
+    if (s.shuffle) get()._ensureShuffleOrder();
+    return r.tiradas;
+  },
+
+  porVariasASeguir: (indices) => {
+    if (ouvirJuntos() || seguindoAmigo()) return 0;
+    const s = get();
+    const validos = [...new Set(indices)].filter((i) => i >= 0 && i < s.queue.length && i !== s.queueIndex);
+    if (!validos.length) return 0;
+    if (s.shuffle && s.shuffleOrder.length) {
+      const ordem = get()._ensureShuffleOrder();
+      const atual = s.queue[s.queueIndex] ? trackKey(s.queue[s.queueIndex]) : null;
+      if (!atual) return 0;
+      set({ shuffleOrder: chavesLogoASeguir(ordem, atual, validos.map((i) => trackKey(s.queue[i]))) });
+    } else {
+      const r = porLogoASeguir(s.queue, s.queueIndex, validos);
+      set({ queue: r.queue, queueIndex: r.queueIndex });
+    }
+    return validos.length;
+  },
+
+  fotografiaDaFila: () => {
+    const s = get();
+    return { queue: s.queue, queueIndex: s.queueIndex, shuffleOrder: s.shuffleOrder, atual: s.current ? trackKey(s.current) : null,
+      radio: {
+        radioMode: s.radioMode === 'preparing' ? 'off' : s.radioMode,
+        radioStopped: s.radioMode === 'preparing' || s.radioStopped,
+        radioTipo: s.radioTipo, radioContext: s.radioContext, radioOwner: s.radioOwner,
+        radioActive: s.radioActive, doRadio: s.doRadio, radioListeningSession: s.radioListeningSession,
+      } };
+  },
+
+  reporFila: (foto, opcoes) => {
     if (ouvirJuntos()) return false;
     const s = get();
     const atual = s.current ? trackKey(s.current) : null;
@@ -2761,9 +3149,31 @@ export const usePlayer = create<PlayerState>()(
       ? foto.queueIndex
       : foto.queue.findIndex((t) => trackKey(t) === atual);
     if (i < 0) return false;
-    set({ queue: foto.queue, queueIndex: i, shuffleOrder: foto.shuffleOrder });
+    const radio = opcoes?.radio ? foto.radio : undefined;
+    if (radio) radioRequest++;
+    set({ queue: foto.queue, queueIndex: i, shuffleOrder: foto.shuffleOrder, ...(radio ? { ...radio, radioError: null } : {}) });
     return true;
   },
+
+  voltarAFilaAnterior: () => {
+    const f = get().filaAnterior;
+    if (!f || ouvirJuntos() || seguindoAmigo()) return false;
+    // A que se deixa agora fica no lugar dela: voltar outra vez troca as duas.
+    const agora = fotoParaVoltar(get());
+    const troca = agora && valeGuardarAFilaDeixada(
+      { ...resumoDaFila(agora.queue, agora.origem), faltam: agora.faltam }, resumoDaFila(f.queue, f.origem)) ? agora : null;
+    ++mudancasDoShuffle;
+    set({ shuffle: f.shuffle, shuffleInteligente: f.shuffleInteligente });
+    // O mesmo caminho do "Continue here": instala a fila e retoma no segundo
+    // certo nos dois motores. Não abre o leitor nem mexe no Radio (fica desligado).
+    get().adoptSession({ track: f.faixa, queue: f.queue, queueIndex: f.queueIndex, positionMs: f.posicaoMs });
+    set({ origemDaFila: f.origem, filaAnterior: troca, ...(f.shuffle ? { shuffleOrder: f.shuffleOrder } : {}) });
+    persistShuffle(f.shuffle).catch(() => {});
+    persistShuffleInteligente(f.shuffleInteligente).catch(() => {});
+    return true;
+  },
+
+  esquecerFilaAnterior: () => { if (get().filaAnterior) set({ filaAnterior: null }); },
 
   removeFromQueue: (index) => {
     if (ouvirJuntos()) return; // A fila Jam usa retirarSugestao, por id do servidor.

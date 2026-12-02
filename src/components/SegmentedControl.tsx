@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { hapticSelection } from '../lib/haptics';
 import { colors, radii } from '../theme';
+import { pedirFluidez } from '../state/fluidez';
 
 interface Props {
   options: string[];
@@ -22,7 +23,11 @@ export function SegmentedControl({ options, value, onChange, accents }: Props) {
   const [width, setWidth] = useState(0);
   const anim = useRef(new Animated.Value(value)).current;
 
+  // A 120 Hz quando muda (28/11, A3 da análise do iPhone); ao montar não há nada a andar.
+  const montado = useRef(false);
   useEffect(() => {
+    if (montado.current) pedirFluidez(500);
+    montado.current = true;
     Animated.spring(anim, {
       toValue: value,
       useNativeDriver: true,

@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, Text, View } from 'react-native';
@@ -8,10 +8,12 @@ import { capaParaLista } from '../lib/capaDoEcraBloqueado';
 import { contextoDaPrateleira } from '../lib/contextoDaDescoberta';
 import { useMisturaDoDia } from '../state/misturaDoDia';
 import { usePlayer } from '../state/player';
+import { SkeletonDaCapa } from './Skeleton';
 import { useTheme } from '../state/theme';
-import { colors, radii, spacing, type } from '../theme';
+import { colors, ESCALA_MAXIMA, radii, spacing, type } from '../theme';
 import type { Track } from '../types';
 import { ArtworkCollage } from './ArtworkCollage';
+import { PlayDeMetal } from './PlayDeMetal';
 
 const LADO = 76;
 
@@ -29,7 +31,8 @@ function capaDe(t: Track): string {
  * em vez de ocupar o topo com um vazio. Ver `lib/misturaDoDia.ts`.
  */
 export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
-  aoAbrir: () => void;
+  /** Com a capa do cartão em destaque (24/11): a página abre a partir dela. */
+  aoAbrir: (capa?: { no: View | null; uri: string | null }) => void;
   /**
    * Na Home (3/10, variante A): a capa grande a encher o cartão, com o nome e
    * os artistas da mistura por cima. Sem isto, a linha compacta de sempre.
@@ -39,8 +42,12 @@ export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
   const faixas = useMisturaDoDia((s) => s.faixas);
   const estado = useMisturaDoDia((s) => s.estado);
   const playTrack = usePlayer((s) => s.playTrack);
-  const theme = useTheme((s) => s.theme);
+  // A1 (28/11, análise do iPhone): com o leitor aberto por cima, esta página não
+  // se vê, por isso fica no destino da cor (um redesenho por música) em vez de
+  // redesenhar nos 10 passos da passagem, a meio do Eclipse.
+  const theme = useTheme((s) => (usePlayer.getState().expanded ? s.destino : s.theme));
   const capas = useMemo(() => faixas.map(capaDe).filter(Boolean).slice(0, 4), [faixas]);
+  const capaDoDestaque = useRef<View>(null);
   // "Isak, Dillaz, Morad and more": os primeiros artistas, sem repetir.
   const artistas = useMemo(() => {
     const nomes: string[] = [];
@@ -68,7 +75,7 @@ export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
       : `${artistas.length ? `${artistas.join(', ')} and more · ` : ''}${faixas.length} songs`;
     return (
       <Pressable
-        onPress={aFazer ? undefined : aoAbrir}
+        onPress={aFazer ? undefined : () => aoAbrir({ no: capaDoDestaque.current, uri: capas[0] ?? null })}
         accessibilityRole="button"
         accessibilityLabel="Daily mix"
         style={({ pressed }) => ({
@@ -87,31 +94,33 @@ export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         />
         {capa ? (
-          <Image
-            source={{ uri: capa }}
-            style={{ position: 'absolute', left: spacing.lg, top: spacing.lg, width: 148, height: 148, borderRadius: radii.md }}
-            contentFit="cover"
-            transition={250}
-          />
+          <View ref={capaDoDestaque} collapsable={false} style={{ position: 'absolute', left: spacing.lg, top: spacing.lg, width: 148, height: 148 }}>
+            <Image
+              source={{ uri: capa }}
+              style={{ width: 148, height: 148, borderRadius: radii.md }}
+              contentFit="cover"
+              transition={250}
+            />
+          </View>
+        ) : aFazer ? (
+          // A fazer-se: a forma da capa com a luz (28/11, E12 da análise do iPhone),
+          // e não um cartão liso com "Making today's mix…" sozinho.
+          <View style={{ position: 'absolute', left: spacing.lg, top: spacing.lg }}><SkeletonDaCapa lado={148} /></View>
         ) : null}
-        <View style={{ position: 'absolute', left: capa ? spacing.lg + 148 + spacing.md : spacing.lg, right: spacing.lg, top: spacing.lg, bottom: 76, gap: 4 }}>
-          <Text numberOfLines={2} style={{ fontSize: 22, fontWeight: '800', color: '#fff' }}>Your Daily mix</Text>
-          <Text numberOfLines={3} style={[type.caption, { color: 'rgba(255,255,255,0.78)' }]}>{legenda}</Text>
+        <View style={{ position: 'absolute', left: capa || aFazer ? spacing.lg + 148 + spacing.md : spacing.lg, right: spacing.lg, top: spacing.lg, bottom: 76, gap: 4 }}>
+          {/* Um cartão de altura fixa (28/11, E4 da análise do iPhone): com a letra
+              do sistema grande o título ficava "Your D…", os artistas saíam pela
+              base do cartão e o play ficava por cima deles. O título cabe numa
+              linha (encolhe um pouco se for preciso) e os dois crescem só até à
+              escala das caixas fixas. */}
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={ESCALA_MAXIMA.fixa}
+            style={{ fontSize: 22, fontWeight: '800', color: '#fff' }}>Your Daily mix</Text>
+          <Text numberOfLines={3} maxFontSizeMultiplier={ESCALA_MAXIMA.fixa} style={[type.caption, { color: 'rgba(255,255,255,0.78)' }]}>{legenda}</Text>
         </View>
         {!aFazer && (
-          <Pressable
-            onPress={tocar}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Play Daily mix"
-            style={({ pressed }) => ({
-              position: 'absolute', right: spacing.lg, bottom: spacing.lg,
-              width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff',
-              alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1,
-            })}
-          >
-            <Ionicons name="play" size={22} color="#060608" style={{ marginLeft: 2 }} />
-          </Pressable>
+          // O play de metal (24/11), como todos os da app.
+          <PlayDeMetal lado={48} label="Play Daily mix" onPress={tocar} hitSlop={8}
+            style={{ position: 'absolute', right: spacing.lg, bottom: spacing.lg }} />
         )}
       </Pressable>
     );
@@ -119,7 +128,7 @@ export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
 
   return (
     <Pressable
-      onPress={aFazer ? undefined : aoAbrir}
+      onPress={aFazer ? undefined : () => aoAbrir()}
       accessibilityRole="button"
       accessibilityLabel="Daily mix"
       style={({ pressed }) => ({
@@ -142,18 +151,7 @@ export function CartaoDaMisturaDoDia({ aoAbrir, destaque = false }: {
         </Text>
       </View>
       {!aFazer && (
-        <Pressable
-          onPress={tocar}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Play Daily mix"
-          style={({ pressed }) => ({
-            width: 44, height: 44, borderRadius: 22, backgroundColor: theme.color,
-            alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1,
-          })}
-        >
-          <Ionicons name="play" size={20} color={colors.bg} style={{ marginLeft: 2 }} />
-        </Pressable>
+        <PlayDeMetal lado={44} label="Play Daily mix" onPress={tocar} hitSlop={8} />
       )}
     </Pressable>
   );

@@ -138,11 +138,13 @@ caso('o botão do canto e o F abrem a capa inteira; só com a página à vista e
   assert.match(HERO, /if \(!eTeclaDaCapa\(e as unknown as Parameters<typeof eTeclaDaCapa>\[0\]\)\) return;/);
 });
 caso('a capa inteira é um diálogo num portal fixo (a armadilha do Save), com Esc, clique e foco', () => {
-  assert.match(HERO, /createPortal\(\n\s+<div ref=\{caixaRef\} role="dialog" aria-modal="true"/);
+  // Numa Saida (22/11): fechada, sai como os diálogos.
+  assert.match(HERO, /<Saida aberto=\{aberta && !!cover\}>\{\(\) => createPortal\(\n\s+<CapaInteira caixaRef=\{caixaRef\} cover=\{cover!\} aoFechar=\{\(\) => setAberta\(false\)\} \/>/);
+  assert.match(HERO, /return <div ref=\{caixaRef\} role="dialog" aria-modal="true"/);
   assert.match(HERO, /position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 320/);
   assert.match(HERO, /objectFit: 'contain'/, 'a fotografia inteira, sem cortes');
   assert.match(HERO, /if \(aberta && e\.key === 'Escape'\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); setAberta\(false\); return; \}/);
-  assert.match(HERO, /onClick=\{\(\) => setAberta\(false\)\}/);
+  assert.match(HERO, /data-dt=\{aSair \? 'veu a-sair' : 'veu'\} onClick=\{aoFechar\}/);
   assert.match(HERO, /antesDoFoco\.current = document\.activeElement as HTMLElement \| null;/);
 });
 caso('as ações da identidade são as de sempre (editar, mensagem, "You two", adicionar)', () => {
@@ -152,6 +154,20 @@ caso('nada de className nem de backdrop-filter', () => {
   const sem = HERO.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/className\s*[=:]/.test(sem));
   assert.ok(!/backdrop-?[fF]ilter/.test(HERO));
+});
+
+caso('a sombra do nome não fica num retângulo (22/11)', () => {
+  // No RNW o `numberOfLines` é um `overflow: hidden` no texto: cortava a sombra de 40 px
+  // em cantos vivos (o João: "esta sombra feia") e a cauda do "y".
+  const nome = HERO.replace(/\r\n/g, '\n').match(/<Text accessibilityRole="header"[\s\S]*?\{nome\}<\/Text>/)?.[0] ?? '';
+  assert.ok(nome, 'o nome está lá');
+  assert.ok(!/numberOfLines/.test(nome), 'o nome voltou a cortar a sombra');
+  assert.match(nome, /whiteSpace: 'nowrap'/, 'numa linha só, sem cortar');
+  // No artista o nome guarda as duas linhas; a sombra vai num invólucro (um filtro não é cortado).
+  const artista = readFileSync('src/desktop/paginas/BibliotecaPages.web.tsx', 'utf8');
+  assert.match(artista, /<View style=\{artistStyles\.sombraDoNome\}><Text numberOfLines=\{2\} style=\{artistStyles\.heroiNome\}>\{name\}<\/Text><\/View>/);
+  assert.match(artista, /sombraDoNome: \{ filter: 'drop-shadow\(0 2px 15px rgba\(0,0,0,0\.35\)\)' \}/);
+  assert.ok(!/heroiNome: \{[^}]*textShadow/.test(artista), 'a sombra voltou para o texto do artista');
 });
 
 if (falhas) { console.log(`\n${falhas} falha(s)`); process.exit(1); }

@@ -1,6 +1,6 @@
 {
   "name": "duotone",
-  "version": "5.7.0",
+  "version": "7.7.5",
   "description": "A desktop-first music library and player for Windows.",
   "author": "Duotone",
   "main": "index.ts",
@@ -23,8 +23,10 @@
     "test:jam": "node --experimental-strip-types --import ./scripts/registar-duplos.mjs scripts/test-jam-store.ts && node scripts/test-ouvir-juntos.mjs"
   },
   "dependencies": {
+    "@bacons/apple-targets": "5.0.0",
     "@expo/metro-runtime": "~57.0.15",
     "@expo/vector-icons": "^15.0.2",
+    "@legendapp/list": "^3.7.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "12.0.1",
     "@react-native-masked-view/masked-view": "0.3.2",
@@ -45,6 +47,7 @@
     "expo-crypto": "~57.0.2",
     "expo-dev-client": "~57.0.18",
     "expo-file-system": "~57.0.0",
+    "expo-glass-effect": "~57.0.5",
     "expo-haptics": "~57.0.2",
     "expo-image": "~57.0.4",
     "expo-image-manipulator": "~57.0.15",
@@ -56,20 +59,26 @@
     "expo-secure-store": "~57.0.3",
     "expo-status-bar": "~57.0.1",
     "expo-task-manager": "~57.0.15",
-    "expo-updates": "57.0.29",
     "expo-video": "~57.0.3",
     "expo-web-browser": "~57.0.2",
+    "qrcode-generator": "2.0.4",
     "react": "19.2.3",
     "react-dom": "^19.2.3",
     "react-native": "0.86.3",
     "react-native-gesture-handler": "~2.32.0",
+    "react-native-keyboard-controller": "1.21.9",
+    "react-native-mmkv": "^4.3.2",
+    "react-native-nitro-modules": "^0.37.1",
     "react-native-pager-view": "8.0.2",
+    "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
     "react-native-url-polyfill": "^2.0.0",
     "react-native-web": "^0.21.2",
     "react-native-webview": "13.16.1",
-    "zustand": "^5.0.5"
+    "react-native-worklets": "0.10.1",
+    "zustand": "^5.0.5",
+    "expo-updates": "57.0.29"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -82,6 +91,15 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "~6.0.3",
     "wait-on": "^8.0.5"
+  },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "buildFromSource": [
+          "expo-video"
+        ]
+      }
+    }
   },
   "private": true,
   "build": {

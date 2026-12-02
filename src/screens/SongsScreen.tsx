@@ -1,4 +1,5 @@
 import { useOfflineMode } from '../hooks/useOfflineMode';
+import { ListaAnimada } from '../components/ListaAnimada';
 import { OfflineNotice } from '../components/OfflineNotice';
 import { useAuth } from '../state/auth';
 import { isAudioCached,useAudioCache } from '../lib/youtubeCache';
@@ -8,7 +9,6 @@ import { displayArtist } from '../lib/artistName';
 import { useFocusEffect, useNavigation, useScrollToTop } from '@react-navigation/native';
 import { useDestinos } from '../navigation/destinos';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -37,6 +37,8 @@ import { useSaved } from '../state/saved';
 import { hapticSelection } from '../lib/haptics';
 import { usePlayer } from '../state/player';
 import { BrilhoDoEcra } from '../components/BrilhoDoEcra';
+import { PlayDeMetal } from '../components/PlayDeMetal';
+import { SeletorDeTexto } from '../components/SeletorDeTexto';
 import { useTheme } from '../state/theme';
 import { colors, MINI_PLAYER_HEIGHT, radii, spacing, type } from '../theme';
 import type { Track } from '../types';
@@ -85,7 +87,10 @@ export function SongsScreen() {
   // Search & Theme states
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const theme = useTheme((s) => s.theme);
+  // A1 (28/11, análise do iPhone): com o leitor aberto por cima, esta página não
+  // se vê, por isso fica no destino da cor (um redesenho por música) em vez de
+  // redesenhar nos 10 passos da passagem, a meio do Eclipse.
+  const theme = useTheme((s) => (usePlayer.getState().expanded ? s.destino : s.theme));
 
   // Sorting state -- fica guardada (9/10): voltava sempre a "Recent". A
   // preferência é a mesma do PC, que tem mais ordens; aqui só "A–Z" é outra.
@@ -206,14 +211,11 @@ export function SongsScreen() {
   const conteudoDaLista = useMemo(() => ({ paddingBottom: bottomPad, paddingTop: cab.espaco }), [bottomPad, cab.espaco]);
   // As posições das linhas contam com o espaço do cabeçalho e com o Play/Shuffle
   // por cima delas: a virtualização mede a partir do topo do conteúdo.
-  const [alturaDoTopoDaLista, setAlturaDoTopoDaLista] = useState(0);
   // A altura das linhas segue as listas compactas (10/10, personalização).
   const alturaDaFila = alturaDaLinha(useAparencia((s) => s.listas));
-  const posicaoDaLinha = useCallback((_: ArrayLike<Track> | null | undefined, index: number) => ({
-    length: alturaDaFila,
-    offset: cab.espaco + alturaDoTopoDaLista + alturaDaFila * index,
-    index,
-  }), [cab.espaco, alturaDoTopoDaLista, alturaDaFila]);
+  // Todas as linhas têm a mesma altura: a Legend List sabe onde cada uma fica
+  // sem as medir, e mede o cabeçalho ela própria (16/11).
+  const alturaFixa = useCallback(() => alturaDaFila, [alturaDaFila]);
 
   // Estáveis (27/9): com o `React.memo` do TrackRow, uma linha só se redesenha
   // quando muda o que ela mostra. O `current` já não passa por aqui -- cada
@@ -247,24 +249,15 @@ export function SongsScreen() {
     </>
   );
   const cabecalhoDaLista = (
-    <View onLayout={(e) => setAlturaDoTopoDaLista(e.nativeEvent.layout.height)}>
+    <View>
       {avisosDoTopo}
           {!selectMode && sortedTracks.length > 0 && (
+            // O Play e o Shuffle como os da playlist e do álbum (28/11, E7 da
+            // análise do iPhone): o play de metal ao centro e o shuffle num círculo.
+            // Eram duas pílulas largas, a única lista com outra forma.
             <View style={styles.actionRow}>
-              <Pressable
-                style={styles.playButton}
-                onPress={() => void tocarLista(sortedTracks, ligado, inteligente, ORIGEM_GUARDADAS)}
-              >
-                <LinearGradient
-                  colors={theme.gradient}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.buttonGradient}
-                >
-                  <Ionicons name="play" size={18} color={theme.textColorOnGradient} />
-                  <Text style={[styles.buttonTextPlay, { color: theme.textColorOnGradient }]}>Play</Text>
-                </LinearGradient>
-              </Pressable>
+              <PlayDeMetal lado={60} label="Play Liked Songs"
+                onPress={() => void tocarLista(sortedTracks, ligado, inteligente, ORIGEM_GUARDADAS)} />
 
               <Pressable
                 style={[
@@ -294,29 +287,15 @@ export function SongsScreen() {
                   size={20}
                   color={ligado && !inteligente ? theme.color : colors.text}
                 />
-                <Text style={[
-                  styles.buttonTextShuffle,
-                  ligado && !inteligente && { color: theme.color },
-                ]}>{inteligente ? 'Smart' : 'Shuffle'}</Text>
               </Pressable>
             </View>
           )}
           {/* Sorting & Edit Mode Filters */}
           <View style={styles.filtersRow}>
-            <View style={styles.filters}>
-              <Pressable
-                style={[styles.chip, sortBy === 'recent' && styles.chipActive]}
-                onPress={() => setSortBy('recent')}
-              >
-                <Text style={[styles.chipLabel, sortBy === 'recent' && { color: colors.text }]}>Recent</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.chip, sortBy === 'az' && styles.chipActive]}
-                onPress={() => setSortBy('az')}
-              >
-                <Text style={[styles.chipLabel, sortBy === 'az' && { color: colors.text }]}>A–Z</Text>
-              </Pressable>
-            </View>
+            {/* A ordem: texto com a linha de luz (28/11, E6 da análise do iPhone). */}
+            <SeletorDeTexto tamanho="pequeno" rotulo="Sort"
+              opcoes={[{ id: 'recent', label: 'Recent' }, { id: 'az', label: 'A–Z', acessivel: 'A to Z' }]}
+              valor={sortBy} aoEscolher={setSortBy} />
 
             <Pressable
               style={[styles.selectButton,offline&&{opacity:0.4}]}
@@ -422,16 +401,16 @@ export function SongsScreen() {
         </View>
       ) : (
         <View style={{ flex: 1 }}>
-          <Animated.FlatList
+          {/* A Legend List (16/11, pedido do João): as linhas reaproveitam os
+              contentores em vez de montar e desmontar a cada ecrã rolado, e
+              com milhares de gostadas não há espaços em branco a rolar depressa.
+              A versão animada aceita o `Animated.event` nativo do título que encolhe. */}
+          <ListaAnimada
             ref={topo}
             data={sortedTracks}
             keyExtractor={chaveDaLinha}
-            initialNumToRender={12}
-            maxToRenderPerBatch={10}
-            updateCellsBatchingPeriod={50}
-            windowSize={7}
-            removeClippedSubviews
-            getItemLayout={posicaoDaLinha}
+            getFixedItemSize={alturaFixa}
+            estimatedItemSize={alturaDaFila}
             ListHeaderComponent={cabecalhoDaLista}
             contentContainerStyle={conteudoDaLista}
             onScroll={cab.onScroll}
@@ -486,6 +465,7 @@ export function SongsScreen() {
       <TrackActionsSheet
         visible={!!actionTrack}
         track={actionTrack}
+        origem={ORIGEM_GUARDADAS}
         onClose={() => setActionTrack(null)}
         aoMudarBiblioteca={load}
       />
@@ -510,27 +490,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
     marginBottom: spacing.md,
-  },
-  filters: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  chipActive: {
-    backgroundColor: colors.surfacePressed,
-    borderColor: colors.borderStrong,
-  },
-  chipLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textSecondary,
   },
   selectButton: {
     paddingVertical: 6,
@@ -572,45 +531,23 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
-    gap: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xl,
     paddingHorizontal: spacing.xl,
     marginBottom: spacing.lg,
   },
-  playButton: {
-    flex: 1,
-    height: 48,
-    borderRadius: radii.xl,
-    overflow: 'hidden',
-  },
-  buttonGradient: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  buttonTextPlay: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
   shuffleButton: {
-    flex: 1,
+    width: 48,
     height: 48,
-    borderRadius: radii.xl,
+    borderRadius: 24,
     // O brilho do modo inteligente estica-se por este botao; e o raio daqui
     // que lhe da a forma.
     overflow: 'hidden',
-    backgroundColor: colors.surfaceHigh,
-    flexDirection: 'row',
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  buttonTextShuffle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.text,
   },
 });

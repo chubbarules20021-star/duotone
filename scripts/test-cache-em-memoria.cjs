@@ -61,6 +61,14 @@ async function caso(nome, f) {
     await cache.cacheGet('conta', HORA);
     assert.equal(leituras, 2);
   });
+  await caso('o que é da conta lido duas vezes AO MESMO TEMPO é um pedido só (16/11)', async () => {
+    linhas.set('conta-junta', { payload: 7, fetched_at: new Date().toISOString() });
+    const [a, b] = await Promise.all([cache.cacheGet('conta-junta', HORA), cache.cacheGet('conta-junta', HORA)]);
+    assert.deepEqual([a, b], [7, 7]);
+    assert.equal(leituras, 1, 'os dois partilham o pedido a meio');
+    await cache.cacheGet('conta-junta', HORA);
+    assert.equal(leituras, 2, 'uma leitura a seguir volta ao servidor');
+  });
   await caso('uma falta também fica lembrada, e o cacheSet a seguir substitui-a', async () => {
     assert.equal(await cache.cacheGet('b', HORA, { memoria: true }), null);
     assert.equal(await cache.cacheGet('b', HORA, { memoria: true }), null);
@@ -85,6 +93,24 @@ async function caso(nome, f) {
     soltar();
     assert.deepEqual([await um, await dois], [7, 7]);
     assert.equal(leituras, 1);
+  });
+  await caso('os metadados do Deezer nunca vão ao Supabase (11/11)', async () => {
+    linhas.set('deezer:vizinhanca:v2:x', { payload: { velho: true }, fetched_at: new Date().toISOString() });
+    assert.equal(await cache.cacheGet('deezer:vizinhanca:v2:x', HORA, { memoria: true }), null, 'nem lê o que lá está');
+    await cache.cacheSet('deezer:vizinhanca:v2:x', { novo: true });
+    assert.deepEqual(await cache.cacheGet('deezer:vizinhanca:v2:x', HORA, { memoria: true }), { novo: true }, 'fica na memória');
+    assert.equal(await cache.cacheGet('deezer:album:v1:1', HORA), null, 'nem sem memória');
+    assert.equal(leituras, 0);
+    assert.equal(escritas, 0);
+    assert.equal(cache.soNoAparelho('search:v2:x'), false, 'a pesquisa da Data API continua partilhada');
+    assert.equal(cache.soNoAparelho('playlists_search:v2:x'), false, 'a pesquisa de playlists também');
+  });
+  await caso('as playlists importadas ficam só na memória (15/11)', async () => {
+    const antes = { leituras, escritas };
+    await cache.cacheSet('playlist:ytm:v1:PLx', { faixas: [1, 2] });
+    assert.deepEqual(await cache.cacheGet('playlist:ytm:v1:PLx', HORA, { memoria: true }), { faixas: [1, 2] }, 'a mesma sessão volta a ter a lista');
+    assert.equal(await cache.cacheGet('playlist:ytm:v1:PLy', HORA, { memoria: true }), null, 'a que não está na memória não vai ao servidor');
+    assert.deepEqual({ leituras, escritas }, antes, 'nem leituras nem escritas no Supabase');
   });
   await caso('o catálogo e o YouTube leem com memória', async () => {
     for (const f of ['src/api/catalogo.ts', 'src/api/youtube.ts']) {

@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { INTERVALO_DA_VOLTA, mascaraDoTitulo, naoCabe, voltaDoTitulo } from '../lib/tituloQueRola';
+import { pedirFluidez } from '../state/fluidez';
 
 type Props = {
   texto: string;
@@ -70,6 +71,9 @@ export function TextoQueCabe({ texto, style, larguraDisponivel, rola = false, on
     const { distancia, duracaoMs } = voltaDoTitulo(larguraDoTexto);
     const esta = ++voltaAtual.current;
     setAAndar(true);
+    // A 120 Hz durante a volta (A3 da análise de 28/11): sem pedir, o texto
+    // a passar ficava nos 60 Hz do relógio do React Native.
+    pedirFluidez(duracaoMs + 100);
     Animated.timing(deslocamento, {
       toValue: -distancia,
       duration: duracaoMs,

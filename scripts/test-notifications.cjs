@@ -132,7 +132,7 @@ async function main() {
     hook.setState(fn(hook.setState,hook.getState));return hook;
   };
   const socialModule=load('src/state/social.ts',{
-    zustand:{create},'react-native':{AppState:{addEventListener:()=>({remove(){}})},Platform:{OS:'ios'}},
+    zustand:{create},'../lib/oQueMudou':{verificarMudancas:async()=>({mudou:true,confirmar(){}})},'react-native':{AppState:{addEventListener:()=>({remove(){}})},Platform:{OS:'ios'}},
     '../api/social':{
       getInboxItems:(desde)=>{desdes.push(desde??null);inboxCalls++;if(failInbox)return Promise.reject(Error('network'));
         if(inboxCalls===1)return new Promise(r=>{resolveFirst=r;});
@@ -143,7 +143,7 @@ async function main() {
     },
     '../lib/prefs':{getChatsVistos:async()=>({}),marcarChatVisto:async()=>({})},
     '../lib/supabase':{supabase:{rpc:async()=>({data:null,error:null}),channel:()=>channel,removeChannel:async()=>{}}},
-    '../lib/socialPresence':{estadoDaPresenca:()=>({})},'../lib/social':load('src/lib/social.ts'),
+    '../lib/socialPresence':{estadoDaPresenca:()=>({})},'../lib/presencaAoVivo': { ouvirPresencasAoVivo: () => ({ atualizar() {}, pausar() {}, retomar() {}, parar() {} }), presencaDoEstado: () => null },'../lib/social':load('src/lib/social.ts'),
     '../lib/profileMedia':{clearProfileMediaCache(){}},'../api/profiles':{getSocialConversations:async()=>[]},
     '../lib/appVisibility':{
       appEstaVisivel:()=>visible,
@@ -154,6 +154,7 @@ async function main() {
     '../lib/recuperacaoDaInbox':load('src/lib/recuperacaoDaInbox.ts'),
     '../lib/socialActivity':load('src/lib/socialActivity.ts'),
     '../api/conversationPreviews':{getConversationPreviews:async()=>({activity:{},previews:{},complete:true})},
+    './connectivity':{useConnectivity:{getState:()=>({offline:false})}},
   },{setInterval:(cb,ms)=>{intervals.set(ms,cb);return ms;},clearInterval:id=>intervals.delete(id),
     console:{warn(){}}});
   const stop=socialModule.iniciarSocial('me');await flush();

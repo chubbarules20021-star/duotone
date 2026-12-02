@@ -93,7 +93,8 @@ export function resumoDasPessoas(pessoas: readonly PessoaDaPlaylist[]): { caras:
 
 /** A linha de uma playlist na lista: diz que é colaborativa. */
 export function metaDaPlaylist(p: { trackCount: number; colaborativa?: boolean }): string {
-  const faixas = `${p.trackCount} ${p.trackCount === 1 ? 'track' : 'tracks'}`;
+  // "songs", como no resto da app (28/11, E9 da análise do iPhone; dizia "tracks").
+  const faixas = `${p.trackCount} ${p.trackCount === 1 ? 'song' : 'songs'}`;
   return p.colaborativa ? `Collaborative · ${faixas}` : faixas;
 }
 

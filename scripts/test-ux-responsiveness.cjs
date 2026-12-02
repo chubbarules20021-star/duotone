@@ -29,22 +29,27 @@ assert.notEqual(groups([...seeds]),groups(seeds),'bibliotecas distintas não par
 assert.equal(seeds[0].title,'saved-a','não altera a biblioteca original');
 
 const React={createElement:(type,props,...children)=>({type,props:{...props,children}}),
-  useRef:current=>({current}),useMemo:fn=>fn(),useEffect:fn=>fn()};
+  useRef:current=>({current}),useMemo:fn=>fn(),useEffect:fn=>fn(),useState:v=>[v,()=>{}]};
 const all=node=>!node||typeof node!=='object'?[]:[node,...(node.props.children??[]).flat(Infinity).flatMap(all)];
 let focused=true, cleanup, social={conversation:null}, backs=0;
 const navigation={goBack:()=>backs++,navigate(){}};
 const target={kind:'friend',id:'friend-a'};
 const {ConversaScreen}=load('src/screens/ConversaScreen.tsx',{
-  react:{...React,useCallback:fn=>fn},'react-native':{KeyboardAvoidingView:'Keyboard',Platform:{OS:'ios'}},
+  react:{...React,useCallback:fn=>fn},'react-native':{Platform:{OS:'ios'}},'../components/Teclado':{EvitarTeclado:'Keyboard'},
   '@react-navigation/native':{useIsFocused:()=>focused,useFocusEffect:fn=>{cleanup=fn();}},
+  // Os álbuns de uma conversa abrem numa página (26/11, item 15 do plano).
+  '../navigation/abrirAlbum':{abrirAlbum(){}},
   'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:59,bottom:34})},
   '../components/SocialHub':{SocialHub:'Hub'},'../components/socialTokens':{colors:{bg:'#000'}},
+  '../components/TrackActionsSheet':{TrackActionsSheet:'Menu'},'../components/YtPlaylistRecommendationSheet':{YtPlaylistRecommendationSheet:'AlbumSheet'},
   '../state/social':{useSocial:{getState:()=>social,setState:patch=>Object.assign(social,patch)}},
 });
 const screen=ConversaScreen({route:{params:target},navigation});
 const hub=all(screen).find(n=>n.type==='Hub');
 assert.equal(social.conversation,target);
 assert.equal(hub.props.conversationTarget,target);
+assert.equal(typeof hub.props.aoMenuDaFaixa,'function','the track menu is the list one, not the old sheet');
+assert.ok(all(screen).some(n=>n.type==='Menu'));
 hub.props.onCloseConversation();assert.equal(backs,1,'back uses a single native pop');
 cleanup();assert.equal(social.conversation,null,'blur releases the notification context');
 assert.equal(hub.props.conversationTarget,target,'closing preserves the rendered chat during the transition');
@@ -74,8 +79,9 @@ const acessibilidade=load('src/lib/acessibilidadeDoPc.ts',{});
 const camadas=acessibilidade.criarPilhaDeCamadas();
 let menuAberto=null;
 const tecla=(key,extra={})=>({key,preventDefault(){this.defaultPrevented=true;},...extra});
-const scope={exports:{},React,useEffect:fn=>{remove=fn();},useRef:current=>({current}),window:{addEventListener:(_k,fn)=>keydown=fn,removeEventListener:()=>keydown=null},
-  View:'View',P:'Pressable',Text:'Text',IconButton:'IconButton',StyleSheet:{absoluteFill:{}},ui:{},marcar:()=>({}),
+// A saída (22/11): aqui o diálogo está sempre aberto e montado.
+const scope={exports:{},React,useEffect:fn=>{remove=fn();},useRef:current=>({current}),useSaida:aberto=>({montado:aberto,aSair:false}),useASair:()=>false,SAIDA_MS:160,window:{addEventListener:(_k,fn)=>keydown=fn,removeEventListener:()=>keydown=null},
+  View:'View',P:'Pressable',Text:'Text',IconButton:'IconButton',StyleSheet:{absoluteFill:{}},ui:{},marcar:()=>({}),NoDialogo:{Provider:'NoDialogo'},
   camadas,focoAoTab:acessibilidade.focoAoTab,focaveisDentro:()=>[],requestAnimationFrame:()=>1,cancelAnimationFrame(){},document:{activeElement:null,querySelector:()=>menuAberto}};
 vm.runInNewContext(code,scope);
 const dialog=scope.exports.Dialog({open:true,title:'Share track',children:'recipients',onClose:()=>closes++});
@@ -94,7 +100,7 @@ remove();assert.equal(keydown,null);assert.equal(camadas.quantas,0,'ao fechar sa
 // No PC, todas as folhas partilhadas (Share, Add to playlist...) são este Dialog (5/10).
 const {BottomSheet}=load('src/components/BottomSheet.web.tsx',{
   react:React,'react-native':{View:'View',ScrollView:'ScrollView',FlatList:'FlatList'},'react-dom':{createPortal:(child,container)=>({child,container})},
-  '../desktop/ui.web':{Dialog:'Dialog'},'../hooks/useNotificationOverlay':{useNotificationOverlay(){}},
+  '../desktop/ui.web':{Dialog:'Dialog'},'../hooks/useNotificationOverlay':{useNotificationOverlay(){}},'../desktop/Saida.web':{Saida:'Saida'},
 });
 // load runs without document by default: hidden or server rendered stays empty.
 assert.equal(BottomSheet({visible:false,titulo:'Share',onClose(){},children:null}),null);
@@ -111,6 +117,8 @@ async function main(){
     '../lib/artistName':{chaveDeArtista:x=>x.toLowerCase(),displayArtist:t=>t.artist},
     '../lib/ultimaEscolha':choice,'./gruposDaBiblioteca':{gruposDaBiblioteca:()=>[{chave:'isak',faixas:seeds}]},
     './player':{usePlayer:{getState:()=>({tocarLista:async(...args)=>calls.push(['play',...args])})}},
+    // "Allow explicit content" ligada (a de origem, 1/12): o filtro deixa tudo como está.
+    './versoesClean':{filtroDeExplicitas:async()=>(faixas)=>faixas},
   });
   assert.equal(await tocarMixDoArtista('Isak',{faixas:seeds}),true,'artista sem Mix usa música relacionada');
   const radio=calls.find(c=>c[0]==='radio');assert.equal(radio[5],'session','não usa gosto global/Flow');

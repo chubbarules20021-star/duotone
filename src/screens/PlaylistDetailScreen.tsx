@@ -1,10 +1,18 @@
+import { useDestinos } from '../navigation/destinos';
 import { useNotificationOverlay } from '../hooks/useNotificationOverlay';
+import { ListaAnimada } from '../components/ListaAnimada';
 import { menuDaPlaylist } from '../lib/menuDaPlaylist';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { avisarRemocao, avisarErro, avisarFeito, avisarInfo } from '../lib/avisoDeRemocao';
 import { useOfflineMode } from '../hooks/useOfflineMode';
 import { faixasDaPlaylistSemRede } from '../api/playlistSnapshot';
-import { tocaSemRede, useRevisaoDosDownloads } from '../lib/descarregarFaixa';
+import {
+  cancelarDownloadDaLista, descarregarLista, podeDescarregar, situacaoDoDownloadDe, tirarDownloadsDaLista,
+  tocaSemRede, usarDadosMoveisNaLista, useDownloadDaLista, useRevisaoDosDownloads,
+} from '../lib/descarregarFaixa';
+import {
+  contarDaLista, downloadDaLista, TEXTO_DO_LOTE_PARADO, textoDoDescarregado, textoDoProgresso, textoDoTamanho,
+} from '../lib/downloadDaLista';
 import { useAudioCache } from '../lib/youtubeCache';
 import { tocaveisSemRede } from '../lib/playlistsSemRede';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -55,11 +63,14 @@ import { usePuxarParaAtualizar } from '../components/PuxarParaAtualizar';
 import { eColaborativa, papelNaPlaylist, podeMexerNasFaixas, quemPos, type PessoaDaPlaylist } from '../lib/playlistColaborativa';
 import { CarasDaPlaylist, PessoasDaPlaylist } from '../components/PessoasDaPlaylist';
 import { usePlaylists } from '../state/playlists';
+import { mudarCapaDaPlaylist, situacaoDaCapa, tirarCapaDaPlaylist } from '../state/capasDasPlaylists';
+import { capaEscolhida } from '../lib/capasDasPlaylists';
 import { estadoDoGuardar, mensagemDeFalhaAoGuardar } from '../lib/guardarPlaylist';
 import { BottomSheet } from '../components/BottomSheet';
 import { CabecalhoDaPlaylist } from '../components/CabecalhoDaPlaylist';
 import { ConfirmSheet } from '../components/ConfirmSheet';
-import { EmptyState } from '../components/EmptyState';
+import { EmptyState } from '../components/EmptyState';
+
 import { SkeletonDeFaixas } from '../components/Skeleton';
 import { PillButton } from '../components/PillButton';
 import { Input } from '../components/Input';
@@ -67,7 +78,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Screen, useCabecalhoQueEncolhe } from '../components/Screen';
 import { TrackActionsSheet } from '../components/TrackActionsSheet';
 import { TrackRow } from '../components/TrackRow';
-import { YtPlaylistShareSheet } from '../components/YtPlaylistShareSheet';
 import { ShareFriendSheet } from '../components/ShareFriendSheet';
 import { hapticNotification, hapticSelection } from '../lib/haptics';
 import { correspondeAPesquisa } from '../lib/searchText';
@@ -83,6 +93,9 @@ import { capaParaLista } from '../lib/capaDoEcraBloqueado';
 import { ArtworkCollage } from '../components/ArtworkCollage';
 import { LinhaArrastavel } from '../components/LinhaArrastavel';
 import { DeslizarParaTirar } from '../components/DeslizarParaTirar';
+import { PlayDeMetal } from '../components/PlayDeMetal';
+import { LinhaEmCascata, useVoltarDaPagina } from '../components/PaginaDoQuadrado';
+import { dadosDoVoo } from '../state/vooDoQuadrado';
 import { useArrastarLista } from '../hooks/useArrastarLista';
 import {
   comecarRascunho, desfazerTirada, haAlgoParaGravar, moverNoRascunho, planoDeGravacao, tirarDoRascunho,
@@ -90,16 +103,22 @@ import {
 } from '../lib/edicaoDaPlaylist';
 import { useAlturaDosSeparadores } from '../state/doca';
 import { mensagemDeErro } from '../lib/mensagemDeErro';
+import { useConnectivity } from '../state/connectivity';
 import { DentroDeUmModal, useModalDoRNAberto } from '../components/dentroDeUmModal';
 
 import { FRASES_DOS_ESTADOS } from '../lib/frasesDosEstados';
+import { atualizarDaOrigem, esquecerOrigem } from '../state/origemDasPlaylists';
 import { acoesDaLinha, fraseDoMover } from '../lib/menuDaFaixa';
 type Props = NativeStackScreenProps<RootStackParamList, 'PlaylistDetail'>;
 
 export function PlaylistDetailScreen({ route, navigation }: Props) {
+  // Os vazios dizem para onde ir (25/11, item 14 do plano de melhorias).
+  const { irPara } = useDestinos();
+  // Voltar encolhe até ao quadrado de onde abriu, se abriu por um (24/11).
+  const voltar = useVoltarDaPagina();
   // A barra de cima flutua sobre a capa e mostra o nome pequeno quando o
   // grande passa por baixo dela (3/10, o modo herói do Screen).
-  const cab = useCabecalhoQueEncolhe();
+  const cab = useCabecalhoQueEncolhe(true);
   const [fimDoNome, setFimDoNome] = useState(260);
   const { id } = route.params;
   // A conta do aparelho: sem rede a sessão pode não se renovar (16/10).
@@ -147,16 +166,17 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
   // A pesquisa vive numa lupa na barra de cima (28/9): sempre à mão numa
   // playlist longa, sem empurrar a capa para baixo.
   const [procurarAberto, setProcurarAberto] = useState(false);
-  const [partilharAberto, setPartilharAberto] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
   const [shareFriendOpen, setShareFriendOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeItems, setMergeItems] = useState<Playlist[]>([]);
-  const theme = useTheme((s) => s.theme);
+  // A1 (28/11, análise do iPhone): com o leitor aberto por cima, esta página não
+  // se vê, por isso fica no destino da cor (um redesenho por música) em vez de
+  // redesenhar nos 10 passos da passagem, a meio do Eclipse.
+  const theme = useTheme((s) => (usePlayer.getState().expanded ? s.destino : s.theme));
 
   // States for Add Tracks Modal
   const [addTracksOpen, setAddTracksOpen] = useState(false);
@@ -369,6 +389,10 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
     }
   }, [id, offline, userId]);
 
+  // Uma playlist importada de um link atualiza-se sozinha ao abrir, no máximo
+  // uma vez por dia (9/11, `state/origemDasPlaylists.ts`). As outras: nada.
+  useEffect(() => { void atualizarDaOrigem(id, name, () => void load({ silencioso: true })); }, [id]);
+
   // Alguém mexeu (7/10): relê-se por baixo. A editar não -- o rascunho é teu, e
   // o Save ou o Cancel releem a seguir.
   const aEditar=useRef(false);
@@ -511,6 +535,7 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
     setBusy(true);
     try {
       await deletePlaylist(id);
+      void esquecerOrigem(id);
       setDeleteOpen(false);
       navigation.goBack();
       // Apagar não tem volta: já se confirmou, e o aviso só informa (3/10).
@@ -547,11 +572,29 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
   // puseram vem já, sem sair e voltar.
   const puxar = usePuxarParaAtualizar(() => load({ silencioso: true }), cab.espaco);
 
-  /** As quatro primeiras capas, para o mosaico -- como na grelha. */
-  const capasDaPlaylist = React.useMemo(
-    () => tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u).slice(0, 4),
-    [tracks],
-  );
+  /** A capa escolhida (26/11), ou as quatro primeiras capas, para o mosaico -- como na grelha. */
+  const daLista = usePlaylists((s) => s.items.find((p) => p.id === id));
+  const capaPropria = capaEscolhida(daLista);
+  /**
+   * A página antes de a playlist chegar (27/11). O João: "a meio da animação de
+   * abrir a playlist aparece o skeleton loading mal" -- a capa voava para uma
+   * página só com linhas falsas no topo, e a capa, o nome e os botões só se
+   * montavam quando o servidor respondia. A lista das Playlists (as minhas e
+   * aquelas em que colaboro) já diz o nome, as capas e quantas tem; a de um amigo,
+   * aberta pelo quadrado, traz as capas no voo. Com isso a página abre inteira, e
+   * só as músicas esperam, em esqueleto, no sítio delas. Sem nada disto (um link
+   * numa conversa), o esqueleto de sempre.
+   */
+  const [capasDoVoo] = useState(() => dadosDoVoo(route.params.voo)?.capa?.capas ?? null);
+  const previa = loading && tracks.length === 0 && (daLista ? daLista.trackCount > 0 : !!capasDoVoo);
+  const capasDaPlaylist = React.useMemo(() => {
+    if (capaPropria) return [capaPropria];
+    if (previa) return [...(daLista?.artworks ?? capasDoVoo ?? [])];
+    return tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u).slice(0, 4);
+  }, [tracks, capaPropria, previa, daLista?.artworks, capasDoVoo]);
+  // Os botões de quem a pode mexer já na prévia: a lista diz se é minha ou se
+  // colaboro, e a barra não muda quando a playlist chega.
+  const podeMexerAVista = previa ? !!daLista && !offline : canEdit;
   /**
    * A soma das durações, e só quando se sabem TODAS.
    *
@@ -567,6 +610,32 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
     }
     return total;
   }, [tracks]);
+
+  /**
+   * A playlist inteira para ouvir sem rede (15/11, pedido no Reddit: 403
+   * musicas, uma a uma). O "⋯" pede-a, e a linha por baixo do cabecalho diz
+   * quantas ja estao no iPhone. Conta-se a cada desenho: e um `in` e um
+   * `isAudioCached` por musica, e o `useRevisaoDosDownloads` de cima ja faz
+   * desenhar quando um download acaba.
+   */
+  const chaveDoDownload = `playlist:${id}`;
+  const loteDaLista = useDownloadDaLista(chaveDoDownload);
+  const [tirarDownloadsAberto, setTirarDownloadsAberto] = useState(false);
+  const descarregaveis = useMemo(() => tracks.filter(podeDescarregar), [tracks]);
+  const contaDoDownload = contarDaLista(descarregaveis.map(situacaoDoDownloadDe));
+  const downloadDaPlaylist = loteDaLista.aCorrer ? 'a-descarregar' as const : downloadDaLista(contaDoDownload);
+  const linhaDoDownload = loteDaLista.aCorrer
+    ? textoDoProgresso(contaDoDownload, loteDaLista.espera)
+    : loteDaLista.parouPorFalhas
+      ? TEXTO_DO_LOTE_PARADO
+      : downloadDaPlaylist !== 'nenhum' && !offline ? textoDoDescarregado(contaDoDownload) : null;
+  const pedirDownloadDaLista = () => {
+    descarregarLista(chaveDoDownload, tracks);
+    if (useConnectivity.getState().dadosMoveis) {
+      const faltam = descarregaveis.filter((t) => situacaoDoDownloadDe(t) !== 'descarregada');
+      avisarInfo('Waiting for Wi-Fi', `${faltam.length} songs, ${textoDoTamanho(faltam.map((t) => t.durationSeconds))}. Tap "Use mobile data" to start now.`);
+    }
+  };
 
   /**
    * O topo da pagina passa a ANDAR COM A LISTA.
@@ -585,19 +654,38 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
    * uma playlist longa e o caso em que MENOS se quer ter de rolar ate acima
    * para chegar ao campo.
    */
-  const cabecalhoDaLista = tracks.length > 0 && !editMode ? (
+  const cabecalhoDaLista = (tracks.length > 0 || previa) && !editMode ? (
         <>
           <CabecalhoDaPlaylist
             aoMedirNome={setFimDoNome}
             nome={name}
             artworks={capasDaPlaylist}
-            faixas={tracks.length}
+            faixas={previa ? daLista?.trackCount ?? 0 : tracks.length}
             duracaoSegundos={duracaoTotal}
+            // A de um amigo, na prévia: ainda não se sabe quantas tem, e a linha guarda o lugar.
+            meta={previa && !daLista ? '\u00a0' : undefined}
+            previa={previa}
           />
-          {offline ? (
+          {/* Estas duas contam as músicas: só quando elas chegam. */}
+          {offline && !previa ? (
             <View style={styles.semRede}>
               <Ionicons name="cloud-offline-outline" size={15} color={colors.textSecondary} />
               <Text style={type.caption}>{`Offline · ${filaTocavel.length} of ${visibleTracks.length} on this iPhone`}</Text>
+            </View>
+          ) : null}
+          {linhaDoDownload && !previa ? (
+            <View style={styles.semRede}>
+              <Ionicons
+                name={loteDaLista.aCorrer ? 'arrow-down-circle-outline' : loteDaLista.parouPorFalhas ? 'alert-circle-outline' : 'checkmark-circle'}
+                size={15}
+                color={downloadDaPlaylist === 'completo' && !loteDaLista.aCorrer ? theme.color : colors.textSecondary}
+              />
+              <Text style={type.caption}>{linhaDoDownload}</Text>
+              {loteDaLista.aCorrer && loteDaLista.espera === 'wifi' ? (
+                <Pressable hitSlop={10} onPress={() => usarDadosMoveisNaLista(chaveDoDownload)}>
+                  <Text style={[type.caption, { color: theme.color, fontWeight: '600' }]}>Use mobile data</Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
           {eColaborativa(pessoas) ? (
@@ -606,23 +694,12 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
             </View>
           ) : null}
           <View style={styles.actionRow}>
-            <Pressable
-              style={[styles.playButton, filaTocavel.length === 0 && { opacity: 0.4 }]}
-              disabled={filaTocavel.length === 0}
-              onPress={() => void tocarLista(filaTocavel, ligado, inteligente, origem)}
-            >
-              <LinearGradient
-                colors={theme.gradient}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.buttonGradient}
-              >
-                {/* Sem rotulo: um triangulo num circulo cheio nao precisa de
-                    dizer "Play". O `marginLeft` acerta o centro optico -- um
-                    triangulo centrado a matematica parece sempre a esquerda. */}
-                <Ionicons name="play" size={26} color={theme.textColorOnGradient} style={{ marginLeft: 3 }} />
-              </LinearGradient>
-            </Pressable>
+            {/* O play de metal (24/11), como todos os da app. Sem rótulo: um
+                triângulo num disco não precisa de dizer "Play". */}
+            {/* Na prévia não se apaga: as músicas estão a chegar, e um play a
+                acender quando chegam via-se como um refrescar. */}
+            <PlayDeMetal lado={60} label={`Play ${name}`} desligado={!previa && filaTocavel.length === 0}
+              onPress={() => { if (!previa) void tocarLista(filaTocavel, ligado, inteligente, origem); }} />
 
             <Pressable
               style={[
@@ -652,8 +729,9 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
           </View>
 
           <View style={styles.playlistToolbar}>
-            {canEdit&&<Pressable
+            {podeMexerAVista&&<Pressable
               style={styles.toolbarItem}
+              disabled={previa}
               onPress={() => {
                 hapticSelection();
                 setAddTracksOpen(true);
@@ -680,13 +758,15 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
             </Pressable>}
 
             {/* Partilhar é o que mais se faz a uma playlist, e estava escondido no
-                More (28/9). O More passou para o ••• da barra de cima. */}
+                More (28/9). O More passou para o ••• da barra de cima. Abre logo o
+                "Send to friends" (24/11): o QR e o link vivem lá dentro, e o menu
+                com as duas maneiras de partilhar ficou com uma só. */}
             {!offline&&<Pressable
               style={styles.toolbarItem}
               accessibilityRole="button"
               onPress={() => {
                 hapticSelection();
-                setPartilharAberto(true);
+                setShareFriendOpen(true);
               }}
             >
               <Ionicons name="share-social-outline" size={19} color={colors.text} />
@@ -704,9 +784,10 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
               <Text style={styles.toolbarLabel}>Sort</Text>
             </Pressable>
 
-            {canEdit&&<Pressable
+            {podeMexerAVista&&<Pressable
               style={styles.toolbarItem}
               accessibilityRole="button"
+              disabled={previa}
               onPress={abrirEdicao}
             >
               <Ionicons name="pencil" size={16} color={colors.text} />
@@ -756,7 +837,7 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
   return (
     <Screen
       encolhe={cab}
-      tituloCompacto={!editMode && tracks.length > 0 ? { texto: name, aparecerEm: fimDoNome } : undefined}
+      tituloCompacto={!editMode && (tracks.length > 0 || previa) ? { texto: name, aparecerEm: fimDoNome } : undefined}
       fundoSempre={editMode}
       fixo={procurarAberto && !editMode && tracks.length > 0 ? (
         <View style={styles.playlistSearchBox}>
@@ -794,11 +875,11 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
           </View>
         ) : (
           <View style={styles.molduraDeCima}>
-            <Pressable hitSlop={10} onPress={() => navigation.goBack()} style={{ marginLeft: -8 }} accessibilityLabel="Back">
+            <Pressable hitSlop={10} onPress={voltar} style={{ marginLeft: -8 }} accessibilityLabel="Back">
               <Ionicons name="chevron-back" size={26} color={colors.text} />
             </Pressable>
             <View style={styles.acoesDeCima}>
-              {tracks.length > 0 ? (
+              {tracks.length > 0 || previa ? (
                 <Pressable
                   hitSlop={8}
                   onPress={alternarPesquisa}
@@ -827,8 +908,22 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
 
       {/* O estado de erro das outras listas (20/10): o texto do erro estava a
           vermelho, cru, e o "Try again" era só uma palavra. */}
-      {loadError ? <View style={{paddingTop:cab.espaco}}><EmptyState icon="cloud-offline-outline" title="Couldn't load this playlist" subtitle={loadError}><PillButton label="Try again" onPress={()=>void load()} /></EmptyState></View> : loading ? (
+      {loadError ? <View style={{paddingTop:cab.espaco}}><EmptyState icon="cloud-offline-outline" title="Couldn't load this playlist" subtitle={loadError}><PillButton label="Try again" onPress={()=>void load()} /></EmptyState></View> : loading && !previa && tracks.length === 0 ? (
         <View style={{ marginTop: cab.espaco + 8 }}><SkeletonDeFaixas /></View>
+      ) : previa ? (
+        // A prévia numa vista simples, e não na Legend List (27/11, depois da 7.2.7: o
+        // vídeo do João, "a imagem fica abaixo e depois vai pra cima"), no sítio exato
+        // da lista (o mesmo `paddingTop`). Os 44 pt a mais eram a estimativa do espaço
+        // de cima (`useCabecalhoQueEncolhe(true)`, corrigida depois da 7.2.8).
+        <Animated.ScrollView
+          onScroll={cab.onScroll}
+          scrollEventThrottle={cab.scrollEventThrottle}
+          scrollIndicatorInsets={{ top: cab.espaco }}
+          contentContainerStyle={{ paddingTop: cab.espaco, paddingBottom: bottomPad }}
+        >
+          {cabecalhoDaLista}
+          <SkeletonDeFaixas />
+        </Animated.ScrollView>
       ) : rascunho ? (
         // A edição (28/9): arrasta-se pela pega ou com meio segundo de dedo
         // parado, como na fila, e desliza-se para tirar. Nada vai ao servidor
@@ -907,6 +1002,7 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
           icon="musical-notes-outline"
           title={FRASES_DOS_ESTADOS.playlistVazia.titulo}
           subtitle={canEdit ? FRASES_DOS_ESTADOS.playlistVazia.corpo : FRASES_DOS_ESTADOS.playlistVazia.semPoder}
+          acoes={canEdit ? [{ rotulo: 'Find songs to add', aoTocar: () => irPara({ tipo: 'inicio' }) }] : undefined}
         />
         </View>
       ) : playlistSearchQuery.trim() && visibleTracks.length === 0 ? (
@@ -914,7 +1010,10 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
         <EmptyState icon="search-outline" title={FRASES_DOS_ESTADOS.semCorrespondencias.titulo} subtitle={FRASES_DOS_ESTADOS.semCorrespondencias.corpo(playlistSearchQuery, 'songs')} />
         </View>
       ) : (
-        <Animated.FlatList
+        // A Legend List (16/11): mede o cabeçalho (o herói, que depende da
+        // largura do ecrã) e parte da altura das linhas para as que ainda não
+        // viu -- o que o `getItemLayout` não sabia fazer sem mentir.
+        <ListaAnimada
           onScroll={cab.onScroll}
           scrollEventThrottle={cab.scrollEventThrottle}
           scrollIndicatorInsets={{ top: cab.espaco }}
@@ -922,25 +1021,11 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
           // As linhas apagadas dependem da rede e do que está no disco.
           extraData={offline ? revisaoDoAudio : -1}
           keyExtractor={(t) => t.id}
-          initialNumToRender={12}
-          maxToRenderPerBatch={10}
-          updateCellsBatchingPeriod={50}
-          windowSize={7}
-          removeClippedSubviews
-          /**
-           * Sem `getItemLayout`, e de proposito.
-           *
-           * Ele diz que a faixa `i` comeca em `i * altura` -- verdade sem
-           * cabecalho, mentira com ele: os deslocamentos passavam todos a
-           * faltar a altura do heroi, que depende da largura do ecra e nao se
-           * sabe de antemao. Era so uma optimizacao (nao ha `scrollToIndex`
-           * neste ecra), e uma optimizacao que mente sobre posicoes paga-se em
-           * espacos em branco a rolar depressa.
-           */
+          estimatedItemSize={64}
           ListHeaderComponent={cabecalhoDaLista}
           refreshControl={puxar}
           contentContainerStyle={{ paddingTop: cab.espaco, paddingBottom: bottomPad }}
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             // Sem rede, a que não está no iPhone fica no lugar dela, apagada
             // como no Up next, e tocar-lhe diz porquê (16/10, variante A de
             // docs/playlists-sem-rede.html).
@@ -954,7 +1039,8 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
                 quemPos={quemPos(quemPosMapa.get(item.id), pessoasVistas)}
               />
             );
-            return fora ? <View style={{ opacity: 0.4 }}>{linha}</View> : linha;
+            // A cascata quando a capa pousa (25/11): só se a página abriu pelo quadrado.
+            return <LinhaEmCascata indice={index}>{fora ? <View style={{ opacity: 0.4 }}>{linha}</View> : linha}</LinhaEmCascata>;
           }}
         />
       )}
@@ -975,17 +1061,6 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
         </View>
       ) : null}
 
-      {/* O Share da barra (28/9): as duas maneiras de partilhar. */}
-      <TrackActionsSheet
-        visible={partilharAberto}
-        track={null}
-        cabecalho={cabecalhoDoMenu}
-        onClose={() => setPartilharAberto(false)}
-        actions={[
-          { icon: 'people-outline', label: 'Share with a friend…', onPress: () => { setPartilharAberto(false); setShareFriendOpen(true); } },
-          { icon: 'share-social-outline', label: 'QR code / Copy link', onPress: () => { setPartilharAberto(false); setShareOpen(true); } },
-        ]}
-      />
 
       {/* O ••• de cima: o mesmo menu do toque longo nas Playlists, menos o tocar.
           O Rename saiu (28/9): o nome edita-se no Edit, com a ordem. */}
@@ -995,16 +1070,25 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
         cabecalho={cabecalhoDoMenu}
         onClose={() => setOptionsOpen(false)}
         // O mesmo menu do PC e do cartão (5/10, lib/menuDaPlaylist.ts).
-        actions={menuDaPlaylist({ plataforma: 'ios', onde: 'pagina', temFaixas: tracks.length > 0, minha: souDono, colaboro: papel === 'colaborador' })
+        actions={menuDaPlaylist({
+          plataforma: 'ios', onde: 'pagina', temFaixas: tracks.length > 0, minha: souDono, colaboro: papel === 'colaborador',
+          download: descarregaveis.length ? downloadDaPlaylist : undefined,
+          // Só com a playlist na lista (a minha): é dela que vem o caminho da capa.
+          capa: daLista ? situacaoDaCapa(daLista) : false,
+        })
           .map((a) => ({ icon: a.icone as any, label: a.rotulo, destructive: a.destrutiva, onPress: () => {
             if (a.id === 'juntar') { void abrirMerge(); return; }
             setOptionsOpen(false);
+            if (a.id === 'descarregar') pedirDownloadDaLista();
+            else if (a.id === 'cancelar-download') void cancelarDownloadDaLista(chaveDoDownload);
+            else if (a.id === 'tirar-downloads') setTirarDownloadsAberto(true);
             if (a.id === 'partilhar') setShareFriendOpen(true);
-            else if (a.id === 'partilhar-link') setShareOpen(true);
             else if (a.id === 'editar') abrirEdicao();
             else if (a.id === 'apagar') setDeleteOpen(true);
             else if (a.id === 'colaboradores') setPessoasAbertas(true);
             else if (a.id === 'sair') setSairAberto(true);
+            else if (a.id === 'capa') void mudarCapaDaPlaylist(id);
+            else if (a.id === 'tirar-capa') void tirarCapaDaPlaylist(id);
           } }))}
       />
 
@@ -1016,6 +1100,22 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
         pessoas={pessoasVistas}
         aoMudar={recarregarPessoas}
         aoSair={depoisDeSair}
+      />
+
+      <ConfirmSheet
+        visible={tirarDownloadsAberto}
+        title="Remove download?"
+        message={`The songs stay in "${name}", but they won't play without internet. A song downloaded from another playlist also leaves this iPhone.`}
+        confirmLabel="Remove"
+        destructive
+        onClose={() => setTirarDownloadsAberto(false)}
+        onConfirm={() => {
+          setTirarDownloadsAberto(false);
+          void cancelarDownloadDaLista(chaveDoDownload)
+            .then(() => tirarDownloadsDaLista(tracks))
+            .then(() => avisarFeito('Download removed', name))
+            .catch((e) => avisarErro(mensagemDeErro(e, "Couldn't remove the download.")));
+        }}
       />
 
       <ConfirmSheet
@@ -1049,12 +1149,6 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
         onClose={() => setShareFriendOpen(false)}
       />
 
-      <YtPlaylistShareSheet
-        visible={shareOpen}
-        onClose={() => setShareOpen(false)}
-        playlistId={id}
-        playlistName={name}
-      />
 
 
       <ConfirmSheet
@@ -1125,6 +1219,7 @@ export function PlaylistDetailScreen({ route, navigation }: Props) {
       <TrackActionsSheet
         visible={!!actionTrack}
         track={actionTrack}
+        origem={origem}
         onClose={() => setActionTrack(null)}
         playlist={{ podeEditar: canEdit, aoTirar: tirarDaPlaylist }}
       />

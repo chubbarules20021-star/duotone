@@ -53,7 +53,8 @@ caso('o artista da grelha toca as músicas dele da biblioteca, e a mistura da Ho
 console.log('\nas Liked Songs');
 caso('o topo leva uma lavagem de violeta que se esbate para baixo, atrás do cabeçalho', () => {
   assert.match(BIBLIOTECA, /<Page title="Liked Songs" eyebrow="Playlist" lavagem="rgba\(200,205,218,\.2\)" subtitle=\{resumo\}/);
-  assert.match(UI, /\{lavagem \? <View pointerEvents="none" aria-hidden style=\{\[ui\.lavagem, \{ backgroundImage: `linear-gradient\(180deg, \$\{lavagem\}, rgba\(6,6,8,0\)\)` \} as any\]\} \/> : null\}/);
+  // A marca `lavagem` (9/11) desfaz-lhe as bordas: ver `test-janela-sem-barras.ts`.
+  assert.match(UI, /\{lavagem \? <View \{\.\.\.marcar\('lavagem', 'fundo-da-pagina'\)\} pointerEvents="none" aria-hidden style=\{\[ui\.lavagem, \{ backgroundImage: `linear-gradient\(180deg, \$\{lavagem\}, rgba\(6,6,8,0\)\)` \} as any\]\} \/> : null\}/);
   assert.match(UI, /lavagem: \{ position: 'absolute', top: 0, left: 0, right: 0, height: 300 \}/);
 });
 caso('o cabeçalho de toda a página entra por blocos, como as prateleiras', () => {
@@ -70,6 +71,8 @@ caso('a descoberta é um carrossel de capas grandes (a dois tons), e não uma pa
 caso('as décadas são números grandes em contorno, que se enchem com o rato', () => {
   assert.match(BIBLIOTECA, /<PrateleiraDeMisturas titulo="Decades" nota="your music from that era" variante="decada"/);
   assert.match(UI, /misturaDecada: \{[^}]*fontSize: 44[^}]*color: 'transparent', WebkitTextStroke: '1\.2px rgba\(233,234,238,\.55\)'/);
+  // 8/11: só o número ("2010s"); com o " mix" não cabia e lia-se "2010s…".
+  assert.match(UI, /\{decada \? numeroDaDecada\(m\.nome\) : m\.nome\}/);
   assert.match(CASCA, /\[data-dt~="cartao"\]:hover \[data-dt~="decada-nome"\], \[data-dt~="cartao"\]:focus-within \[data-dt~="decada-nome"\]\{ color: \$\{COR\.texto\}; -webkit-text-stroke-color: \$\{COR\.texto\}; \}/);
 });
 
@@ -87,11 +90,16 @@ caso('a fila é um cartão redondo de vidro, com uma borda fina (como na maquete
   assert.match(ESTILOS, /npFila: \{ flex: 1, minWidth: 300, minHeight: 0, borderRadius: 22, borderWidth: 1, borderColor: COR\.linhaSuave,/);
   assert.match(ESTILOS, /backgroundColor: 'rgba\(8,8,12,\.5\)', paddingHorizontal: ESP\.lg, paddingTop: ESP\.md, overflow: 'hidden'/);
 });
-caso('a que toca vem à cabeça da fila, em destaque, com as barrinhas a mexer', () => {
-  assert.match(NP, /<View style=\{styles\.npAtual\} accessibilityLabel=\{`Now playing: \$\{tituloDaFaixa\(track\)\}`\}>/);
-  assert.ok(NP.indexOf('styles.npAtual') < NP.indexOf('              {linhas}'), 'antes das próximas');
-  assert.match(NP, /<View \{\.\.\.marcar\('eq'\)\} aria-hidden/);
-  assert.match(ESTILOS, /npAtual: \{[^}]*backgroundColor: 'rgba\(233,234,238,\.09\)'/);
+caso('o Up next é só a fila: sem a linha da que toca, que repetia a barra de baixo (27/11, a opção A)', () => {
+  const fila = ler('src/desktop/FilaDoLeitor.web.tsx');
+  assert.match(NP, /\{abaDaFila === 'fila' \? <>[\s\S]{0,700}<RotuloDasProximas fila=\{fila\} \/>\n\s+\{linhas\}/, 'a fila começa nas próximas');
+  assert.doesNotMatch(NP, /<AgoraNaFila/, 'no Now Playing não há a linha');
+  const painel = ler('src/desktop/PainelDoLeitor.web.tsx');
+  assert.match(painel, /<FilaDoLeitor more=\{more\} notify=\{notify\} atual=\{track \? null : identidade\}/, 'no painel também não (sem nada a tocar, o vazio)');
+  // A linha fica para a letra do painel (de que música é a letra).
+  assert.match(fila, /<View style=\{styles\.npAgora\} accessibilityLabel=\{`Now playing: \$\{tituloDaFaixa\(track\)\}`\}/);
+  assert.match(fila, /<View style=\{\[styles\.npFioFeito, \{ transform: \[\{ scaleX: fracao \}\] \}\]\} \/>/, 'o fio cresce no compositor');
+  assert.doesNotMatch(ESTILOS, /npAtual:/, 'a barra cinzenta acesa saiu');
 });
 caso('o cartão tem três abas, "Up next", "Lyrics" e "About" (31/10), no mesmo sítio (a letra é a do painel do leitor)', () => {
   assert.match(NP, /const \[abaDaFila, setAbaDaFila\] = useState<AbaDoCartao>\('fila'\);/);
@@ -101,15 +109,17 @@ caso('o cartão tem três abas, "Up next", "Lyrics" e "About" (31/10), no mesmo 
   assert.match(fila, /<AbaDaFila rotulo="Up next" ativa=\{aba === 'fila'\}/);
   assert.match(fila, /<AbaDaFila rotulo="Lyrics" ativa=\{aba === 'letra'\}/);
   assert.match(fila, /<AbaDaFila rotulo="About" ativa=\{aba === 'sobre'\}/);
-  assert.match(fila, /borderBottomWidth: 2, borderBottomColor: ativa \? COR\.texto : 'transparent'/);
+  assert.match(fila, /style=\{\[styles\.npAba, ativa && ESTADO\.linhaEscolhida\]\}/, 'a linha de aço da aberta');
 });
-caso('a que toca diz "playing now", e o painel e o ecrã estreito ficam sem abas', () => {
-  assert.match(NP, /\{displayArtist\(track\)\} · playing now/);
+caso('"Next · 12 songs" e quanto falta; o painel e o ecrã estreito ficam sem abas', () => {
+  const fila = ler('src/desktop/FilaDoLeitor.web.tsx');
+  assert.match(fila, /const tempo = fila\.saida \? null : tempoDaFila\(fila\.upNext\.map\(\(e\) => e\.track\)\);/);
+  assert.match(fila, /\{abas \? null : <RotuloDasProximas fila=\{fila\} direita=\{<AcoesDaFila fila=\{fila\} \/>\} \/>\}/);
   assert.match(NP, /const cabecaDaFila = <CabecaDaFila fila=\{fila\} \/>;/);
 });
 caso('só no ecrã largo (duas colunas): no estreito a fila fica como estava', () => {
   const estreito = NP.slice(NP.indexOf('<ScrollView style={{ flex: 1 }} contentContainerStyle={styles.npEstreito}'));
-  assert.ok(!/npAtual/.test(estreito.slice(0, 400)));
+  assert.ok(!/AgoraNaFila/.test(estreito.slice(0, 400)));
 });
 
 console.log('\no cartão de mistura');

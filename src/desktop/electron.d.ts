@@ -88,6 +88,17 @@ declare global {
        * principal, sem o OPTIONS do CORS (17/10, `lib/fetchDoSupabase.ts`). */
       pedirAoSupabase?: (pedido: import('../lib/fetchDoSupabase').PedidoPelaPonte) => Promise<import('../lib/fetchDoSupabase').RespostaPelaPonte>;
       lerEmbedDoSpotify?: (id: string) => Promise<string | null>;
+      /** A conta do Spotify pelo leitor web (10/11, `lib/leitorWebDoSpotify.ts`). */
+      spotifyLigado?: () => Promise<boolean>;
+      /** Abre o login do Spotify; `true` quando entrou, `false` se a janela fechou antes. */
+      entrarNoSpotify?: () => Promise<boolean>;
+      sairDoSpotify?: () => Promise<void>;
+      consultarOSpotify?: (nome: import('../lib/leitorWebDoSpotify').ConsultaDoLeitor, variaveis: Record<string, unknown>) =>
+        Promise<import('../lib/leitorWebDoSpotify').RespostaDoLeitor>;
+      /** A página pública de uma playlist do Apple Music (5/11), pelo processo principal. */
+      lerPlaylistDaApple?: (url: string) => Promise<string | null>;
+      /** O link curto da partilha do Deezer, seguido até ao fim: o endereço final e o princípio da página. */
+      resolverLinkDoDeezer?: (url: string) => Promise<string | null>;
       /** Larga as caches de memória do Blink que já não se usam. */
       aliviarMemoria?: () => void;
       /** Recursos por processo e o vídeo do YouTube, para o relatório. */
@@ -107,6 +118,19 @@ declare global {
       /** Segundos desde o último toque no rato ou no teclado do sistema
        *  inteiro (`powerMonitor.getSystemIdleTime`). Ver lib/presencaAtiva.ts. */
       segundosSemInteracao?: () => Promise<number>;
+      /** O ecrã ambiente (25/11, só no Tauri: `desktop/src/ambiente.rs`). Como está a
+       *  janela, para a página decidir se entra (`lib/ecraAmbiente.ts`). */
+      estadoDoAmbiente?: () => Promise<import('../lib/ecraAmbiente').EstadoDaJanela>;
+      /** Põe ou tira o ecrã inteiro do ecrã ambiente: sem gesto, por cima da barra
+       *  de tarefas desse monitor, e sem roubar o foco. */
+      ecraAmbiente?: (ligado: boolean) => Promise<void>;
+      /** O vidro do Windows (1/12, só no Tauri: `desktop/src/vidro.rs`): o que este
+       *  Windows tem, o efeito guardado, e se a janela nasceu transparente. */
+      estadoDoVidro?: () => Promise<{ suportados: string[]; ativo: string; transparente: boolean }>;
+      /** Guarda o efeito e aplica-o; `aplicado: false` quer dizer "depois de reiniciar". */
+      definirVidro?: (efeito: string) => Promise<{ aplicado: boolean }>;
+      /** Reabre a app, para a janela nascer transparente. */
+      reiniciarParaOVidro?: () => Promise<void>;
       minimize(): void;
       toggleMaximize(): void;
       close(): void;
@@ -131,6 +155,9 @@ declare global {
       instalarAtualizacao?: () => Promise<{ ok: boolean; versao?: string; erro?: string }>;
       /** A atualização do Windows é automática: sem aviso, instala ao abrir. */
       atualizacaoAutomatica?: boolean;
+      /** Só na casca em Tauri: a entrada do versions.json desta identidade
+       *  (`windows`, ou `windowsPreview` na Preview). Sem ela, `windows`. */
+      canalDasAtualizacoes?: string;
       procurarAtualizacao?: () => Promise<{ estado: 'atual' | 'pronta' | 'desistiu' | 'erro'; versao?: string } | null>;
       /** O progresso do download, de 0 a 1. Devolve o cancelamento. */
       onProgressoDaAtualizacao?: (listener: (progresso: number) => void) => () => void;
@@ -159,6 +186,8 @@ declare global {
       publicarNoMiniLeitor?: (resumo: ResumoDoMiniLeitor) => void;
       onComandoDoMiniLeitor?: (listener: (comando: ComandoDoMiniLeitor) => void) => () => void;
       miniLeitorNoModoLimpo?: (ligado: boolean) => void;
+      /** A sessão de média para os controlos do Windows (issue #10, `lib/sessaoDeMedia.ts`). */
+      definirSessaoDeMedia?: (sessao: import('../lib/sessaoDeMedia').PedidoDaSessao) => Promise<boolean>;
       showContextMenu(items: { id: string; label: string; enabled?: boolean }[]): void;
       onContextMenuSelection(listener: (id: string) => void): () => void;
     };

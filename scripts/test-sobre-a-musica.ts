@@ -94,19 +94,22 @@ const NAVEGADOR = ler('src/navigation/RootNavigator.web.tsx');
 const LETRAS = ler('src/components/LyricsView.tsx');
 caso('só mostra o que se sabe: sem bio nem créditos inventados, e cada bloco some sem dados', () => {
   assert.ok(!/\bbio\b/i.test(SOBRE.replace(/\/\*[\s\S]*?\*\//g, '')), 'nenhuma das fontes tem bio');
-  assert.match(SOBRE, /\{numeros\.length \? <View style=\{s\.numeros\}>/);
-  assert.match(SOBRE, /\{d\.parecidos\.length \? <View style=\{s\.bloco\}>/);
-  assert.match(SOBRE, /\{d\.lancamento \? <View style=\{s\.bloco\}>/);
+  assert.match(SOBRE, /\{temArtista && numeros\.length \? <View style=\{s\.bloco\}>/);
+  assert.match(SOBRE, /\{d\.parecidos\.length \? <View style=\{s\.parecidos\}>/);
+  assert.match(SOBRE, /\{temArtista && d\.lancamento \? <View style=\{s\.bloco\}>/);
   assert.match(SOBRE, /\{d\.maisOuvidas\.length \? <View style=\{s\.bloco\}>/);
-  assert.match(SOBRE, /\{d\.refraoS != null \? <View style=\{s\.refrao\}>/);
+  assert.match(SOBRE, /\{d\.refraoS != null \? <View style=\{\[s\.fichaLinha, s\.refrao\]\}>/);
+  // 25/11 (a proposta A): sem pílulas -- nem o "ARTIST" nem os parecidos.
+  assert.doesNotMatch(SOBRE, /RAIO\.pilula|>ARTIST</);
 });
 caso('o artista abre pelo `useDestinos`, favorita-se pela mesma store dos Artists, e tocar passa pelo `tocarMusica`', () => {
   assert.match(SOBRE, /irPara\(\{ tipo: 'artista', nome: d\.nome \}\)/);
   assert.match(SOBRE, /useArtistasFavoritos\.getState\(\)\.alternar\(d\.chave\)/);
-  assert.match(SOBRE, /usePlayer\.getState\(\)\.tocarMusica\(faixa, \[faixa\], false, undefined, null\)/);
+  // De onde vem (25/11): o artista, no topo do leitor; era null (só o símbolo).
+  assert.match(SOBRE, /usePlayer\.getState\(\)\.tocarMusica\(faixa, \[faixa\], false, undefined, temArtista \? \{ tipo: 'artista', nome: d\.nome \} : null\)/);
 });
 caso('o botão direito de uma música do About abre o menu da app', () => {
-  assert.match(SOBRE, /onContextMenu: \(e: any\) => \{ if \(!more\) return; e\.preventDefault\(\); more\(faixa\); \}/);
+  assert.match(SOBRE, /onContextMenu: \(e: any\) => \{ if \(!more\) return; e\.preventDefault\(\); more\(faixa, undefined, temArtista \? \{ de: \{ tipo: 'artista', nome: d\.nome \} \} : undefined\); \}/);
 });
 caso('nenhum pedido novo: contagens do aparelho, biblioteca em cache, só memória nas novidades, nada de fetch', () => {
   assert.match(HOOK, /contagensNoAparelho\(\)/);
@@ -133,7 +136,9 @@ caso('a barra da direita tem Queue, Lyrics e About, e a aba guardada aceita a no
 });
 caso('com o Now Playing aberto o painel recolhe-se (não se guarda) e a seta fica apagada, e volta ao fechar', () => {
   assert.match(NAVEGADOR, /useEffect\(\(\) => \{ usePainelDoLeitor\.setState\(\{ escondido: nowPlayingOpen \}\); \}, \[nowPlayingOpen\]\);/);
-  assert.match(PAINEL, /const aberto = usePainelDoLeitor\(\(st\) => st\.aberto && !st\.escondido\);/);
+  // Desde 23/11 o lugar fica (o Now Playing desenha-se por cima dele) e o conteúdo apaga-se.
+  assert.match(PAINEL, /const abertoNaLoja = usePainelDoLeitor\(\(st\) => st\.aberto\);\n\s*const escondido = usePainelDoLeitor\(\(st\) => st\.escondido\);\n\s*const aberto = abertoNaLoja && !escondido;/);
+  assert.match(PAINEL, /inert=\{!estado\.aberto\} aria-hidden=\{!estado\.aberto\}/, 'apagado, não se chega lá pelo teclado');
   assert.match(PAINEL, /if \(aberto && !escondido\) return null;/);
   assert.match(PAINEL, /disabled=\{escondido\}/);
   assert.ok(!/escondido/.test(ESTADO.slice(ESTADO.indexOf('PREFERENCIA, JSON.stringify'), ESTADO.indexOf('PREFERENCIA, JSON.stringify') + 120)), 'o escondido não vai para o disco');

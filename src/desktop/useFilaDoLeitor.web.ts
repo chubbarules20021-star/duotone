@@ -10,6 +10,7 @@ import type { CommonPageProps } from './rotas';
 import type { Track } from '../types';
 import { addTracksToPlaylist, createPlaylist } from '../api/playlists';
 import { faixasDaFila, nomeParaAFila } from '../lib/guardarFila';
+import { fraseDeVoltar } from '../lib/origemDaFila';
 import { mensagemDeErro } from '../lib/mensagemDeErro';
 
 const LINHAS_DA_FILA = 100;
@@ -29,11 +30,14 @@ export function useFilaDoLeitor({ more, notify }: Pick<CommonPageProps, 'more' |
   const reordenarProximas = usePlayer((s) => s.reordenarProximas);
   const repeatMode = usePlayer((s) => s.repeatMode);
   const autoplayRadio = usePlayer((s) => s.autoplayRadio);
+  const radioParado = usePlayer((s) => s.radioStopped);
   const radioErro = usePlayer((s) => s.radioError);
   const doRadio = usePlayer((s) => s.doRadio);
   const aPreparar = usePlayer((s) => s.radioMode === 'preparing');
   const radioLigado = usePlayer((s) => s.radioMode === 'on');
-  const emJam = useOuvirJuntos((s) => !!s.sessao);
+  const sessao = useOuvirJuntos((s) => s.sessao);
+  const emJam = !!sessao;
+  const podeLimparNaSala = useOuvirJuntos((s) => !!s.euId && s.possoControlar());
   const filaDaSessao = useOuvirJuntos((s) => s.fila);
   const seguido = useSeguirAmigo((s) => s.seguindo);
   const proximasDele = useSeguirAmigo((s) => s.aSeguir);
@@ -53,6 +57,12 @@ export function useFilaDoLeitor({ more, notify }: Pick<CommonPageProps, 'more' |
     return () => clearTimeout(t);
   }, [aConfirmarLimpar]);
   const podeEditar = !emJam && !seguido;
+  // A fila que se deixou ao começar outra (9/11): uma linha por baixo da cabeça
+  // leva de volta, na música e no segundo onde se ia. Só na fila de cada um.
+  const filaAnterior = usePlayer((s) => s.filaAnterior);
+  const anterior = podeEditar && filaAnterior ? fraseDeVoltar(filaAnterior.origem, filaAnterior.faltam) : null;
+  const podeLimpar = !seguido && (!emJam || podeLimparNaSala);
+  useEffect(() => { setAConfirmarLimpar(false); }, [sessao?.id, podeLimpar, seguido]);
   // Limpar (30/10): as linhas saem em cascata e SÓ DEPOIS se tira da fila (a
   // store muda de uma vez e as linhas desapareciam sem ninguém as ver sair).
   // Com o Undo do aviso, como no iPhone.
@@ -60,21 +70,29 @@ export function useFilaDoLeitor({ more, notify }: Pick<CommonPageProps, 'more' |
   const limparTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (limparTimer.current) clearTimeout(limparTimer.current); }, []);
   const limpar = () => {
-    if (!podeEditar || !upNext.length || aLimpar) return;
+    if (!podeLimpar || !upNext.length || aLimpar) return;
     if (!aConfirmarLimpar) { setAConfirmarLimpar(true); return; }
     setAConfirmarLimpar(false);
     setALimpar(true);
-    limparTimer.current = setTimeout(() => {
+    const sala = sessao?.id ?? null;
+    limparTimer.current = setTimeout(async () => {
       limparTimer.current = null;
-      setALimpar(false);
-      const st = usePlayer.getState();
-      const foto = st.fotografiaDaFila();
-      const sairam = st.limparProximas();
-      if (sairam > 0) avisarRemocao({
-        texto: `Cleared ${contarMusicas(sairam)}`,
-        detalhe: 'from Up next',
-        desfazer: () => { usePlayer.getState().reporFila(foto); },
-      });
+      try {
+        const jam = useOuvirJuntos.getState();
+        if ((jam.sessao?.id ?? null) !== sala || useSeguirAmigo.getState().seguindo) return;
+        if (sala) { if (jam.euId && jam.possoControlar()) await jam.limparFila(sala); return; }
+        const st = usePlayer.getState();
+        if (st.queue !== queue) return; // outra lista começou durante a animação
+        const foto = st.fotografiaDaFila();
+        const sairam = st.limparProximas();
+        if (sairam > 0) avisarRemocao({
+          texto: `Cleared ${contarMusicas(sairam)}`,
+          detalhe: 'from Up next',
+          desfazer: () => { usePlayer.getState().reporFila(foto, { radio: true }); },
+        });
+      } catch (e) {
+        avisarErro(mensagemDeErro(e, "Couldn't clear the queue."));
+      } finally { setALimpar(false); }
     }, calmo() ? 0 : esperaDaSaida(Math.min(upNext.length, linhasDaFila)));
   };
   // A Radio a trocar a fila: enquanto procura, as linhas viram e saem; quando
@@ -116,6 +134,50 @@ export function useFilaDoLeitor({ more, notify }: Pick<CommonPageProps, 'more' |
       setAGravar(false);
     }
   };
+  // Escolher várias (16/11, lib/filaEmLote.ts): Ctrl (⌘) + clique marca uma,
+  // Shift + clique marca de uma à outra, e um clique simples larga a escolha
+  // (sem tocar, como nas tabelas). Esc também larga. Pelos índices REAIS da
+  // fila: mexida a fila, a escolha recomeça.
+  const [escolhidas, setEscolhidas] = useState<ReadonlySet<number>>(new Set());
+  const ancora = useRef<number | null>(null);
+  useEffect(() => { setEscolhidas(new Set()); ancora.current = null; }, [queue, queueIndex, shuffleOrder, emJam, seguido]);
+  useEffect(() => {
+    if (!escolhidas.size) return;
+    const fugir = (e: KeyboardEvent) => { if (e.key === 'Escape') setEscolhidas(new Set()); };
+    window.addEventListener('keydown', fugir);
+    return () => window.removeEventListener('keydown', fugir);
+  }, [escolhidas]);
+  /** Um clique numa linha: devolve se foi da escolha (e então não toca). */
+  const aoEscolher = (e: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }, visivel: number, real: number): boolean => {
+    if (!podeEditar) return false;
+    const ctrl = !!(e.ctrlKey || e.metaKey);
+    if (!ctrl && !e.shiftKey) {
+      if (!escolhidas.size) return false;
+      setEscolhidas(new Set());
+      return true;
+    }
+    const novo = new Set(escolhidas);
+    if (e.shiftKey && ancora.current != null) {
+      const [a, b] = ancora.current < visivel ? [ancora.current, visivel] : [visivel, ancora.current];
+      for (let i = a; i <= b; i++) { const u = upNext[i]; if (u) novo.add(u.index); }
+    } else {
+      if (novo.has(real)) novo.delete(real); else novo.add(real);
+      ancora.current = visivel;
+    }
+    setEscolhidas(novo);
+    return true;
+  };
+  const comDesfazer = (acao: () => number, texto: (n: number) => string, detalhe?: string) => {
+    const foto = usePlayer.getState().fotografiaDaFila();
+    const n = acao();
+    if (n > 0) avisarRemocao({ tipo: 'feito', texto: texto(n), detalhe, desfazer: () => { usePlayer.getState().reporFila(foto); } });
+    setEscolhidas(new Set());
+    return n;
+  };
+  const baralhar = () => comDesfazer(() => usePlayer.getState().baralharProximas(), () => 'Shuffled Up next');
+  const porASeguir = () => comDesfazer(() => usePlayer.getState().porVariasASeguir([...escolhidas]), () => 'Playing next', contarMusicas(escolhidas.size));
+  const tirarEscolhidas = () => comDesfazer(() => usePlayer.getState().tirarVarias([...escolhidas]), (n) => `Removed ${contarMusicas(n)}`, 'from Up next');
+
   const aoRolar = (e: any) => {
     const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
     if (upNext.length > linhasDaFila && pertoDoFim(contentOffset.y, layoutMeasurement.height, contentSize.height)) {
@@ -123,15 +185,18 @@ export function useFilaDoLeitor({ more, notify }: Pick<CommonPageProps, 'more' |
     }
   };
   return {
-    current, upNext, emJam, seguido, podeEditar, radioErro,
+    current, upNext, emJam, seguido, podeEditar, podeLimpar, radioErro,
     linhasDaFila, aConfirmarLimpar, limpar, aoRolar,
     /** O que as linhas fazem agora: 'limpar' (saem em cascata), 'vira' (a Radio a trocar), ou nada. */
     saida: (aLimpar ? 'limpar' : aVirar ? 'vira' : null) as 'limpar' | 'vira' | null,
     /** A fila que a Radio acabou de trazer entra a virar. */
     entrada: (novaDaRadio ? 'vira' : null) as 'vira' | null,
     inicioDoGrupo, aLimpar,
+    escolhidas, aoEscolher, largarEscolhidas: () => setEscolhidas(new Set()), baralhar, porASeguir, tirarEscolhidas,
     aGuardar, setAGuardar, pedirNome, guardar, aGravar,
-    notaDoFim: fimDaFila({ emJam: emJam || !!seguido, repeatMode, autoplayRadio, vazia: !upNext.length }),
+    anterior, voltar: () => { usePlayer.getState().voltarAFilaAnterior(); },
+    esquecerAnterior: () => { usePlayer.getState().esquecerFilaAnterior(); },
+    notaDoFim: fimDaFila({ emJam: emJam || !!seguido, repeatMode, autoplayRadio: autoplayRadio && !radioParado, vazia: !upNext.length }),
     aoTocar: (t: Track) => { if (!seguido) void playTrack(t, queue); },
     aoMenu: (t: Track, indiceReal: number) => emJam || seguido ? more(t) : more(t, undefined, { fila: indiceReal }),
     aoMover: (de: number, para: number) => { if (podeEditar) reordenarProximas(de, para); },

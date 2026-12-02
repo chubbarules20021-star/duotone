@@ -11,6 +11,7 @@ import type { MixDoArtista } from '../lib/albunsDoArtista';
 import { novaEscolha } from '../lib/ultimaEscolha';
 import { usePlayer } from './player';
 import { gruposDaBiblioteca } from './gruposDaBiblioteca';
+import { filtroDeExplicitas } from './versoesClean';
 
 /**
  * Toca o Mix de um artista (29/9): o botão "Mix" da página dele e do artista
@@ -63,7 +64,11 @@ export async function tocarMixDoArtista(
     radio = await fetchRadioTracks(sementes.slice(0, 3), [], 50, new Set(), 'session');
     if (!aindaVale()) return true;
   }
-  const faixas = montarMixDoArtista(musicas, radio, dele, chavesDaMusica, Math.random);
+  // "Allow explicit content" desligado (1/12): a clean no lugar da explícita
+  // conhecida, e as marcadas saltam-se -- as do artista e as parecidas.
+  const semExplicitas = await filtroDeExplicitas();
+  if (!aindaVale()) return true;
+  const faixas = semExplicitas(montarMixDoArtista(musicas, radio, dele, chavesDaMusica, Math.random));
   if (!faixas.length) return false;
   await usePlayer.getState().tocarLista(faixas, false, false, { tipo: 'prateleira', nome: `${nome} Mix` });
   return true;

@@ -1,3 +1,5 @@
+import { albumPartilhado, paraPartilhar, type AlbumPartilhado } from '../lib/albumPartilhado';
+import { presetParaPartilhar, presetPartilhado, type PresetPartilhado } from '../lib/presetPartilhado';
 import { getPublicProfiles, searchPublicProfiles } from './profiles';
 import { supabase } from '../lib/supabase';
 import { idDaConta } from '../lib/idDaConta';
@@ -7,6 +9,7 @@ import { AMIGOS_A_CONSULTAR, favoritasDosAmigos, type EscutaDeAmigo, type Favori
 import { getSocialProfileTracks } from './profiles';
 import { trackKey } from '../lib/shuffle';
 import { faltaAColunaDeResposta } from '../lib/respostas';
+import { MAXIMO_DE_MUSICAS_DA_CONVERSA, musicasUnicas, pelaOrdemDaConversa } from '../lib/musicasDaConversa';
 export interface Friendship {
   friendId: string;
   username: string;
@@ -82,8 +85,12 @@ export interface SharedItem {
     avatarUrl: string | null;
   };
   groupId?: string | null;
-  itemType: 'playlist' | 'track' | 'sessao';
+  itemType: 'playlist' | 'track' | 'sessao' | 'album' | 'preset';
   playlistId: string | null;
+  /** Só em `album` (16/11, supabase/partilhar-albuns.sql): o álbum do YouTube Music que se mandou. */
+  album?: AlbumPartilhado | null;
+  /** Só em `preset` (28/11, supabase/partilhar-presets.sql): um aspeto da Customise, validado. */
+  preset?: PresetPartilhado | null;
   /** Só em `sessao`: o convite para ouvir junto. */
   sessionId?: string | null;
   trackData: Track | null;
@@ -221,6 +228,23 @@ export async function declineOrRemoveFriendship(friendId: string): Promise<void>
   if (error) throw new Error("Couldn't remove this friend.");
 }
 
+/** O `track_data` de um álbum (lib/albumPartilhado.ts), ou um erro que se pode mostrar. */
+function dadosDoAlbum(item: any): Record<string, string | null> {
+  const dados = paraPartilhar({
+    id: String(item?.id ?? ''), titulo: String(item?.titulo ?? item?.name ?? ''),
+    artista: item?.artista ?? null, capa: item?.capa ?? null, tipo: item?.tipo ?? null, ano: item?.ano ?? null,
+  });
+  if (!dados) throw new Error("Couldn't share this album.");
+  return dados;
+}
+
+/** O `track_data` de um preset da Customise (lib/presetPartilhado.ts, 28/11), ou um erro que se pode mostrar. */
+function dadosDoPreset(item: any): Record<string, unknown> {
+  const dados = presetParaPartilhar({ nome: item?.nome, aparencia: item?.aparencia, capa: item?.capa });
+  if (!dados) throw new Error("Couldn't share this preset.");
+  return dados;
+}
+
 /**
  * Partilha com um amigo ou com varios de uma vez.
  *
@@ -230,7 +254,7 @@ export async function declineOrRemoveFriendship(friendId: string): Promise<void>
  */
 export async function shareItem(
   friendId: string | readonly string[],
-  itemType: 'playlist' | 'track',
+  itemType: 'playlist' | 'track' | 'album' | 'preset',
   item: any,
   message?: string,
   /** O id da mensagem a que isto responde. */
@@ -253,6 +277,10 @@ export async function shareItem(
 
   if (itemType === 'playlist') {
     comum.playlist_id = item.id;
+  } else if (itemType === 'album') {
+    comum.track_data = dadosDoAlbum(item);
+  } else if (itemType === 'preset') {
+    comum.track_data = dadosDoPreset(item);
   } else {
     comum.track_data = item;
   }
@@ -315,9 +343,11 @@ export async function getInboxItems(desde: string | null = null): Promise<Shared
         name: sender?.name || 'Unknown',
         avatarUrl: sender?.avatar_url || null,
       },
-      itemType: r.item_type as 'playlist' | 'track' | 'sessao',
+      itemType: r.item_type as 'playlist' | 'track' | 'sessao' | 'album' | 'preset',
       sessionId: r.session_id ?? null,
       playlistId: r.playlist_id,
+      album: r.item_type === 'album' ? albumPartilhado(r.track_data) : null,
+      preset: r.item_type === 'preset' ? presetPartilhado(r.track_data) : null,
       trackData,
       message: r.item_type === 'track' && !trackData && !r.message ? 'This shared track is unavailable.' : r.message,
       createdAt: r.created_at,
@@ -367,7 +397,7 @@ async function getConversationMessages(target:{p_friend?:string;p_group?:string}
     const p=map.get(r.sender_id);
     const trackData=r.item_type==='track'?sharedTrack(r.track_data):null;
     return {id:r.id,groupId:r.group_id??null,sender:{id:r.sender_id,name:p?.name||'Utilizador',username:p?.username||'',avatarUrl:p?.avatar_url||null},
-      itemType:r.item_type,playlistId:r.playlist_id,sessionId:r.session_id??null,trackData,message:r.item_type==='track'&&!trackData&&!r.message?'This shared track is unavailable.':r.message,createdAt:r.created_at,replyToId:r.reply_to_id??null};
+      itemType:r.item_type,playlistId:r.playlist_id,album:r.item_type==='album'?albumPartilhado(r.track_data):null,preset:r.item_type==='preset'?presetPartilhado(r.track_data):null,sessionId:r.session_id??null,trackData,message:r.item_type==='track'&&!trackData&&!r.message?'This shared track is unavailable.':r.message,createdAt:r.created_at,replyToId:r.reply_to_id??null};
   });
 }
 
@@ -523,6 +553,25 @@ export function getGroupMessages(groupId:string,before?:MessageCursor):Promise<S
 }
 
 /**
+ * Todas as músicas de uma conversa, as dos dois lados, da mais antiga para a
+ * mais nova e cada uma uma vez (5/11, "Play all" e "Save as playlist" no chat,
+ * `lib/musicasDaConversa.ts`). A conversa vem às 100 (`get_social_messages`),
+ * e isto quer a conversa inteira: lê-se só a coluna da música, com o mesmo
+ * filtro do RPC, e o RLS decide o que se vê. Um pedido por toque no botão, nunca
+ * ao abrir a conversa. Até 1000, as mais recentes.
+ */
+export async function musicasDaConversa(alvo:{kind:'friend'|'group';id:string}):Promise<Track[]> {
+  const uid=await currentUserId();
+  const base=supabase.from('shared_items').select('track_data').eq('item_type','track');
+  const daConversa=alvo.kind==='group'
+    ?base.eq('group_id',alvo.id)
+    :base.is('group_id',null).or(`and(sender_id.eq.${uid},recipient_id.eq.${alvo.id}),and(sender_id.eq.${alvo.id},recipient_id.eq.${uid})`);
+  const {data,error}=await daConversa.order('created_at',{ascending:false}).order('id',{ascending:false}).limit(MAXIMO_DE_MUSICAS_DA_CONVERSA);
+  if(error)throw error;
+  return musicasUnicas(pelaOrdemDaConversa((data??[]).map((r:any)=>sharedTrack(r.track_data))));
+}
+
+/**
  * As originais citadas que ficaram fora da página carregada (a conversa vem às
  * 100). Uma consulta por conjunto; o RLS só devolve as que se podem ler, e as
  * outras ficam simplesmente de fora do mapa.
@@ -542,7 +591,9 @@ export async function getMensagensCitadas(ids: readonly string[]): Promise<Map<s
     mapa.set(r.id, {
       id: r.id, groupId: r.group_id ?? null,
       sender: { id: r.sender_id, name: p?.name || 'Utilizador', username: p?.username || '', avatarUrl: p?.avatar_url || null },
-      itemType: r.item_type, playlistId: r.playlist_id, sessionId: r.session_id ?? null, trackData,
+      itemType: r.item_type, playlistId: r.playlist_id, album: r.item_type === 'album' ? albumPartilhado(r.track_data) : null,
+      preset: r.item_type === 'preset' ? presetPartilhado(r.track_data) : null,
+      sessionId: r.session_id ?? null, trackData,
       message: r.message, createdAt: r.created_at, replyToId: r.reply_to_id ?? null,
     });
   }
@@ -552,7 +603,7 @@ export async function getMensagensCitadas(ids: readonly string[]): Promise<Map<s
 /** Partilha (ou escreve) num grupo. */
 export async function shareComGrupo(
   groupId: string,
-  itemType: 'playlist' | 'track',
+  itemType: 'playlist' | 'track' | 'album' | 'preset',
   item: any,
   message?: string,
   /** O id da mensagem a que isto responde. */
@@ -570,6 +621,8 @@ export async function shareComGrupo(
     message: message?.trim() || null,
   };
   if (itemType === 'playlist') payload.playlist_id = item.id;
+  else if (itemType === 'album') payload.track_data = dadosDoAlbum(item);
+  else if (itemType === 'preset') payload.track_data = dadosDoPreset(item);
   else payload.track_data = item;
   if (respostaA) payload.reply_to_id = respostaA;
 

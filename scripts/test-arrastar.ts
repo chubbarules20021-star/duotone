@@ -88,7 +88,8 @@ const ler = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'ut
 const ui = ler('src/desktop/ui.web.tsx');
 const motor = ler('src/desktop/Arrastar.web.tsx');
 caso('pega-se numa linha de qualquer tabela e num cartão das prateleiras (o carrossel só na vertical)', () => {
-  assert.match(ui, /onPointerDown=\{\(\(event: any\) => comecarArrasto\(event, track, \{ lista: listKey, indice: index \}\)\) as any\}/);
+  // Com Ctrl ou Shift o clique escolhe (9/11): só sem teclas é que começa um arrasto.
+  assert.match(ui, /onPointerDown=\{\(\(event: any\) => \{[\s\S]{0,160}if \(event\?\.ctrlKey \|\| event\?\.metaKey \|\| event\?\.shiftKey\) return;\n\s+comecarArrasto\(event, track, \{ lista: listKey, indice: index \}\);\n\s+\}\) as any\}/);
   assert.match(ui, /onPointerDown=\{\(\(e: any\) => comecarArrasto\(e, t\)\) as any\}/);
   assert.match(ui, /onPointerDown=\{\(\(e: any\) => comecarArrasto\(e, t, \{\}, \{ soVertical: true \}\)\) as any\}/);
 });
@@ -128,7 +129,7 @@ caso('a mola (25/10): parada nas Playlists da lateral abre a página, e larga-se
   const casca = ler('src/desktop/casca.web.tsx');
   // Só fora das Playlists, e abre-as pelo navegar de sempre; volta pelo voltar da janela.
   assert.match(casca, /: item\.id === 'playlists' && route\.name !== 'playlists' \? alvoQueAbreAsPlaylists\(\(\) => \{\n\s+navigate\(\{ name: 'playlists' \}\);\n\s+return voltar;/);
-  assert.match(ler('src/navigation/RootNavigator.web.tsx'), /<Sidebar route=\{rotaDaLateral\} navigate=\{navigate\} notify=\{notify\} voltar=\{back\} \/>/);
+  assert.match(ler('src/navigation/RootNavigator.web.tsx'), /<Sidebar route=\{rotaDaLateral\} navigate=\{navigate\} notify=\{notify\} voltar=\{back\} leitorAberto=\{leitorNaLateral\} \/>/);
   // Os cartões da página das Playlists recebem a música.
   assert.match(ler('src/desktop/paginas/PlaylistPages.web.tsx'), /ref=\{refDoAlvo\(`cartao-playlist:\$\{item\.id\}`, alvoDaPlaylist\(\{ id: item\.id, nome: item\.name \}\)\) as any\}/);
   // O tempo conta parado em cima; sair dele recomeça. Uma vez por arrasto.
@@ -145,7 +146,8 @@ caso('a mola (25/10): parada nas Playlists da lateral abre a página, e larga-se
 caso('o Undo aparece no PC (o aviso partilhado com o botão)', () => {
   const raiz = ler('src/navigation/RootNavigator.web.tsx');
   assert.match(raiz, /if \(a\?\.desfazer\) \{ setToast\(''\); setAvisoComDesfazer\(a\); return; \}/);
-  assert.match(raiz, /\{avisoComDesfazer && <AvisoComDesfazer aviso=\{avisoComDesfazer\} \/>\}<CamadaDoArrasto \/>/);
+  // Dentro de uma Saida (22/11): no fim, desce e apaga-se em vez de desaparecer.
+  assert.match(raiz, /<Saida aberto=\{!!avisoComDesfazer\}>\{\(\) => <AvisoComDesfazer aviso=\{avisoComDesfazer!\} \/>\}<\/Saida><CamadaDoArrasto \/>/);
 });
 
 if (falhas) { console.error(`\n  ${falhas} caso(s) falharam.\n`); process.exit(1); }

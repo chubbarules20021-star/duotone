@@ -1,0 +1,20 @@
+{
+  "productName": "Duotone Preview",
+  "version": "0.1.0",
+  "identifier": "com.joao.duotone.desktop.preview",
+  "build": { "frontendDist": "web" },
+  "app": { "windows": [], "security": { "csp": null } },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Duotone",
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "nsis/ganchos.nsh"
+      }
+    }
+  }
+}

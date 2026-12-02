@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useConnectivity } from './connectivity';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
@@ -7,6 +7,8 @@ import { supabase } from '../lib/supabase';
 import { endSession } from '../lib/sessionSync';
 import { terminarPresenca } from '../lib/presenceSync';
 import { esquecerPerfisPublicos } from '../api/profiles';
+import { mensagemDoRegisto } from '../lib/mensagemDoRegisto';
+import { erroDoCodigo, erroDoEmail, limparCodigo, mensagemDaRecuperacao, normalizarEmail } from '../lib/recuperacaoDaPassword';
 
 let authGeneration=0;
 /**
@@ -53,9 +55,24 @@ interface AuthState {
   signOut: () => Promise<void>;
   /** Atualiza o nome/username (metadata da conta + tabela profiles). */
   updateName: (name: string) => Promise<string | null>;
-  /** Envia email de redefinição de palavra-passe para o email da conta. */
-  resetPassword: () => Promise<string | null>;
+  /**
+   * A recuperação por código (22/11, `lib/recuperacaoDaPassword.ts`): manda o código
+   * para o email; depois confirma-o e muda a palavra-passe, e só então entra.
+   * Devolvem a frase de erro, ou null.
+   */
+  pedirCodigoDeRecuperacao: (email: string) => Promise<string | null>;
+  mudarPasswordComCodigo: (email: string, codigo: string, nova: string) => Promise<string | null>;
+  /** Larga uma recuperação a meio (o "Back"): a sessão do código não fica no ar. */
+  cancelarRecuperacao: () => Promise<void>;
 }
+
+/**
+ * Enquanto se muda a palavra-passe com o código, a sessão que o código abre fica
+ * RETIDA: a loja punha-a logo no sítio (o `onAuthStateChange`), a app abria e o
+ * ecrã fechava antes de a palavra-passe mudar (e um erro dela perdia-se).
+ */
+let aRecuperar = false;
+let sessaoRetida: Session | null = null;
 
 export const useAuth = create<AuthState>((set) => ({
   session: null,
@@ -77,6 +94,7 @@ export const useAuth = create<AuthState>((set) => ({
       else set({initialized:true});
     }).catch(()=>{if(run===authGeneration)set({initialized:true});});
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
+      if(session&&aRecuperar){sessaoRetida=session;return;}
       if(session){
         authGeneration++;
         set({session,offlineUserId:session.user.id,initialized:true});
@@ -87,10 +105,39 @@ export const useAuth = create<AuthState>((set) => ({
         if(Platform.OS==='ios')void AsyncStorage.removeItem('offline:last-user');
       }
     });
-    unsubscribeAuth=()=>subscription.unsubscribe();
+    // Sem sessão por falta de rede, com a conta deste aparelho à espera (26/11, a
+    // 7.2.0 "não tá a dar" no iPhone, como a 7.1.0 no primeiro arranque): a
+    // renovação do arranque falhou (o primeiro pedido de uma app acabada de
+    // instalar, nos dados móveis, costuma falhar) e a app ficava em "Offline" até
+    // o relógio do supabase-js tentar outra vez. Volta a pedir a sessão quando a
+    // rede volta, quando a app volta à frente, e aos 2, 6 e 15 s. Só nesse estado:
+    // com sessão, ou sem conta guardada, não pede nada. Só LÊ a sessão (o
+    // supabase-js renova-a e avisa pelo onAuthStateChange): nunca sai da conta
+    // daqui, que sem rede a conta do aparelho é o que abre os downloads.
+    const semSessao=()=>Platform.OS==='ios'&&!useAuth.getState().session&&!!useAuth.getState().offlineUserId;
+    // Com sessão mas o NetInfo a dizer "sem rede": um pedido leve ao Supabase; se
+    // a resposta chegar, a ligação confirma-se (`confirmarLigacao`).
+    const semRede=()=>Platform.OS==='ios'&&!!useAuth.getState().session&&useConnectivity.getState().offline;
+    const tentar=()=>{
+      if(semRede()){void supabase.auth.getUser().catch(()=>{});return;}
+      if(!semSessao())return;
+      void supabase.auth.getSession().then(({data})=>{
+        if(data.session&&semSessao())set({session:data.session,offlineUserId:data.session.user.id,initialized:true});
+      }).catch(()=>{});
+    };
+    const tentativas=[2000,6000,15000].map(ms=>setTimeout(tentar,ms));
+    // Ao ficar "sem rede" com sessão, uma confirmação 2 s depois (um pedido por queda).
+    let depoisDeCair:ReturnType<typeof setTimeout>|undefined;
+    const rede=useConnectivity.subscribe((s,antes)=>{
+      if(antes.offline&&!s.offline)tentar();
+      else if(!antes.offline&&s.offline){clearTimeout(depoisDeCair);depoisDeCair=setTimeout(tentar,2000);}
+    });
+    const frente=AppState.addEventListener('change',estado=>{if(estado==='active')tentar();});
+    unsubscribeAuth=()=>{subscription.unsubscribe();for(const t of tentativas)clearTimeout(t);clearTimeout(depoisDeCair);rede();frente.remove();};
   },
 
   refreshSession:async()=>{
+    if(aRecuperar)return;
     const run=authGeneration;
     const {data,error}=await supabase.auth.getSession();
     if(run!==authGeneration)return;
@@ -166,7 +213,9 @@ export const useAuth = create<AuthState>((set) => ({
       password,
       options: { data: { name: uname || email.split('@')[0], username: uname } },
     });
-    return error ? error.message : null;
+    // O registo fechado no painel chega como "Signups not allowed for this
+    // instance": troca-se por uma frase que quem chega percebe.
+    return mensagemDoRegisto(error);
   },
 
   signOut: async () => {
@@ -223,11 +272,51 @@ export const useAuth = create<AuthState>((set) => ({
     return null;
   },
 
-  resetPassword: async () => {
-    const { data } = await supabase.auth.getUser();
-    const mail = data.user?.email;
-    if (!mail) return 'No email on this account.';
-    const { error } = await supabase.auth.resetPasswordForEmail(mail);
-    return error ? error.message : null;
+  pedirCodigoDeRecuperacao: async (texto) => {
+    const invalido = erroDoEmail(texto);
+    if (invalido) return invalido;
+    const email = normalizarEmail(texto);
+    // Sem `redirectTo`: o email traz o código ({{ .Token }}), não um link. O Supabase
+    // responde igual a um email que não existe (não diz quem tem conta).
+    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    return mensagemDaRecuperacao(error);
+  },
+
+  mudarPasswordComCodigo: async (texto, codigo, nova) => {
+    const email = normalizarEmail(texto);
+    // Uma tentativa anterior já confirmou o código (falhou a palavra-passe): não se pede outro.
+    if (!sessaoRetida) {
+      const invalido = erroDoCodigo(codigo);
+      if (invalido) return invalido;
+      aRecuperar = true;
+      const { error } = await supabase.auth.verifyOtp({ email, token: limparCodigo(codigo), type: 'recovery' });
+      if (error) {
+        aRecuperar = false;
+        return mensagemDaRecuperacao(error);
+      }
+    }
+    const { error } = await supabase.auth.updateUser({ password: nova });
+    if (error) return mensagemDaRecuperacao(error);
+    aRecuperar = false;
+    const sessao = sessaoRetida ?? (await supabase.auth.getSession()).data.session;
+    sessaoRetida = null;
+    if (sessao) {
+      authGeneration++;
+      set({ session: sessao, offlineUserId: sessao.user.id, initialized: true });
+      if (Platform.OS === 'ios') void AsyncStorage.setItem('offline:last-user', sessao.user.id);
+    }
+    return null;
+  },
+
+  cancelarRecuperacao: async () => {
+    const retida = sessaoRetida;
+    const estava = !!useAuth.getState().session;
+    aRecuperar = false;
+    sessaoRetida = null;
+    if (!retida) return;
+    // Nas Definições a pessoa já tinha sessão: fica com a nova. No início de sessão,
+    // a do código sai (só servia para mudar a palavra-passe).
+    if (estava) set({ session: retida, offlineUserId: retida.user.id });
+    else await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
   },
 }));

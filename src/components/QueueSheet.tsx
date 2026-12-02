@@ -9,6 +9,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { usePlayer } from '../state/player';
 import { MARCA_DA_FILA } from '../lib/menuDoRadio';
 import { useOuvirJuntos } from '../state/ouvirJuntos';
+import { comecarRadioDaMusica } from '../state/radioDaFaixa';
 import { useSeguirAmigo } from '../state/seguirAmigo';
 import { colors, spacing, type, radii } from '../theme';
 import { BottomSheet, BottomSheetFlatList } from './BottomSheet';
@@ -21,12 +22,14 @@ import { useOfflineMode } from '../hooks/useOfflineMode';
 import type { Track } from '../types';
 import type { PlayerAction } from './PlayerActionsSheet';
 import { MenuFlutuante, type Ancora, type FaixaDoMenu } from './MenuFlutuante';
+import { ProvedorDoReferencial, useReferencialDaFolha } from './ReferencialDaFolha';
 import { capaParaLista } from '../lib/capaDoEcraBloqueado';
 import { ancoraDoUltimoToque } from '../lib/ultimoToque';
 import { AddToPlaylistSheet } from './AddToPlaylistSheet';
 import { PromptSheet } from './PromptSheet';
 import { addTracksToPlaylist, createPlaylist } from '../api/playlists';
 import { faixasDaFila, nomeParaAFila } from '../lib/guardarFila';
+import { fraseDeVoltar } from '../lib/origemDaFila';
 import { ShareFriendSheet } from './ShareFriendSheet';
 import { RecommendationPreferences } from './RecommendationPreferences';
 import { acoesDaLinha, fraseDoMover, menuCompacto, menuDaFaixa, type IdDaAcao, type LinhaDoMenu, type NomeDaAcaoDaLinha } from '../lib/menuDaFaixa';
@@ -66,6 +69,9 @@ interface Props {
 
 export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nativa = false }: Props) {
   const offline = useOfflineMode();
+  // A fila é uma folha nativa: as âncoras medidas cá dentro contam do topo dela
+  // (16/11, ver ReferencialDaFolha). Este ajuste põe-nas no ecrã.
+  const referencial = useReferencialDaFolha();
   /**
    * A linha escolhida. `atual` separa a que está a TOCAR das outras: numa sessão
    * todas vêm sem índice, e o menu da que toca é o do leitor (sem "Play now"
@@ -111,7 +117,9 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
   // sessao a local nao decide nada -- e a partilhada que e consumida no fim de
   // cada musica -- por isso mostra-la aqui era mentir com confianca.
   const filaDaSessao = useOuvirJuntos((s) => s.fila);
-  const emSessao = useOuvirJuntos((s) => !!s.sessao);
+  const sessao = useOuvirJuntos((s) => s.sessao);
+  const emSessao = !!sessao;
+  const podeLimparNaSala = useOuvirJuntos((s) => !!s.euId && s.possoControlar());
 
   const upNextLocal = React.useMemo(
     () => usePlayer.getState().upcomingQueue(),
@@ -137,6 +145,38 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
   // quem pode o que, era dar controlo por uma porta lateral. Tira-se e
   // reordena-se na folha da sessao, que sabe dessas regras.
   const canReorder = !emSessao && !seguido;
+  // Escolher várias (16/11, lib/filaEmLote.ts): tocar numa linha marca-a, e o
+  // "Play next" e o "Remove" agem sobre todas. Pelos índices REAIS da fila,
+  // que mudam com ela: a fila mexeu, a escolha recomeça.
+  const [aEscolher, setAEscolher] = React.useState(false);
+  const [escolhidas, setEscolhidas] = React.useState<ReadonlySet<number>>(new Set());
+  React.useEffect(() => { if (!visible) { setAEscolher(false); setEscolhidas(new Set()); } }, [visible]);
+  React.useEffect(() => { setEscolhidas(new Set()); }, [queue, queueIndex]);
+  const sairDaEscolha = () => { setAEscolher(false); setEscolhidas(new Set()); };
+  const alternarEscolhida = (i: number) => {
+    hapticSelection();
+    setEscolhidas((s) => { const c = new Set(s); if (c.has(i)) c.delete(i); else c.add(i); return c; });
+  };
+  const comDesfazer = (acao: () => number, texto: (n: number) => string, detalhe?: string) => {
+    const foto = usePlayer.getState().fotografiaDaFila();
+    const n = acao();
+    if (n > 0) avisarRemocao({ tipo: 'feito', texto: texto(n), detalhe, desfazer: () => { usePlayer.getState().reporFila(foto); } });
+    return n;
+  };
+  const baralharOutraVez = () => {
+    hapticSelection();
+    comDesfazer(() => usePlayer.getState().baralharProximas(), () => 'Shuffled Up next');
+  };
+  const porEscolhidasASeguir = () => {
+    hapticSelection();
+    comDesfazer(() => usePlayer.getState().porVariasASeguir([...escolhidas]), () => 'Playing next', contarMusicas(escolhidas.size));
+    sairDaEscolha();
+  };
+  const tirarEscolhidas = () => {
+    hapticSelection();
+    comDesfazer(() => usePlayer.getState().tirarVarias([...escolhidas]), (n) => `Removed ${contarMusicas(n)}`, 'from Up next');
+    sairDaEscolha();
+  };
   // Dizer de onde vêm as faixas: se a fila acabou e o rádio a estendeu, o
   // utilizador tem de perceber porque é que continua a tocar.
   const radioActive = usePlayer((s) => s.radioActive);
@@ -152,6 +192,8 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
   // aterra) vive em `useArrastarLista`, partilhado com a edição de uma playlist.
   const arrasto = useArrastarLista({ chaves, aoReordenar: reordenarProximas });
   const arrastar = arrasto.arrastar;
+  const filaAnterior = usePlayer((s) => s.filaAnterior);
+  const voltar = !emSessao && !seguido && filaAnterior ? fraseDeVoltar(filaAnterior.origem, filaAnterior.faltam) : null;
 
   /**
    * O menu de uma música da fila (25/10, pedido do João: "um menu decente como
@@ -167,10 +209,12 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
     hapticSelection();
     garantirGuardadas();
     const daFila = queue;
-    const abrir = (ancora: Ancora) => {
-      setSelection({ track, index, queue: daFila, atual, ancora });
-      setPanel('actions');
-      setMenuAberto(true);
+    const abrir = (medida: Ancora) => {
+      referencial.ajustar(medida, (ancora) => {
+        setSelection({ track, index, queue: daFila, atual, ancora });
+        setPanel('actions');
+        setMenuAberto(true);
+      });
     };
     const reserva = () => ancoraDoUltimoToque({ largura: larguraDoEcra, altura: alturaDoEcra });
     const botao = botoes.current.get(chave);
@@ -217,12 +261,14 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
     temArtista: !!nomeDoArtista && nomeDoArtista !== 'Unknown artist',
     fila: { emJam: emSessao, mudou: !emSessao && !canRemove },
     sugestao: eSugestao(selection.track),
+    emJam: emSessao,
   }) : [];
   const fazer = (id: IdDaAcao) => {
     if (!selection) return;
     const t = selection.track;
     switch (id) {
       case 'tocar-agora': setSelection(null); void playTrack(t, queue); return;
+      case 'radio': setSelection(null); void comecarRadioDaMusica(t); return;
       case 'guardar':
         setSelection(null);
         void alternarGuardada(t).then((ficou) => { if (ficou) hapticNotification(); })
@@ -343,6 +389,42 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
         <Text style={styles.emptyText}>Nothing playing</Text>
       )}
 
+      {/* Voltar à fila que se deixou (9/11, como no PC): entre a que toca e as
+          próximas. Só na fila de cada um -- num Jam ou a seguir um amigo não há. */}
+      {voltar ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={voltar.acessivel}
+          onPress={() => { hapticSelection(); usePlayer.getState().voltarAFilaAnterior(); }}
+          style={({ pressed }) => [styles.voltar, pressed && { opacity: 0.7 }]}>
+          <Ionicons name="return-up-back" size={18} color={colors.textSecondary} />
+          <Text numberOfLines={1} style={[type.caption, styles.voltarRotulo]}>{voltar.rotulo}</Text>
+          <Text style={[type.caption, { color: colors.textTertiary }]}>{voltar.detalhe}</Text>
+          {/* O X (28/11, como no PC): tira a linha e esquece a fila deixada. */}
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10}
+            onPress={() => { hapticSelection(); usePlayer.getState().esquecerFilaAnterior(); }}
+            style={({ pressed }) => [styles.voltarFechar, pressed && { opacity: 0.6 }]}>
+            <Ionicons name="close" size={16} color={colors.textTertiary} />
+          </Pressable>
+        </Pressable>
+      ) : null}
+
+      {aEscolher ? (
+        <View style={styles.tituloDaFila}>
+          <Text style={[type.caption, { flex: 1, color: colors.text, fontWeight: '600' }]}>
+            {escolhidas.size ? `${escolhidas.size} selected` : 'Select songs'}
+          </Text>
+          <Pressable hitSlop={10} disabled={!escolhidas.size} accessibilityRole="button" accessibilityLabel="Play the selected songs next"
+            onPress={porEscolhidasASeguir} style={styles.acaoDaFila}>
+            <Text style={[styles.irParaSessao, !escolhidas.size && { opacity: 0.4 }]}>Play next</Text>
+          </Pressable>
+          <Pressable hitSlop={10} disabled={!escolhidas.size} accessibilityRole="button" accessibilityLabel="Remove the selected songs"
+            onPress={tirarEscolhidas} style={styles.acaoDaFila}>
+            <Text style={[styles.irParaSessao, !escolhidas.size && { opacity: 0.4 }]}>Remove</Text>
+          </Pressable>
+          <Pressable hitSlop={10} accessibilityRole="button" onPress={() => { hapticSelection(); sairDaEscolha(); }} style={styles.acaoDaFila}>
+            <Text style={[styles.irParaSessao, { color: colors.text }]}>Cancel</Text>
+          </Pressable>
+        </View>
+      ) : (
       <View style={styles.tituloDaFila}>
         <Text style={[type.micro, styles.sectionTitle, { flex: 1, marginBottom: 0 }]}>
           UP NEXT ({upNext.length})
@@ -353,25 +435,40 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
             <Text style={styles.irParaSessao}>Manage</Text>
           </Pressable>
         )}
+        {/* Baralhar outra vez e escolher várias (16/11): só na fila de cada um. */}
+        {canReorder && upNext.length > 1 ? (
+          <Pressable hitSlop={8} accessibilityRole="button" accessibilityLabel="Shuffle again" onPress={baralharOutraVez} style={styles.iconeDaFila}>
+            <Ionicons name="shuffle" size={18} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
+        {canReorder && upNext.length > 0 ? (
+          <Pressable hitSlop={8} accessibilityRole="button" accessibilityLabel="Select songs"
+            onPress={() => { hapticSelection(); setAEscolher(true); }} style={styles.iconeDaFila}>
+            <Ionicons name="checkmark-circle-outline" size={18} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
         {/* O Radio ao lado do Clear (5/10): os dois mexem no que vem a seguir.
             Num Jam é o Radio da sala (6/10); a seguir um amigo, ligar deixa de
             o seguir. A pastilha sabe quando não aparece. */}
         <RadioQueueControl/>
-        {/* Tirar tudo o que vem a seguir. Num Jam a fila é de todos, e não se
-            limpa daqui. Sem pergunta (3/10): o aviso deixa desfazer. */}
-        {!emSessao && upNext.length > 0 && (
+        {/* Na Jam a autorização e o apagamento passam pelo servidor da sala. */}
+        {!seguido && (!emSessao || podeLimparNaSala) && upNext.length > 0 && (
           <Pressable
             hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Clear the queue"
             onPress={() => {
+              if (emSessao) {
+                void useOuvirJuntos.getState().limparFila(sessao?.id).catch((e) => avisarErro(mensagemDeErro(e, "Couldn't clear the Jam queue.")));
+                return;
+              }
               const st = usePlayer.getState();
               const foto = st.fotografiaDaFila();
               const n = st.limparProximas();
               if (n > 0) avisarRemocao({
                 texto: `Cleared ${contarMusicas(n)}`,
                 detalhe: 'from Up next',
-                desfazer: () => { usePlayer.getState().reporFila(foto); },
+                desfazer: () => { usePlayer.getState().reporFila(foto, { radio: true }); },
               });
             }}
           >
@@ -379,6 +476,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
           </Pressable>
         )}
       </View>
+      )}
       {!emSessao ? <ErroDoRadio/> : null}
 
       {upNext.length > 0 ? (
@@ -412,7 +510,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
             return (
               <LinhaArrastavel
                 {...arrasto.propsDaLinha(index)}
-                podeArrastar={canReorder}
+                podeArrastar={canReorder && !aEscolher}
                 // O VoiceOver (A5, 31/10): tocar, mover, tirar, guardar e o menu, no rotor.
                 acessibilidade={{
                   rotulo: `${tituloDaFaixa(item)}, ${displayArtist(item)}`,
@@ -449,7 +547,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
               // Deslizar para a esquerda tira a música da fila (26/9). Num Jam
               // a fila é de todos, e com uma linha pegada o dedo é do arrasto.
               <DeslizarParaTirar
-                ativo={!emSessao && arrastar === null}
+                ativo={!emSessao && arrastar === null && !aEscolher}
                 aoTirar={() => {
                   const agora = usePlayer.getState();
                   if (useOuvirJuntos.getState().sessao || agora.queueIndex === realIndex
@@ -464,6 +562,10 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
                 {/* Marca as que vieram do shuffle inteligente: sem isto nao se
                     distingue o que e teu do que a app meteu, e a lista passa a
                     ter musicas que nao te lembras de ter posto. */}
+                {aEscolher ? (
+                  <Ionicons name={escolhidas.has(realIndex) ? 'checkmark-circle' : 'ellipse-outline'} size={22}
+                    color={escolhidas.has(realIndex) ? colors.text : colors.textTertiary} style={{ marginRight: 10 }} />
+                ) : null}
                 {sugeridas.includes(trackKey(item)) && (
                   <View style={{ marginRight: 6, marginLeft: -2 }}>
                     <EstrelaInteligente tamanho={7} />
@@ -476,6 +578,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
                     // Por extenso, e não só a estrela de 7 pt (26/9).
                     contextLabel={sugeridas.includes(trackKey(item)) ? 'Smart shuffle pick' : undefined}
                     onPress={() => {
+                      if (aEscolher) { alternarEscolhida(realIndex); return; }
                       // Segurar até pegar na linha e largar sem a mexer não é
                       // um toque (25/10): o arrasto abriu, e a música não toca.
                       if (foraDoTelemovel || seguido || arrasto.acabouDeArrastar()) return;
@@ -485,7 +588,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
                     // LinhaArrastavel (Gesture Handler, 3/10).
                   />
                 </View>
-                <View style={styles.actionButtons}>
+                {aEscolher ? null : <View style={styles.actionButtons}>
                   <Pressable
                     ref={(v) => { botoes.current.set(chaves[index], v); }}
                     onPress={() => openActions(item, emSessao ? null : realIndex, false, chaves[index])}
@@ -498,7 +601,7 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
                   >
                     <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
                   </Pressable>
-                </View>
+                </View>}
               </View>
               </DeslizarParaTirar>
               )}
@@ -518,7 +621,10 @@ export function QueueSheet({ visible, onClose, onOpenSession, onVerArtista, nati
     <>
     {nativa ? (
       // A folha é do iOS: a pega, as alturas e o fechar a arrastar são dela.
-      <View style={styles.folhaNativa}>{conteudo}</View>
+      <View style={styles.folhaNativa}>
+        <ProvedorDoReferencial value={referencial.ajustar}>{conteudo}</ProvedorDoReferencial>
+        {referencial.sonda}
+      </View>
     ) : (
       <BottomSheet gestureBlocked={arrastar !== null} bloqueioRef={arrasto.bloqueioRef} visible={visible && panel === 'actions'} onClose={onClose}>
         {conteudo}
@@ -585,6 +691,9 @@ const styles = StyleSheet.create({
   encher: { flex: 1 },
   // Por baixo da pega do iOS (que fica por cima do conteúdo).
   folhaNativa: { flex: 1, paddingTop: 22, paddingHorizontal: spacing.lg },
+  voltar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, marginTop: spacing.xs },
+  voltarRotulo: { flex: 1, minWidth: 0, color: colors.text, fontWeight: '600' },
+  voltarFechar: { width: 28, height: 28, marginRight: -6, alignItems: 'center', justifyContent: 'center' },
   tituloDaFila: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -595,6 +704,9 @@ const styles = StyleSheet.create({
     ...type.caption,
     color: colors.textSecondary,
   },
+  // Os botões da linha "Up next" (16/11): texto ou ícone, sem pílula, com ar entre eles.
+  acaoDaFila: { marginLeft: spacing.md },
+  iconeDaFila: { marginRight: spacing.md, width: 26, height: 26, alignItems: 'center', justifyContent: 'center' },
   emptyText: {
     ...type.caption,
     textAlign: 'center',

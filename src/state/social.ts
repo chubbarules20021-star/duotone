@@ -4,6 +4,7 @@ import { getFriendships, getGrupos, getInboxItems, lerConversasVistas, marcarCon
 import { getChatsVistos, marcarChatVisto } from '../lib/prefs';
 import { supabase } from '../lib/supabase';
 import { estadoDaPresenca, type SocialPresence } from '../lib/socialPresence';
+import { ouvirPresencasAoVivo, presencaDoEstado } from '../lib/presencaAoVivo';
 import { fundirRecebidas, fundirVistos, marcaDasNovas } from '../lib/social';
 import { clearProfileMediaCache } from '../lib/profileMedia';
 import { esquecerPerfisPublicos, getSocialConversations,type PublicProfile } from '../api/profiles';
@@ -11,6 +12,8 @@ import { appEstaVisivel, intervaloComAppVisivel } from '../lib/appVisibility';
 import { serialRefresh, type InboxSnapshot } from '../lib/inAppNotifications';
 import { deveRelerAInbox, TIQUE_DA_INBOX_MS } from '../lib/recuperacaoDaInbox';
 import { getConversationPreviews } from '../api/conversationPreviews';
+import { useConnectivity } from './connectivity';
+import { verificarMudancas } from '../lib/oQueMudou';
 import { musicActivity, mergePreviews, previewOf, receivedPreviews, type MusicActivity, type ConversationPreview } from '../lib/socialActivity';
 
 export type SocialFriend = Friendship & { musicActivity?: MusicActivity | null };
@@ -119,8 +122,16 @@ export function ouvirPresencas(fn: OuvinteDaPresenca): () => void {
 export function presencaDe(userId: string): SocialPresence | undefined {
   return presences[userId];
 }
-function guardarPresenca(p: SocialPresence): boolean {
-  if (presences[p.user_id] && Date.parse(p.updated_at) < Date.parse(presences[p.user_id].updated_at)) return false;
+/**
+ * Os canais da presença dos amigos (11/11, `lib/presencaAoVivo.ts`): o que lá
+ * chega é mais fresco do que a tabela e entra por cima dela (`forcar`). Quem
+ * nunca aparece no canal (uma versão antiga) fica pela tabela.
+ */
+let presencasAoVivo: ReturnType<typeof ouvirPresencasAoVivo> | null = null;
+const atualizarCanaisDosAmigos = () =>
+  presencasAoVivo?.atualizar(rawFriends.filter((f) => f.status === 'accepted').map((f) => f.friendId));
+function guardarPresenca(p: SocialPresence, forcar = false): boolean {
+  if (!forcar && presences[p.user_id] && Date.parse(p.updated_at) < Date.parse(presences[p.user_id].updated_at)) return false;
   presences[p.user_id] = p;
   for (const fn of ouvintesDaPresenca) {
     try { fn(p); } catch { /* um ouvinte partido não cala os outros */ }
@@ -129,11 +140,15 @@ function guardarPresenca(p: SocialPresence): boolean {
 }
 /** Relê só as presenças (um pedido pequeno): a rede de quem segue, se o Realtime calar. */
 export async function relerPresencas(): Promise<void> {
+  const gen = generation;
   const presence = await supabase.rpc('get_social_presence');
-  if (presence.error || !presence.data) return;
+  if (gen !== generation || presence.error || !presence.data) return;
   available = true;
+  presencaLidaEm = Date.now();
   clockOffset = Date.parse(presence.data.serverTime) - Date.now();
   for (const p of presence.data.items as SocialPresence[]) guardarPresenca(p);
+  const now = agoraNoServidor();
+  useSocial.setState({ now, friends: friendsNow(now) });
 }
 let available = false;
 const friendsNow = (now: number) => rawFriends.map((friend) => {
@@ -205,7 +220,8 @@ export const useSocial = create<SocialState>((set, get) => ({
       } catch (e) {
         // Os fixos que falharam ficam pedidos para a próxima.
         if (lerFixos) fixosPedidos = true;
-        if (gen === generation) set({ loading: false, error: "Couldn't refresh Social. What you see may be out of date." });
+        // Sem rede não é um erro: fica a lista que havia (10/11).
+        if (gen === generation) set({ loading: false, error: useConnectivity.getState().offline ? null : "Couldn't refresh Social. What you see may be out of date." });
         console.warn('Erro ao atualizar o Social:', e);
       }
     };
@@ -287,6 +303,7 @@ function createInboxRefresh(userId: string, gen: number) {
       snapshot.friends = amizades;
       if (rawFriends.some(f => f.status === 'accepted' && !amizades.some(n => n.friendId === f.friendId && n.status === 'accepted'))) clearProfileMediaCache(true);
       rawFriends = amizades;
+      atualizarCanaisDosAmigos();
     }
     const inboxError = inbox.status === 'rejected' || friendships.status === 'rejected';
     // A `activity` também, e não só as pré-visualizações: uma mensagem nova já
@@ -300,6 +317,49 @@ function createInboxRefresh(userId: string, gen: number) {
 }
 
 
+/**
+ * A última lista do Social NO APARELHO (10/11), para abrir sem rede: os amigos,
+ * os grupos, as conversas e as mensagens recebidas mais recentes. Sem ela, abrir
+ * a app no comboio mostrava o Social vazio. Com rede, a leitura nova vem por
+ * cima, como sempre; a cópia só entra se a lista ainda estiver vazia.
+ */
+const COPIA_DO_SOCIAL = (userId: string) => `duotone:social:${userId}`;
+/** Pedido só quando é preciso: os testes que carregam esta loja não o conhecem. */
+const armazenamento = () => import('@react-native-async-storage/async-storage').then((m) => m.default);
+/** Recebidas guardadas: as mais recentes chegam para a lista e para os não lidos. */
+const RECEBIDAS_NA_COPIA = 150;
+
+async function lerCopiaDoSocial(userId: string, gen: number): Promise<void> {
+  try {
+    const texto = await (await armazenamento()).getItem(COPIA_DO_SOCIAL(userId));
+    if (!texto || gen !== generation) return;
+    const s = useSocial.getState();
+    if (s.friends.length || s.groups.length || Object.keys(s.conversationPreviews).length) return;
+    const c = JSON.parse(texto);
+    if (Array.isArray(c.amizades) && !rawFriends.length) { rawFriends = c.amizades; atualizarCanaisDosAmigos(); }
+    useSocial.setState({
+      friends: friendsNow(Date.now() + clockOffset),
+      contacts: Array.isArray(c.contacts) ? c.contacts : [],
+      groups: Array.isArray(c.groups) ? c.groups : [],
+      received: Array.isArray(c.received) ? c.received : [],
+      activity: c.activity && typeof c.activity === 'object' ? c.activity : {},
+      conversationPreviews: c.conversationPreviews && typeof c.conversationPreviews === 'object' ? c.conversationPreviews : {},
+      loading: false,
+    });
+  } catch { /* uma cópia partida é como não haver cópia */ }
+}
+
+function guardarCopiaDoSocial(userId: string): void {
+  const s = useSocial.getState();
+  if (!rawFriends.length && !s.groups.length && !Object.keys(s.conversationPreviews).length) return;
+  const recebidas = [...s.received].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, RECEBIDAS_NA_COPIA);
+  const texto = JSON.stringify({
+    amizades: rawFriends, contacts: s.contacts, groups: s.groups, received: recebidas,
+    activity: s.activity, conversationPreviews: s.conversationPreviews,
+  });
+  armazenamento().then((a) => a.setItem(COPIA_DO_SOCIAL(userId), texto)).catch(() => { /* sem espaço: fica a da memória */ });
+}
+
 /** A lista, o perfil e os cabeçalhos das conversas observam as mesmas entidades. */
 export function iniciarSocial(userId: string): () => void {
   const gen = ++generation;
@@ -310,6 +370,16 @@ export function iniciarSocial(userId: string): () => void {
   fixosPedidos = true; fixosLidosEm = 0; presencaLidaEm = 0; ultimaAtualizacaoEm = 0; canalAoVivo = false;
   jaProcurados.clear(); marcasNaConta = {};
   useSocial.setState({ inboxSnapshot:null,inboxError:false,contacts:[],friends: [], groups: [], received: [], activity: {}, conversationPreviews: {}, seen: {}, loading: true, error: null,conversation:null,drafts:{} });
+  // A cópia do aparelho entra já (sem rede é tudo o que há); a rede vem por cima.
+  void lerCopiaDoSocial(userId, gen);
+  // E guarda-se de novo quando a lista muda, com uma folga (a lista muda aos bocados).
+  let paraGuardar: ReturnType<typeof setTimeout> | undefined;
+  const pararCopia = useSocial.subscribe((s, p) => {
+    if (s.friends === p.friends && s.groups === p.groups && s.conversationPreviews === p.conversationPreviews && s.received === p.received) return;
+    if (s.loading) return;
+    clearTimeout(paraGuardar);
+    paraGuardar = setTimeout(() => { if (gen === generation) guardarCopiaDoSocial(userId); }, 3000);
+  });
   let debounce: ReturnType<typeof setTimeout>;
   let dirty=false;
   /** As automáticas não releem os fixos (ver `FIXOS_MS`); `tudo` pede-os. */
@@ -333,6 +403,37 @@ export function iniciarSocial(userId: string): () => void {
       void inboxRefresh();
     }
   };
+  /**
+   * Antes de reler ao voltar (11/11): o pedido único "o que mudou?"
+   * (`lib/oQueMudou.ts`), partilhado com as outras partes da app. Se nenhuma
+   * mensagem, reação, leitura, grupo ou amizade mudou noutro aparelho ou
+   * noutra pessoa desde a última leitura, relê-se só a presença dos amigos
+   * (sem o canal, ou passados 5 min) -- eram uns seis pedidos a cada
+   * desbloqueio do iPhone. Os grupos e contactos continuam de 30 em 30 min.
+   * Sem a migração, ou sem rede, relê-se como antes. Uma de cada vez: a
+   * segunda espera pela primeira e já vê a marca confirmada.
+   */
+  let jaLigouOCanal = false;
+  let verificacaoEmCurso: Promise<void> = Promise.resolve();
+  const verificarELer = async (fresco: boolean, comoAntes?: () => void): Promise<void> => {
+    const g = await verificarMudancas(['mensagens', 'amizades'], { fresco });
+    if (gen !== generation) return;
+    if (!appEstaVisivel()) { if (g.mudou) dirty = true; return; }
+    const fixosVelhos = fixosPedidos || Date.now() - fixosLidosEm >= FIXOS_MS;
+    if (!g.mudou && !dirty && !fixosVelhos) {
+      if (!canalAoVivo || Date.now() - presencaLidaEm >= PRESENCA_MS) void relerPresencas();
+      return;
+    }
+    // O canal a religar: com alguma coisa nova faz o que fazia (só a inbox, se
+    // acabou de haver uma atualização), e a marca confirma-se no regresso seguinte.
+    if (comoAntes) { comoAntes(); return; }
+    dirty = false;
+    clearTimeout(debounce);
+    await useSocial.getState().refresh(false);
+    if (gen === generation && !useSocial.getState().inboxError) g.confirmar();
+  };
+  const lerSeMudou = (fresco: boolean, comoAntes?: () => void): Promise<void> =>
+    (verificacaoEmCurso = verificacaoEmCurso.then(() => verificarELer(fresco, comoAntes)).catch(() => {}));
   /** O canal está `SUBSCRIBED`: as mensagens novas chegam por ele. */
   let aoVivo = false;
   const marcarAoVivo = (ligado: boolean) => { aoVivo = ligado; canalAoVivo = ligado; };
@@ -353,37 +454,107 @@ export function iniciarSocial(userId: string): () => void {
   // ligado enquanto alguém ouve as presenças cruas (seguir um amigo), e no PC
   // sempre: a barra de tarefas avisa das mensagens com a janela escondida.
   let channel: ReturnType<typeof supabase.channel> | null = null;
-  const ligarCanal = () => supabase.channel(`social:${userId}`)
+  // A saída do canal ainda a meio: o `supabase.channel` devolve o canal que
+  // ainda lá está com o mesmo nome, e ligá-lo outra vez antes de ele sair dava
+  // ouvintes em dobro. Volta-se a ligar só depois.
+  let aSair: Promise<unknown> = Promise.resolve();
+  const topico = `social:${userId}`;
+  /**
+   * O canal fechado pelo servidor (12/11). O realtime-js tira-o da ligação e
+   * nunca mais volta a entrar nele; no iPhone o `pousarCanal` recriava-o ao
+   * voltar à frente, mas no PC ficava assim até se fechar a app, com a inbox a
+   * ser lida de minuto a minuto (o relatório do PC do João: `realtime: NOT
+   * connected, 0/0 channels joined`). Volta-se a ligar aqui, com uma espera que
+   * cresce enquanto ele não pega.
+   */
+  const RELIGAR_MS = [5_000, 30_000, 120_000, 300_000];
+  let religar: ReturnType<typeof setTimeout> | null = null;
+  let tentativas = 0;
+  const agendarReligacao = () => {
+    if (religar || gen !== generation) return;
+    const espera = RELIGAR_MS[Math.min(tentativas, RELIGAR_MS.length - 1)];
+    tentativas++;
+    religar = setTimeout(() => {
+      religar = null;
+      if (gen !== generation) return;
+      const velho = channel;
+      channel = null;
+      marcarAoVivo(false);
+      if (velho) aSair = supabase.removeChannel(velho).catch(() => {});
+      // O iPhone escondido fica sem canal; o `pousarCanal` liga-o ao voltar.
+      if (Platform.OS !== 'web' && AppState.currentState !== 'active') return;
+      void aSair.then(() => ligarCanal());
+    }, espera);
+  };
+  /** Liga o canal (e guarda-o em `channel`); não faz nada se já houver um. */
+  const ligarCanal = (): void => {
+    if (gen !== generation || channel) return;
+    // Um canal com o mesmo nome que ainda não saiu (12/11): o `supabase.channel`
+    // devolvia-o, e o `subscribe` de um canal que não está fechado não faz
+    // nada -- o SUBSCRIBED nunca chegava. Primeiro sai, depois liga-se.
+    const restos = (supabase.getChannels?.() ?? []).filter((c) => c.topic === `realtime:${topico}`);
+    if (restos.length) {
+      aSair = Promise.all(restos.map((c) => supabase.removeChannel(c).catch(() => {})));
+      void aSair.then(() => { if (gen === generation && !channel) criarCanal(); });
+      return;
+    }
+    criarCanal();
+  };
+  const criarCanal = (): void => {
+    const este = supabase.channel(topico)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'social_presence' }, (event) => {
       if (gen !== generation) return;
       const p = event.new as SocialPresence;
       // Escondida, a presença fica guardada e a lista refaz-se ao voltar
       // (`acordar`), sem ir à rede: marcava o `dirty`, e no PC cada regresso
       // da janela era uma atualização inteira (6/10).
-      if (p.user_id && guardarPresenca(p) && appEstaVisivel()) {
-        useSocial.setState({ friends: friendsNow(Date.now() + clockOffset) });
+      if (p.user_id && guardarPresenca(p)) {
+        available = true;
+        if (appEstaVisivel()) useSocial.setState({ friends: friendsNow(Date.now() + clockOffset) });
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, aoMudarAmizades)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_items' }, aoMudarMensagens)
     // Um perfil mudou: os nomes e as fotografias guardadas (30 min) esquecem-se antes de reler.
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, ()=>{esquecerPerfisPublicos();useSocial.setState(s=>({profileVersion:s.profileVersion+1}));refresh(true);})
-    .subscribe((status) => {
-      if (gen !== generation) return;
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, ()=>{esquecerPerfisPublicos();useSocial.setState(s=>({profileVersion:s.profileVersion+1}));refresh(true);});
+    // Antes do `subscribe`: um estado que chegue logo já encontra este canal.
+    channel = este;
+    este.subscribe((status) => {
+      // Um canal que já não é o nosso (largado, ou substituído) não muda nada.
+      if (gen !== generation || channel !== este) return;
       marcarAoVivo(status === 'SUBSCRIBED');
+      if (status === 'CLOSED') { agendarReligacao(); return; }
       if (!aoVivo) return;
+      tentativas = 0;
+      // O canal a religar depois do arranque (11/11): o regresso à app no
+      // iPhone, ou uma quebra de rede. O pedido único "o que mudou?" diz se
+      // chegou alguma coisa entre a última leitura e o canal.
       // Ligou logo a seguir a uma atualização (o arranque, o regresso à app):
       // só falta o que chegou entre ela e o canal. Eram duas inteiras seguidas.
-      if (Date.now() - ultimaAtualizacaoEm < LIGOU_LOGO_A_SEGUIR_MS) { if (canReadInbox()) void inboxRefresh(); }
-      else refreshMessages();
+      const comoAntes = () => {
+        if (Date.now() - ultimaAtualizacaoEm < LIGOU_LOGO_A_SEGUIR_MS) { if (canReadInbox()) void inboxRefresh(); }
+        else refreshMessages();
+      };
+      if (jaLigouOCanal && appEstaVisivel()) { void lerSeMudou(true, comoAntes); return; }
+      jaLigouOCanal = true;
+      comoAntes();
     });
-  channel = ligarCanal();
-  // A saída do canal ainda a meio: o `supabase.channel` devolve o canal que
-  // ainda lá está com o mesmo nome, e ligá-lo outra vez antes de ele sair dava
-  // ouvintes em dobro. Volta-se a ligar só depois.
-  let aSair: Promise<unknown> = Promise.resolve();
+  };
+  ligarCanal();
+  // A presença dos amigos pelos canais deles (11/11). Por cima da tabela.
+  presencasAoVivo = ouvirPresencasAoVivo((id, estado) => {
+    if (gen !== generation) return;
+    if (!guardarPresenca(presencaDoEstado(id, estado, agoraNoServidor(), presences[id]), true)) return;
+    available = true;
+    if (appEstaVisivel()) { const now = agoraNoServidor(); useSocial.setState({ now, friends: friendsNow(now) }); }
+  });
+  atualizarCanaisDosAmigos();
   const pousarCanal = (estado: string) => {
     if (Platform.OS === 'web' || gen !== generation) return;
+    // Os canais da presença dos amigos seguem a mesma regra: sem ninguém a
+    // seguir, largam-se com o iPhone escondido e voltam ao voltar (11/11).
+    if (estado === 'background' && ouvintesDaPresenca.size === 0) presencasAoVivo?.pausar();
+    else if (estado === 'active') presencasAoVivo?.retomar();
     if (estado === 'background' && channel && ouvintesDaPresenca.size === 0) {
       const largado = channel;
       channel = null;
@@ -391,7 +562,7 @@ export function iniciarSocial(userId: string): () => void {
       aSair = supabase.removeChannel(largado).catch(() => {});
     } else if (estado === 'active' && !channel) {
       void aSair.then(() => {
-        if (gen === generation && !channel && AppState.currentState === 'active') channel = ligarCanal();
+        if (gen === generation && !channel && AppState.currentState === 'active') ligarCanal();
       });
     }
   };
@@ -405,6 +576,13 @@ export function iniciarSocial(userId: string): () => void {
   // o dia todo).
   let voltasAoVivo = 0;
   const pararRecovery = intervaloComAppVisivel(() => {
+    // O canal que desapareceu sem o CLOSED chegar (12/11): fora da ligação, ou
+    // nenhum no PC (no iPhone à frente o `pousarCanal` já o ligou).
+    if (!aoVivo && !religar && Platform.OS === 'web') {
+      const ligados = supabase.getChannels?.();
+      if (!channel) ligarCanal();
+      else if (ligados && !ligados.includes(channel)) agendarReligacao();
+    }
     if (aoVivo && ++voltasAoVivo % 15 !== 0) return;
     refresh();
   }, 120000);
@@ -435,17 +613,24 @@ export function iniciarSocial(userId: string): () => void {
     useSocial.setState({now,friends:friendsNow(now)});
     if (aoVivo && !dirty && Date.now() - releuAoVoltarEm < RELER_AO_VOLTAR_MS) return;
     releuAoVoltarEm = Date.now();
-    if(dirty)refresh(); else void useSocial.getState().refresh(false);
+    void lerSeMudou(false);
   };
   const app=AppState.addEventListener('change',acordar);
   if(Platform.OS==='web')document.addEventListener('visibilitychange',acordar);
   void useSocial.getState().refresh();
   return () => {
+    pararCopia(); clearTimeout(paraGuardar);
+    // Só se para ao trocar de conta (App.tsx): a cópia de quem sai vai com ele.
+    armazenamento().then((a) => a.removeItem(COPIA_DO_SOCIAL(userId))).catch(() => {});
     ++generation; clearTimeout(debounce); pararTick(); pararRecovery(); pararInboxRecovery();
     app.remove();if(Platform.OS==='web')document.removeEventListener('visibilitychange',acordar);
     accountId='';refreshInbox=async()=>{};clearProfileMediaCache(true);
+    if (religar) clearTimeout(religar);
+    religar = null;
     if (channel) void supabase.removeChannel(channel);
     channel = null;
+    presencasAoVivo?.parar();
+    presencasAoVivo = null;
     rawFriends = []; presences = {}; available = false; running = null; queued = false; canalAoVivo = false;
     useSocial.setState({ inboxSnapshot:null,inboxError:false,contacts:[],friends: [], groups: [], received: [], activity: {}, conversationPreviews: {}, seen: {}, error: null, loading: true,conversation:null,drafts:{} });
   };

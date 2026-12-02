@@ -5,6 +5,7 @@ import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { guardarEmSegundoPlano } from '../lib/descarregarFaixa';
 import { MUSICAS_DA_MISTURA } from '../lib/misturaDoDia';
 import type { Track } from '../types';
+import { filtroDeExplicitas } from './versoesClean';
 
 /**
  * A Daily mix fora do ecrã que a mostra -- ver `lib/misturaDoDia.ts`.
@@ -46,7 +47,9 @@ export const useMisturaDoDia = create<MisturaDoDia>((set, get) => ({
     const trabalho = (async () => {
       try {
         const biblioteca = await lerFaixas(getLibrary).catch(() => [] as Track[]);
-        const faixas = await misturaDoDia(MUSICAS_DA_MISTURA, biblioteca, forcar);
+        // "Allow explicit content" desligado (1/12): sem as explícitas que se sabem.
+        const semExplicitas = await filtroDeExplicitas();
+        const faixas = semExplicitas(await misturaDoDia(MUSICAS_DA_MISTURA, biblioteca, forcar));
         if (esta !== geracao) return;
         set({ faixas, estado: 'pronto' });
         void guardarEmSegundoPlano(faixas);

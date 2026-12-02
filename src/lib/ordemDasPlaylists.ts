@@ -1,6 +1,6 @@
 /**
  * A grelha das Playlists do PC (30/10, passo 2 de `docs/PLANO-ELEVAR-PC.md`):
- * a pesquisa, a ordem (Recent / A–Z / Most tracks) e a linha por baixo do
+ * a pesquisa, a ordem (Recent / A–Z / Most songs) e a linha por baixo do
  * título ("15 playlists · 3 collaborative"). Puro, para o teste a correr em Node.
  */
 import { correspondeAPesquisa } from './searchText';
@@ -10,14 +10,14 @@ export type OrdemDasPlaylists = 'recent' | 'az' | 'most';
 export const OPCOES_DE_ORDEM: readonly { id: OrdemDasPlaylists; rotulo: string }[] = [
   { id: 'recent', rotulo: 'Recent' },
   { id: 'az', rotulo: 'A–Z' },
-  { id: 'most', rotulo: 'Most tracks' },
+  { id: 'most', rotulo: 'Most songs' },
 ];
 
 type Linha = { name: string; trackCount: number; colaborativa?: boolean };
 
 /**
  * "Recent" é a ordem em que a loja as dá (as mexidas há pouco primeiro), sem
- * a mexer. "A–Z" ignora maiúsculas e acentos; "Most tracks" desempata pelo nome.
+ * a mexer. "A–Z" ignora maiúsculas e acentos; "Most songs" desempata pelo nome.
  * Devolve uma cópia: nunca altera a lista da loja.
  */
 export function ordenarPlaylists<T extends Linha>(lista: readonly T[], ordem: OrdemDasPlaylists): T[] {

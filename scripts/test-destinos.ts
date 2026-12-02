@@ -36,6 +36,7 @@ const EXEMPLOS: Record<TipoDeDestino, Destino> = {
   'a-tocar': { tipo: 'a-tocar' },
   artista: { tipo: 'artista', nome: 'Isak' },
   album: { tipo: 'album', nome: 'Ultra' },
+  disco: { tipo: 'disco', id: 'OLAK5uy_abc', titulo: 'Farewell Concert', artista: 'The Folk Crusaders' },
   playlist: { tipo: 'playlist', id: 'p1', nome: 'Treino' },
   mistura: { tipo: 'mistura', id: 'estilo:rap', nome: 'Rap mix' },
   prateleira: { tipo: 'prateleira', nome: 'heavy', titulo: 'Heavy Rotation' },
@@ -56,8 +57,9 @@ caso('todos os tipos têm exemplo, e as duas tabelas conhecem todos', () => {
 caso('o que falta num lado está NOMEADO: um buraco novo é uma decisão, não um esquecimento', () => {
   const semPc = TIPOS_DE_DESTINO.filter((t) => !podeIrPara('pc', t)).sort();
   const semIphone = TIPOS_DE_DESTINO.filter((t) => !podeIrPara('ios', t)).sort();
-  // PC: os álbuns abrem num diálogo, as prateleiras vivem na página principal,
-  // e o leitor do PC não guarda áudio. iPhone: o leitor é uma camada, não um sítio.
+  // PC: um álbum da biblioteca (pelo nome) não tem página (os discos do YouTube
+  // Music têm, 1/12), as prateleiras vivem na página principal, e o leitor do PC
+  // não guarda áudio. iPhone: o leitor é uma camada, não um sítio.
   assert.deepEqual(semPc, ['album', 'downloads', 'mistura-do-dia', 'prateleira']);
   assert.deepEqual(semIphone, ['a-tocar']);
 });
@@ -86,6 +88,8 @@ caso('os parâmetros chegam com o nome que a página lê', () => {
   assert.deepEqual(rotaNoPc({ tipo: 'conversa', kind: 'group', id: 'g1' }), { name: 'social', groupId: 'g1' });
   assert.deepEqual(rotaNoPc({ tipo: 'conversa', kind: 'friend', id: 'u2' }), { name: 'social', friendId: 'u2' });
   assert.deepEqual(rotaNoPc({ tipo: 'perfil' }), { name: 'profile' });
+  assert.deepEqual(rotaNoPc({ tipo: 'disco', id: 'OLAK5uy_abc', titulo: 'Farewell Concert', ano: '1968' }),
+    { name: 'album', id: 'OLAK5uy_abc', titulo: 'Farewell Concert', capa: null, artista: null, ano: '1968', formato: null });
   assert.deepEqual(rotaNoPc({ tipo: 'perfil', userId: 'u2' }), { name: 'friend-profile', userId: 'u2' });
 });
 

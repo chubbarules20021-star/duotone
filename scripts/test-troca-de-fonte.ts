@@ -16,7 +16,7 @@
 // engolia os seeks. Não fica. Quem entra por último nunca é cancelado, e ao
 // terminar limpa-a sempre. O defeito é o outro, e é este que está aqui.
 import assert from 'node:assert/strict';
-import { limparCadeia, TROCA_SEM_RESPOSTA, trocarFonte } from '../src/lib/trocaDeFonte.ts';
+import { esperaPeloBuffer, limparCadeia, TROCA_SEM_RESPOSTA, trocarFonte } from '../src/lib/trocaDeFonte.ts';
 
 let falhas = 0;
 async function verificar(nome: string, fn: () => Promise<void> | void) {
@@ -232,6 +232,55 @@ await verificar('as trocas de fonte usam o motor activo AGORA, não o do closure
     'estas trocas usam um motor capturado no render e podem instalar o áudio ' +
       `no motor errado: ${más.join(', ')}`
   );
+});
+
+await verificar('a troca avisa quem mede: pedida ao motor e feita, e um ouvinte que atira não a parte (1/12)', async () => {
+  const { ouvirTrocas } = await import('../src/lib/trocaDeFonte.ts');
+  const fases: string[] = [];
+  let soltar: () => void = () => {};
+  const motor = { replaceAsync: () => new Promise<void>((r) => { soltar = r; }) };
+  ouvirTrocas((f) => { fases.push(f); });
+  try {
+    const troca = trocarFonte(motor, { uri: 'a' });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(fases, ['pedida'], 'pedida quando chega ao motor, antes da resposta');
+    soltar();
+    await troca;
+    assert.deepEqual(fases, ['pedida', 'feita']);
+    ouvirTrocas(() => { throw new Error('x'); });
+    const outra = trocarFonte(motor, { uri: 'b' });
+    await new Promise((r) => setTimeout(r, 0));
+    soltar();
+    await outra;
+  } finally {
+    ouvirTrocas(null);
+    limparCadeia(motor);
+  }
+});
+
+console.log('\nO buffer (2/12):');
+await verificar('um ficheiro em disco toca sem esperar pelo buffer; uma fonte da rede espera', async () => {
+  assert.equal(esperaPeloBuffer({ uri: 'file:///cache/a.m4a' }), false);
+  assert.equal(esperaPeloBuffer({ uri: 'https://exemplo/a.m3u8' }), true);
+  assert.equal(esperaPeloBuffer(null), true, 'sem fonte conhecida, como antes');
+  const postas: unknown[] = [];
+  const motor = { replaceAsync: async () => {}, set bufferOptions(v: unknown) { postas.push(v); } };
+  try {
+    await trocarFonte(motor, { uri: 'file:///cache/a.m4a' });
+    await trocarFonte(motor, { uri: 'file:///cache/b.m4a' });
+    await trocarFonte(motor, { uri: 'https://exemplo/c.m3u8' });
+    assert.deepEqual(postas, [{ waitsToMinimizeStalling: false }, { waitsToMinimizeStalling: true }], 'só quando muda, e antes da troca');
+  } finally {
+    limparCadeia(motor);
+  }
+});
+await verificar('um motor sem a opção troca na mesma', async () => {
+  const motor = { replaceAsync: async () => {}, set bufferOptions(_: unknown) { throw new Error('sem a opção'); } };
+  try {
+    await trocarFonte(motor, { uri: 'file:///cache/a.m4a' });
+  } finally {
+    limparCadeia(motor);
+  }
 });
 
 if (falhas > 0) {

@@ -1,9 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React from 'react';
+import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { capaParaLista } from '../lib/capaDoEcraBloqueado';
 import { destinoDoRecente } from '../lib/destinos';
-import { NA_HOME, type Recente } from '../lib/recentes';
+import { grelhaQueEnche } from '../lib/grelhaDeCartoes';
+import { comCapasDaPlaylist, NA_HOME, type Recente } from '../lib/recentes';
+import { usePlaylists } from '../state/playlists';
 import { useRecentes } from '../state/recentes';
 import { useDestinos } from '../navigation/destinos';
 import { COR, ESP, RAIO, TIPO } from './tokens.web';
@@ -17,23 +19,33 @@ import { COR, ESP, RAIO, TIPO } from './tokens.web';
  */
 export function VoltarAOuvir() {
   const lista = useRecentes((s) => s.lista);
+  // As playlists com as capas delas, como na grelha (28/11, `comCapasDaPlaylist`):
+  // a capa escolhida aparece aqui também.
+  const playlists = usePlaylists((s) => s.items);
   const { irPara, podeIrPara } = useDestinos();
   // O mesmo `destinoDoRecente` da Home do iPhone; o que o PC não tem (os
   // álbuns e as prateleiras, que aqui vivem dentro de outras páginas) fica de fora.
-  const visiveis = lista.map((r) => ({ r, destino: destinoDoRecente(r) }))
+  const visiveis = lista.map((r) => ({ r: comCapasDaPlaylist(r, playlists), destino: destinoDoRecente(r) }))
     .filter((x) => x.destino && podeIrPara(x.destino.tipo)).slice(0, NA_HOME);
+  // Três por linha no máximo (8/11): com `flexBasis: 260` cabiam cinco numa janela
+  // larga, e o sexto ficava sozinho na segunda linha. Seis são duas linhas de três
+  // (ou três de dois, ou seis de um), todos da mesma largura.
+  const [largura, setLargura] = useState(0);
+  const { colunas } = grelhaQueEnche(largura, LARGURA_MINIMA, ESP.sm, { maxColunas: 3 });
+  const larguraDeCada = `calc((100% - ${ESP.sm * (colunas - 1)}px) / ${colunas})`;
   if (visiveis.length < 2) return null;
   return (
     <View style={estilos.bloco}>
       <Text accessibilityRole="header" style={estilos.titulo}>Jump back in</Text>
-      <View style={estilos.grelha}>
+      <View style={estilos.grelha}
+        onLayout={(e) => { const w = e.nativeEvent.layout.width; setLargura((antes) => (Math.abs(antes - w) > 1 ? w : antes)); }}>
         {visiveis.map(({ r, destino }) => (
           <Pressable
             key={r.chave}
             accessibilityRole="button"
             accessibilityLabel={r.nome}
             onPress={() => irPara(destino!)}
-            style={({ hovered }: any) => [estilos.atalho, hovered && estilos.atalhoHover]}
+            style={({ hovered }: any) => [estilos.atalho, { width: larguraDeCada } as any, hovered && estilos.atalhoHover]}
           >
             <Capa r={r} />
             <Text numberOfLines={2} style={estilos.nome}>{r.nome}</Text>
@@ -62,12 +74,16 @@ function Capa({ r }: { r: Recente }) {
   );
 }
 
+/** A largura mínima de um atalho: a capa de 56, o espaço e um nome de duas linhas. */
+const LARGURA_MINIMA = 260;
+
 const estilos = StyleSheet.create({
   bloco: { marginBottom: ESP.xl },
   titulo: { ...TIPO.seccao, fontSize: 18, color: COR.texto, marginBottom: ESP.md },
   grelha: { flexDirection: 'row', flexWrap: 'wrap', gap: ESP.sm },
+  // A largura de cada um vem das colunas (`grelhaQueEnche`, 8/11).
   atalho: {
-    flexBasis: 260, flexGrow: 1, maxWidth: '33%', flexDirection: 'row', alignItems: 'center', gap: ESP.md,
+    flexDirection: 'row', alignItems: 'center', gap: ESP.md,
     paddingRight: ESP.md, borderRadius: RAIO.cartao, backgroundColor: 'rgba(233,234,238,0.05)', overflow: 'hidden',
   } as any,
   atalhoHover: { backgroundColor: 'rgba(233,234,238,0.1)' },

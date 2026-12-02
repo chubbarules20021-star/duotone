@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 export const useAudioCache=create<{revision:number}>(()=>({revision:0}));
-const changed=()=>useAudioCache.setState(s=>({revision:s.revision+1}));
+const changed=()=>{
+  useAudioCache.setState(s=>({revision:s.revision+1}));
+  pedirLimpezaDoAudio();
+};
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fixMp4Duration } from './mp4Fixer';
@@ -70,6 +73,19 @@ const CHUNK_PACING_MS = 0;
  */
 const PRIMEIRO_BOCADO_A_TOCAR = 262_144;
 const MAX_ATTEMPTS_PER_CHUNK = 4;
+/**
+ * Quantos bocados de cada vez (26/11, um comentário no Reddit: "sometimes when I
+ * skip, it takes 5+ seconds to load/play the next song"). A música que se está à
+ * espera (`reproducao`) e a seguinte (`seguinte`) pedem os bocados 3 a 3
+ * depois do primeiro; o resto, um de cada vez como sempre. Um ficheiro de 3-4 MB
+ * eram quatro pedidos seguidos, cada um com a espera do servidor; assim são dois
+ * tempos de bocado. O primeiro vai sozinho: é ele que confirma o URL (e o renova
+ * depois de um 403) antes de se abrirem mais pedidos.
+ */
+export const BOCADOS_EM_PARALELO = 3;
+export function bocadosEmParalelo(prioridade: Prioridade | undefined): number {
+  return prioridade === 'reproducao' || prioridade === 'seguinte' ? BOCADOS_EM_PARALELO : 1;
+}
 
 /**
  * De quanto em quanto tempo um pedido à espera da rede volta a perguntar se deve
@@ -341,36 +357,141 @@ export function clearDownloadedAudioCache(): void {
   cachedIdsIndex = new Set();changed();
 }
 
-// Limite do cache de áudio. Pruning LRU corre APENAS no arranque da app —
-// nunca durante a reprodução (o pruning em pleno playback já causou crashes
-// no passado; ver histórico do smart cache).
-export const MAX_CACHE_BYTES = 500 * 1024 * 1024;
+/** O teto de origem do áudio guardado neste aparelho, incluindo os downloads pedidos. */
+export const MAX_CACHE_BYTES = 300 * 1024 * 1024;
+/**
+ * O teto em vigor: o das Definições (11/11, `lib/limiteDoAudio.ts`), que o
+ * App.tsx lê ANTES de ligar a limpeza. `Infinity` é sem limite.
+ */
+let limiteDoAudio = MAX_CACHE_BYTES;
+export function limiteDoAudioGuardado(): number {
+  return limiteDoAudio;
+}
+/** Muda o teto; um mais baixo aplica-se logo, sem esperar pelo próximo download. */
+export function definirLimiteDoAudioGuardado(bytes: number): void {
+  if (!(bytes > 0) || bytes === limiteDoAudio) return;
+  const desceu = bytes < limiteDoAudio;
+  limiteDoAudio = bytes;
+  changed();
+  if (desceu) pedirLimpezaDoAudio(0);
+}
+/** Dá tempo aos motores nativos para largarem a fonte depois de uma troca. */
+const LIBERTAR_AUDIO_MS = 30_000;
+const audioEmUso = new Map<string, { usos: number; ate: number }>();
+type LimpezaAutomatica = {
+  protegidos: () => Iterable<string>;
+  aoRemover: (ids: string[]) => unknown;
+};
+let limpezaAutomatica: LimpezaAutomatica | null = null;
+let limpezaPendente: ReturnType<typeof setTimeout> | null = null;
+let limparEm = 0;
+let aLimpar = false;
 
-/** Remove os ficheiros menos recentes até o cache caber em MAX_CACHE_BYTES.
- * `protectedIds` (fila atual restaurada) nunca são apagados. */
-export function pruneAudioCacheLRU(protectedIds: string[] = []): void {
-  if (Platform.OS === 'web') return;
+/** Enquanto um motor tem esta faixa aberta, a limpeza não lhe toca. */
+export function protegerAudioEmUso(videoId: string): () => void {
+  if (Platform.OS === 'web' || !videoId) return () => {};
+  const r = audioEmUso.get(videoId) ?? { usos: 0, ate: 0 };
+  r.usos++;
+  r.ate = 0;
+  audioEmUso.set(videoId, r);
+  let largou = false;
+  return () => {
+    if (largou) return;
+    largou = true;
+    if (--r.usos === 0) {
+      r.ate = Date.now() + LIBERTAR_AUDIO_MS;
+      pedirLimpezaDoAudio(LIBERTAR_AUDIO_MS);
+    }
+  };
+}
+
+function idsDoAudioEmUso(): string[] {
+  const ids: string[] = [];
+  for (const [id, r] of audioEmUso) {
+    if (r.usos > 0 || r.ate > Date.now()) ids.push(id);
+    else audioEmUso.delete(id);
+  }
+  return ids;
+}
+
+/** Uma verificação depois das escritas/trocas; não há polling permanente. */
+export function pedirLimpezaDoAudio(atrasoMs = 1000): void {
+  if (Platform.OS === 'web' || !limpezaAutomatica || aLimpar) return;
+  const quando = Date.now() + atrasoMs;
+  if (limpezaPendente !== null && limparEm <= quando) return;
+  if (limpezaPendente !== null) clearTimeout(limpezaPendente);
+  limparEm = quando;
+  limpezaPendente = setTimeout(() => {
+    limpezaPendente = null;
+    const config = limpezaAutomatica;
+    if (!config) return;
+    aLimpar = true;
+    try {
+      limparParciaisEsquecidos();
+      const ids = pruneAudioCacheLRU([...config.protegidos()]);
+      if (ids.length) Promise.resolve(config.aoRemover(ids)).catch(() => {});
+    } catch {
+      // Uma falha ao consultar o estado não interrompe a reprodução.
+    } finally {
+      aLimpar = false;
+      // Uma troca pode ainda estar no período de libertação do motor.
+      const agora = Date.now();
+      for (const r of audioEmUso.values()) {
+        if (r.usos === 0 && r.ate > agora) pedirLimpezaDoAudio(r.ate - agora);
+      }
+    }
+  }, atrasoMs);
+}
+
+/** Liga-se depois de restaurar a sessão e de ler o registo de downloads. */
+export function iniciarLimpezaAutomaticaDoAudio(config: LimpezaAutomatica): () => void {
+  if (Platform.OS === 'web') return () => {};
+  limpezaAutomatica = config;
+  pedirLimpezaDoAudio(0);
+  return () => {
+    if (limpezaAutomatica !== config) return;
+    limpezaAutomatica = null;
+    if (limpezaPendente !== null) clearTimeout(limpezaPendente);
+    limpezaPendente = null;
+  };
+}
+
+/** Remove as faixas mais antigas; nunca apaga áudio em uso ou em descarga. */
+export function pruneAudioCacheLRU(protectedIds: string[] = [], limiteBytes = limiteDoAudio): string[] {
+  if (Platform.OS === 'web') return [];
+  const removidas: string[] = [];
+  let mudou = false;
   try {
+    const protegidos = [...protectedIds, ...idsDoAudioEmUso(), ...downloads.keys(), ...emCurso.keys()];
     const ficheiros = listarDescarregados();
-    // A DECISAO vive em limpezaDoCache.ts, testada sem tocar em disco: e a
-    // unica coisa nesta app que apaga musica do telemovel.
-    const aApagar = new Set(escolherParaApagar(ficheiros, protectedIds, MAX_CACHE_BYTES));
-    if (aApagar.size === 0) return;
-
-    for (const entry of audioDir().list()) {
-      if (!(entry instanceof File)) continue;
-      const id = idDoFicheiro(entry.name);
-      if (!id || !aApagar.has(id)) continue;
-      try {
-        entry.delete();
-        cachedIdsIndex?.delete(id);changed();
-      } catch {
-        // ficheiro em uso ou já removido — segue para o próximo
+    let total = ficheiros.reduce((n, f) => n + Math.max(0, f.bytes), 0);
+    if (total <= limiteBytes) return [];
+    // Pedir a ordem completa permite continuar se um ficheiro recusar sair.
+    const porIdade = escolherParaApagar(ficheiros, protegidos, 0);
+    for (const id of porIdade) {
+      if (total <= limiteBytes) break;
+      const versoes = [ficheiroAac(id), ficheiroOpus(id)];
+      for (const f of versoes) {
+        try {
+          if (!f.exists) continue;
+          const bytes = f.size ?? 0;
+          f.delete();
+          total -= bytes;
+          mudou = true;
+        } catch {
+          // Um ficheiro em uso não impede tentar outra faixa antiga.
+        }
+      }
+      if (versoes.every((f) => !f.exists)) {
+        cachedIdsIndex?.delete(id);
+        removidas.push(id);
       }
     }
   } catch {
-    // pruning é oportunista; falhar aqui nunca pode impedir o arranque
+    // A limpeza nunca pode interromper o leitor.
   }
+  if (mudou) changed();
+  return removidas;
 }
 
 /** Descobre o tamanho total do ficheiro via Content-Range, quando a API não o deu. */
@@ -820,17 +941,59 @@ async function pedirBocados(
   primeiroBocado: number = CHUNK_BYTES,
   /** Com o módulo nativo: cada bocado vai direto para este ficheiro (`receber` não é chamado). */
   paraFicheiro?: string,
+  /**
+   * Quantos bocados de cada vez depois do primeiro (`bocadosEmParalelo`). Só para
+   * quem recebe fora de ordem (o ficheiro, ou o buffer pelo offset): o que toca
+   * enquanto descarrega quer os bocados por ordem e fica em 1.
+   */
+  emParalelo: number = 1,
 ): Promise<void> {
   let currentUrl = url;
   let chunkSize = CHUNK_BYTES;
   let offset = 0;
   let first = true;
+  /** Um lote falhou (um 403, a rede): o resto vai um a um, com o encolher e a renovação de sempre. */
+  let semParalelo = emParalelo <= 1;
+  const avancar = () => {
+    opts.onProgress?.(Math.min(1, offset / total));
+    if (registo) {
+      registo.bytes = offset;
+      registo.bocados += 1;
+      registo.bocadoBytes = chunkSize;
+      registo.ultimoBocadoEm = Date.now();
+      registo.tentativas = 0;
+      avisarDownloads();
+    }
+  };
   while (offset < total) {
     if (opts.shouldAbort?.()) throw new Error(DOWNLOAD_ABORTED);
     if (!first) await sleep(CHUNK_PACING_MS);
     if (!first && opts.entreBocados) {
       await opts.entreBocados(total);
       if (opts.shouldAbort?.()) throw new Error(DOWNLOAD_ABORTED);
+    }
+    // Depois do primeiro, com o URL confirmado: um lote de bocados ao mesmo
+    // tempo. Sem renovação dentro do lote (vários pedidos a renovar eram várias
+    // resoluções de uma vez); um bocado que falhe faz o resto seguir um a um a
+    // partir dele, e os que já tinham chegado depois dele voltam a pedir-se.
+    if (!first && !semParalelo && chunkSize === CHUNK_BYTES && total - offset > chunkSize) {
+      const lote: { inicio: number; fim: number }[] = [];
+      for (let o = offset; lote.length < emParalelo && o < total; ) {
+        const fim = Math.min(o + chunkSize, total) - 1;
+        lote.push({ inicio: o, fim });
+        o = fim + 1;
+      }
+      const chegados = await Promise.allSettled(lote.map((b) =>
+        fetchChunkWithRetry(currentUrl, b.inicio, b.fim, undefined, opts.shouldAbort, total, registo, paraFicheiro)));
+      if (opts.shouldAbort?.()) throw new Error(DOWNLOAD_ABORTED);
+      for (let i = 0; i < lote.length; i++) {
+        const r = chegados[i], b = lote[i];
+        if (r.status === 'rejected' || r.value.escritos !== b.fim - b.inicio + 1) { semParalelo = true; break; }
+        if (r.value.bytes && receber) receber(r.value.bytes, b.inicio);
+        offset = b.fim + 1;
+        avancar();
+      }
+      continue;
     }
     const pedido = first ? Math.min(chunkSize, primeiroBocado) : chunkSize;
     first = false;
@@ -863,15 +1026,7 @@ async function pedirBocados(
     }
     if (part && receber) receber(part, offset);
     offset = end + 1;
-    opts.onProgress?.(Math.min(1, offset / total));
-    if (registo) {
-      registo.bytes = offset;
-      registo.bocados += 1;
-      registo.bocadoBytes = chunkSize;
-      registo.ultimoBocadoEm = Date.now();
-      registo.tentativas = 0;
-      avisarDownloads();
-    }
+    avancar();
   }
 }
 
@@ -899,7 +1054,7 @@ async function descarregarAgora(
     const antes = relogio();
     combined.set(part, offset);
     proc.juntarMs += relogio() - antes;
-  });
+  }, CHUNK_BYTES, undefined, bocadosEmParalelo(opts.prioridade));
   if (opts.shouldAbort?.()) throw new Error(DOWNLOAD_ABORTED);
 
   // Opus (o itag 251 vem em WebM, que o AVPlayer não abre): os mesmos pacotes
@@ -979,7 +1134,7 @@ async function descarregarParaFicheiro(
   let convertido: any = null;
   try {
     parcial.create();
-    await pedirBocados(url, total, opts, registo, null, CHUNK_BYTES, parcial.uri);
+    await pedirBocados(url, total, opts, registo, null, CHUNK_BYTES, parcial.uri, bocadosEmParalelo(opts.prioridade));
     if (opts.shouldAbort?.()) throw new Error(DOWNLOAD_ABORTED);
     if (parcial.size !== total) throw new Error(AUDIO_INCOMPLETO);
 
@@ -1298,7 +1453,9 @@ export function limparParciaisEsquecidos(agora: number = Date.now()): void {
   try {
     for (const entry of audioDir().list()) {
       if (!(entry instanceof File) || !entry.name.startsWith(PREFIX) || !entry.name.endsWith('.part')) continue;
-      const criado = Number(/-(\d{12,})-[a-z0-9]*\.part$/.exec(entry.name)?.[1]);
+      const partes = /^(.+)-(\d{12,})-[a-z0-9]*\.part$/.exec(entry.name.slice(PREFIX.length));
+      if (partes && (downloads.has(partes[1]) || emCurso.has(partes[1]))) continue;
+      const criado = Number(partes?.[2]);
       if (Number.isFinite(criado) && agora - criado < PARCIAL_ESQUECIDO_MS) continue;
       try { entry.delete(); } catch { /* em uso: fica para a próxima */ }
     }

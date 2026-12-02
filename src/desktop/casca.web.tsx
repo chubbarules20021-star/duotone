@@ -1,10 +1,12 @@
+import { useSaidaDaBarra } from './saidaDaBarra.web';
 import { closePlayerSmoothly, confirmaSwipe } from '../lib/closePlayer';
 import { ICONES } from '../lib/icones';
+import { CHAVE_DO_VIDRO_NA_PAGINA } from '../lib/vidroDaJanela';
 import { FriendAvatar } from '../components/FriendAvatar';
 import { getPublicProfiles } from '../api/profiles';
 import { useSocial } from '../state/social';
 import { naoLidasPorAmigo } from '../lib/social';
-import { useReducedMotion } from '../hooks/useReducedMotion';
+import { menosMovimentoAgora, useReducedMotion } from '../hooks/useReducedMotion';
 /**
  * A casca da janela: barra de título, barra lateral e barra do leitor.
  *
@@ -16,7 +18,9 @@ import { useReducedMotion } from '../hooks/useReducedMotion';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
-import { YouTubePlayerView } from '../components/YouTubePlayerView';
+// O motor do PC (motorDeAudio.web.tsx): no Electron é o YouTubePlayerView de sempre;
+// na casca Tauri, o motor só de áudio com o IFrame de recurso.
+import { MotorDoPc } from './motorDeAudio.web';
 import { BarreiraDeErros } from '../components/BarreiraDeErros';
 import { modoDeShuffle, rotuloDoModo } from '../lib/smartShuffle';
 import { useAuth } from '../state/auth';
@@ -34,7 +38,7 @@ import { criarRoda, volumeComARoda } from '../lib/rodaDoRato';
 import { useShallow } from 'zustand/react/shallow';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { useTheme } from '../state/theme';
-import { styles } from './estilos.web';
+import { ALTURA_DA_BARRA_DA_JANELA, styles } from './estilos.web';
 import { BarraDoOutroAparelho, BotaoDoOutroAparelho } from './OutroAparelho.web';
 import { COR, cssDasFontes, ESP, ESTADO, FONT, RAIO } from './tokens.web';
 import { useLateralRecolhida } from './estadoDasBarras.web';
@@ -43,7 +47,7 @@ import { PRE_ESCUTA_S } from '../lib/refrao';
 import { TOM_CLARO, TOM_ESCURO } from '../lib/doisTons';
 import { ligarBrilhoDoCursor } from './duotone.web';
 import { IconeJam, IconePlayPause, IconeRepeat, IconeShuffle, IconeVolume } from './IconesDeEstado.web';
-import { estiloDoDisco, estiloDoReflexo, rodarReflexo } from './DiscoDeMetal.web';
+import { cssDoHoverDoDisco, estiloDoDisco, estiloDoReflexo, rodarReflexo } from './DiscoDeMetal.web';
 import { useCapaQueSai } from './Ocultacao.web';
 import { sentidoDaOcultacao } from '../lib/ocultacao';
 import type { Track } from '../types';
@@ -70,6 +74,15 @@ const V = View as any;
 export function injectDesktopDocumentStyles() {
   if (document.getElementById('duotone-desktop-css')) return;
 
+  // O vidro antes do primeiro desenho (1/12): a janela mostra-se quando a página
+  // carrega, e a casca lê o efeito mais tarde (o RootNavigator). Só com a ponte do
+  // Tauri, a única casca cuja janela o mostra; a resposta dela confirma ou desfaz.
+  try {
+    if (window.duotoneDesktop?.definirVidro && localStorage.getItem(CHAVE_DO_VIDRO_NA_PAGINA) === '1') {
+      document.documentElement.dataset.vidro = '1';
+    }
+  } catch { /* sem localStorage, como antes */ }
+
   // As fontes sao embutidas (assets/fonts); as @font-face vivem nos tokens,
   // porque a janela do mini leitor tambem precisa delas (20/10).
   const fontes = document.createElement('style');
@@ -81,6 +94,9 @@ export function injectDesktopDocumentStyles() {
   style.id = 'duotone-desktop-css';
   style.textContent = `
     html,body,#root{width:100%;height:100%;margin:0;overflow:hidden;background:#060608}
+    /* O vidro do Windows (1/12, lib/vidroDaJanela.ts): a página larga o fundo e o
+       material do sistema vê-se por baixo da superfície. Nunca um backdrop-filter. */
+    html[data-vidro],html[data-vidro] body,html[data-vidro] #root{background:transparent}
     *{box-sizing:border-box}
     /* Declarar no body NAO chega: o react-native-web poe a stack dele em cada
        <Text>. Por isso os estilos usam FONT.* explicitamente (ver tokens).
@@ -93,8 +109,25 @@ export function injectDesktopDocumentStyles() {
        a sobrancelha em mono saia em Public Sans. A familia vai EXPLICITA em
        cada estilo de texto (ver TIPO em tokens.web.ts). */
     ::selection{background:rgba(233,234,238,.24)} ::-webkit-scrollbar{width:11px;height:11px}
-    ::-webkit-scrollbar-track{background:transparent} ::-webkit-scrollbar-thumb{background:#30303b;border:3px solid transparent;border-radius:8px;background-clip:padding-box}
+    /* A barra de rolar só aparece com o rato por cima do que rola (9/11): parada,
+       a da lateral lia-se como mais um fio entre a lateral e a página. */
+    ::-webkit-scrollbar-track{background:transparent} ::-webkit-scrollbar-thumb{background:transparent;border:3px solid transparent;border-radius:8px;background-clip:padding-box}
+    *:hover::-webkit-scrollbar-thumb{background:#30303b;border:3px solid transparent;background-clip:padding-box}
     ::-webkit-scrollbar-thumb:hover{background:#494857;border:3px solid transparent;background-clip:padding-box}
+    /* A página desvanece nos últimos 40 px antes do leitor (9/11): era um fio
+       por cima da barra que a separava. O fundo da página (48 px) deixa a última
+       linha subir acima disto. */
+    [data-dt~="rolo-da-pagina"]{ -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 40px), transparent); }
+    /* A área da página corta pelos lados e por baixo, mas deixa passar
+       ${ALTURA_DA_BARRA_DA_JANELA} px por cima (15/11): é por onde a página do artista sobe
+       para debaixo da barra da janela, com a foto até ao limite (o João: "o
+       chapéu fica cortado"). Era um overflow: hidden, que cortava os quatro lados. */
+    [data-dt~="conteudo-da-pagina"]{ clip-path: inset(-${ALTURA_DA_BARRA_DA_JANELA}px calc(-1 * var(--dt-painel-encostado, 0px)) 0 0); }
+    /* E pela direita, a largura do painel encostado (23/11, PainelDoLeitor.web.tsx): o
+       fundo da página (a cor do artista, a lavagem da playlist e a das Liked Songs) passa
+       por trás dele, que é transparente. Só as camadas marcadas esticam; o resto da página
+       acaba onde o painel começa. */
+    [data-dt~="fundo-da-pagina"]{ right: calc(-1 * var(--dt-painel-encostado, 0px)) !important; }
     /* O anel do foco do teclado, no metal. Era [data-focusable="true"], que o
        react-native-web 0.21 ja nao escreve: a regra nao apanhava nada e via-se
        o anel do browser (medido a 20/10 na pagina de ensaio). Os sliders tem o
@@ -122,6 +155,13 @@ export function injectDesktopDocumentStyles() {
     [data-dt~="calha"]:hover [data-dt~="pega"] {
       transform: translate(-50%, -50%) scale(1);
     }
+    /* O volume e uma cunha (4/11): a calha cresce de 2 px a esquerda para
+       6 px a direita. Era igual a barra da musica -- a mesma calha, o mesmo
+       cheio, a mesma pega -- e so o icone ao lado as distinguia; a forma diz
+       "volume" sozinha e acompanha o que o som faz. O recorte apanha a calha
+       E o cheio de uma vez (um clip-path recorta a subarvore), por isso a
+       parte cheia ja nasce com a forma certa e nao precisa de a repetir. */
+    [data-dt~="cunha"]{ clip-path: polygon(0 37.5%, 100% 12.5%, 100% 87.5%, 0 62.5%); }
     /* A risca do refrao (25/10, so com a opcao ligada): dois pixeis meio
        apagados; com o rato na barra acende e diz "Chorus". */
     [data-dt~="marca-do-refrao"]{ position: absolute; top: 50%; width: 2px; height: 8px; border-radius: 1px;
@@ -150,7 +190,19 @@ export function injectDesktopDocumentStyles() {
       transition: opacity 120ms var(--dt-curva), transform 120ms var(--dt-curva); }
     #duotone-dica[data-lado="baixo"]{ transform: translateY(-2px); }
     #duotone-dica[data-visivel]{ visibility: visible; opacity: 1; transform: none; }
-    #duotone-dica kbd{ font: 400 11px/16px ${FONT.mono}; color: ${COR.textoFraco}; margin-left: 8px; }
+    #duotone-dica kbd{ font: 500 11px/16px ${FONT.mono}; color: ${COR.textoFraco}; margin-left: 8px; }
+    /* O balao do equalizador (1/12, PainelEqualizador.web.tsx): o nome da banda
+       e o que ela faz, por baixo da etiqueta. Tambem no body, pelo mesmo motivo
+       da legenda; o sitio e a seta (--seta) vem do componente. */
+    [data-dt~="eq-balao"]{ position: fixed; z-index: 2147483000; pointer-events: none; box-sizing: border-box;
+      padding: ${ESP.md}px; border-radius: ${RAIO.cartao}px; background: ${COR.elevado}; border: 1px solid ${ESTADO.aresta};
+      box-shadow: 0 18px 50px rgba(0,0,0,.6); color: ${COR.textoMedio}; font: 400 12px/1.5 ${FONT.body}; }
+    [data-dt~="eq-balao"] b{ display: block; margin-bottom: 3px; color: ${COR.texto}; font: 700 13px/1.3 ${FONT.display}; }
+    [data-dt~="eq-balao"]::before{ content: ""; position: absolute; top: -6px; left: var(--seta, 50%); width: 10px; height: 10px;
+      margin-left: -5px; background: ${COR.elevado}; border-left: 1px solid ${ESTADO.aresta}; border-top: 1px solid ${ESTADO.aresta};
+      transform: rotate(45deg); }
+    [data-dt~="eq-balao"][data-em-cima]{ transform: translateY(-100%); }
+    [data-dt~="eq-balao"][data-em-cima]::before{ top: auto; bottom: -6px; transform: rotate(225deg); }
     /* Aqui vivia o "vidro": um backdrop-filter de 28px na superficie inteira.
        Nunca chegou a correr (vinha por className, que o RNW deita fora), e
        quando passou a correr, na 3.7.1, a app ficou pesada -- um
@@ -222,7 +274,44 @@ export function injectDesktopDocumentStyles() {
     .np-fila-mais { background: none; border: 0; padding: 6px; border-radius: ${RAIO.cartao}px; cursor: pointer; }
     .np-fila-mais:hover { background: ${ESTADO.hover}; }
     .np-fila-mais:focus-visible { opacity: 1; outline: 2px solid ${COR.texto}; }
+    /* O número e a duração (25/11, a proposta A da maquete do cartão): o número dá lugar
+       à pega e a duração ao "…", no mesmo sítio, para a linha não mexer ao passar o rato. */
+    .np-fila-num { position: relative; flex: none; width: 22px; display: flex; align-items: center; justify-content: flex-end; }
+    .np-fila-num > .np-fila-pega { position: absolute; inset: 0; align-items: center; justify-content: flex-end; }
+    .np-fila-num > div { transition: opacity var(--dt-rapido) var(--dt-curva); }
+    /* O About (25/11, a proposta A da maquete do cartão): duas colunas quando ele próprio tem
+       largura (o cartão do Now Playing), uma no painel de 340 px. Por container query: decide
+       antes de desenhar, sem medir e saltar. */
+    [data-dt~="sobre"] { container-type: inline-size; }
+    @container (min-width: 620px) {
+      [data-dt~="sobre-colunas"] { flex-direction: row !important; gap: 44px !important; }
+      [data-dt~="sobre-artista"] { width: 300px; flex: none !important; }
+      [data-dt~="sobre-retrato"] { height: 336px !important; }
+      [data-dt~="sobre-nome"] { font-size: 34px !important; line-height: 38px !important; }
+    }
+    /* Só quando há pega (num Jam não se arrasta, e o número fica). */
+    .np-fila-linha:hover .np-fila-num:has(.np-fila-pega) > div, .np-fila-linha:focus-visible .np-fila-num:has(.np-fila-pega) > div,
+    .np-fila-num:has(.np-fila-pega-viva) > div { opacity: 0; }
+    .np-fila-fim { position: relative; flex: none; min-width: 44px; display: flex; align-items: center; justify-content: flex-end; }
+    .np-fila-fim > div { transition: opacity var(--dt-rapido) var(--dt-curva); }
+    .np-fila-fim > .np-fila-mais { position: absolute; right: -4px; top: 50%; transform: translateY(-50%); }
+    .np-fila-linha:hover .np-fila-fim > div, .np-fila-linha:focus-visible .np-fila-fim > div { opacity: 0; }
+    /* O painel da direita (23/11, a maquete "Painel e leitor a abrir"). Encostado, o lugar
+       dele (a width) cresce com a curva de entrada e a página encolhe com ele; a fechar, 90 ms
+       depois de a fila se apagar. Só muda a largura do painel: o fundo da página por trás dele
+       (--dt-painel-encostado) fica fixo durante a animação. Por cima da página (janela
+       estreita) desliza pelo transform. O conteúdo entra lá dentro depois do lugar, e apaga-se
+       com o Now Playing. */
     [data-dt~="painel-do-leitor"] { transition: transform 240ms var(--dt-curva); will-change: transform; }
+    [data-dt~="painel-do-leitor"][data-encostado]{ transition: width 300ms var(--dt-travar) 90ms; }
+    [data-dt~="painel-do-leitor"][data-encostado][data-aberto]{ transition: width 460ms var(--dt-entrada); }
+    [data-dt~="painel-dentro"]{ position: absolute; top: 0; right: 0; bottom: 0; width: var(--dt-painel, 340px); max-width: 100%;
+      display: flex; flex-direction: column; opacity: 0; transform: translateX(28px); visibility: hidden;
+      transition: opacity 120ms var(--dt-sair), transform 160ms var(--dt-sair), visibility 0s linear 160ms; }
+    [data-dt~="painel-dentro"][data-visivel]{ opacity: 1; transform: none; visibility: visible;
+      transition: opacity 260ms var(--dt-entrada) 90ms, transform 460ms var(--dt-entrada) 60ms, visibility 0s; }
+    [data-dt~="painel-dentro"][data-visivel][data-escondido]{ opacity: 0; transform: scale(.985); visibility: hidden;
+      transition: opacity 180ms var(--dt-sair), transform 260ms var(--dt-travar), visibility 0s linear 260ms; }
     /* As barras ajustaveis (31/10, desktop/SeparadorDeLargura.web.tsx): a pega e uma tira de 6 px
        POR DENTRO do bordo da lateral e do painel; o fio acende-se com o rato, o foco do teclado e o
        arrasto. Durante o arrasto o cursor e de arrasto em todo o lado, nada se seleciona, e o painel
@@ -236,6 +325,11 @@ export function injectDesktopDocumentStyles() {
     [data-dt~="separador"]:hover::after, [data-dt~="separador"]:focus-visible::after, [data-dt~="separador"][data-a-arrastar]::after{
       background: rgba(233,234,238,.46); }
     html[data-a-redimensionar], html[data-a-redimensionar] *{ cursor: col-resize !important; user-select: none !important; }
+    /* A pega deitada entre os amigos e os atalhos (20/11, SeparadorDosAmigos.web.tsx): a mesma tira
+       de 6 px, no fundo da caixa dos amigos, com o fio ao meio dela e alinhado com as linhas. */
+    [data-dt~="separador"][data-lado="baixo"]{ top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 6px; cursor: row-resize; }
+    [data-dt~="separador"][data-lado="baixo"]::after{ top: auto; bottom: 2px; left: ${ESP.md}px; right: ${ESP.md}px; width: auto; height: 2px; border-radius: 1px; }
+    html[data-a-redimensionar="altura"], html[data-a-redimensionar="altura"] *{ cursor: row-resize !important; }
     html[data-a-redimensionar] [data-dt~="painel-do-leitor"]{ transition: none !important; }
     /* O fundo do Now Playing: a capa nova entra por cima da anterior. */
     [data-dt~="np-fundo"]{ animation: dt-np-fundo var(--dt-compasso, 700ms) var(--dt-curva) both; }
@@ -247,6 +341,19 @@ export function injectDesktopDocumentStyles() {
        volta ao fundo dela ao mesmo tempo (desktop/useSaida.web.ts tem o tempo
        total, 420 ms). A página de baixo, ou a nova, já está lá por baixo. */
     [data-dt~="np-a-sair"]{ animation: dt-np-sai 240ms var(--dt-curva) both; }
+    /* E a entrar (23/11, a maquete "Painel e leitor a abrir"; o João: "dá pop out"): a capa voa
+       da barra (desktop/vooDaCapa.web.ts) e a verdadeira fica escondida enquanto a cópia voa; a
+       página de baixo recua e esconde-se (continua montada); o topo, os ícones e a fila sobem em
+       escada logo atrás da capa. A fechar, a página volta a crescer para o sítio. */
+    html[data-capa-a-voar] [data-dt~="capa-do-leitor"]{ opacity: 0; }
+    [data-dt~="pagina-sob-o-leitor"]{ transform-origin: 50% 30%;
+      transition: opacity 300ms var(--dt-entrada) 80ms, transform 420ms var(--dt-entrada) 80ms, visibility 0s; }
+    [data-dt~="pagina-sob-o-leitor"][data-dt~="escondida"]{ opacity: 0; transform: scale(.975); visibility: hidden;
+      transition: opacity 180ms var(--dt-sair), transform 260ms var(--dt-travar), visibility 0s linear 260ms; }
+    [data-dt~="np-camada"] [data-dt~="np-sobe"]{ animation: dt-np-sobe 460ms var(--dt-entrada) 200ms both; }
+    [data-dt~="np-camada"] [data-dt~="np-sobe-2"]{ animation-delay: 245ms; }
+    [data-dt~="np-camada"] [data-dt~="np-sobe-3"]{ animation-delay: 290ms; }
+    @keyframes dt-np-sobe{ from{ opacity: 0; transform: translateY(10px); } to{ opacity: 1; transform: none; } }
     @keyframes dt-np-sai{ from{ opacity:1; transform:none } to{ opacity:0; transform: scale(.985) } }
     [data-dt~="janela-cor"][data-dt~="a-apagar"]{ animation: dt-np-cor-sai 420ms var(--dt-curva) both; }
     @keyframes dt-np-cor-sai{ from{ opacity:1 } to{ opacity:0 } }
@@ -259,7 +366,30 @@ export function injectDesktopDocumentStyles() {
     @media (prefers-reduced-motion: reduce){ [data-dt~="capa-sai"]{ animation: dt-capa-sai 160ms linear both; } }
     @keyframes dt-capa-sai{ from{ opacity:1 } to{ opacity:0 } }
     [data-dt~="np-texto-entra"]{ animation: dt-np-texto-entra 380ms var(--dt-curva) 90ms both; }
+    /* A letra ao lado da capa no modo limpo (25/11): esbate-se em cima e em baixo. */
+    [data-dt~="limpo-letra"]{ -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 80%, transparent); mask-image: linear-gradient(transparent, #000 18%, #000 80%, transparent); }
     @keyframes dt-np-texto-entra{ from{ opacity:0; transform: translateY(6px) } to{ opacity:1; transform: none } }
+    /* A capa em 3D (5/11, "3D cover", desligada de origem; CapaMetal3D.web.tsx).
+       A caixa é 3D a sério (preserve-3d), e quem a move é o JavaScript, com as
+       molas da app: aqui não há transições. Desde 7/11 as arestas são a capa,
+       como no iPhone (a faixa da borda espelhada, com o véu do iPhone, ambos
+       postos pelo componente), e o brilho que corre por elas é o JavaScript a
+       mexer só a posição e a opacidade do ponto quente (eram metal escovado). */
+    [data-dt~="m3-palco"]{ position: relative; display: grid; place-items: center; }
+    [data-dt~="m3-chao"], [data-dt~="m3-caixa"]{ grid-area: 1 / 1; position: relative; }
+    [data-dt~="m3-chao"]{ pointer-events: none; }
+    [data-dt~="m3-sombra"]{ position: absolute; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,1), rgba(0,0,0,.55) 45%, rgba(0,0,0,0)); }
+    [data-dt~="m3-caixa"]{ transform-style: preserve-3d; will-change: transform; cursor: grab; user-select: none; touch-action: pan-y; outline: none; }
+    [data-dt~="m3-caixa"] img{ -webkit-user-drag: none; }
+    [data-dt~="m3-face"]{ position: absolute; inset: 0; overflow: hidden; border-radius: 2px; background: #16161d; backface-visibility: hidden; }
+    [data-dt~="m3-verso-capa"]{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .6; transform: scale(1.12); }
+    [data-dt~="m3-lado"]{ position: absolute; overflow: hidden; backface-visibility: hidden; background: #16161d; }
+    [data-dt~="m3-esq"], [data-dt~="m3-dir"], [data-dt~="m3-cima"], [data-dt~="m3-baixo"]{ isolation: isolate; }
+    [data-dt~="m3-tira"], [data-dt~="m3-veu"]{ position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+    [data-dt~="m3-vivo"]{ position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; }
+    [data-dt~="m3-fio"], [data-dt~="m3-labio"], [data-dt~="m3-lustro"]{ position: absolute; overflow: hidden; pointer-events: none; z-index: 1; }
+    [data-dt~="m3-lustro"]{ inset: 0; }
+    [data-dt~="m3-fio"] i, [data-dt~="m3-labio"] i, [data-dt~="m3-lustro"] i{ position: absolute; display: block; opacity: 0; will-change: transform, opacity; }
 
     /* =====================================================================
        O MOVIMENTO DO PC (20/9)
@@ -298,6 +428,8 @@ export function injectDesktopDocumentStyles() {
     /* O play é um disco de metal escovado (C3, 1/11): o metal, o laço de luz que
        roda na pausa e no play (DiscoDeMetal.web.ts), e o ícone por cima. */
     [data-dt~="disco-metal"]{ ${estiloDoDisco()} }
+    /* No hover só acende: crescer redesenhava o símbolo noutro sítio (1/11). */
+    ${cssDoHoverDoDisco()}
     [data-dt~="reflexo"]{ ${estiloDoReflexo()} }
 
     /* As linhas de uma lista entram umas atras das outras -- so as primeiras:
@@ -308,6 +440,8 @@ export function injectDesktopDocumentStyles() {
     [data-dt~="lista"] [data-dt~="fila"]:nth-child(-n+12),
     [data-dt~="fila"]:first-child{ animation: dt-linha var(--dt-normal) var(--dt-curva) both; }
     @keyframes dt-linha{ from{ opacity:0; transform: translateY(6px); } to{ opacity:1; transform:none; } }
+    /* Numa tabela com janela (7/11) as linhas montam-se a rolar: só as que abriram a lista (entra) fazem a cascata. */
+    [data-dt~="lista"][data-dt~="janela"] [data-dt~="fila"]:not([data-dt~="entra"]){ animation: none; }
 
     /* A passagem entre páginas (27/9): 150 ms em CSS, que o compositor corre
        mesmo com a thread a montar a página nova (ver TransicaoDePagina). Com
@@ -372,6 +506,9 @@ export function injectDesktopDocumentStyles() {
     /* O artista de uma linha é um link para a página dele. */
     [data-dt~="fila"] [data-dt~="artista"]{ transition: color var(--dt-rapido) var(--dt-curva); cursor: pointer; }
     [data-dt~="fila"] [data-dt~="artista"]:hover{ color: ${COR.texto}; text-decoration: underline; }
+    /* Vários artistas fora das linhas (o Now Playing, 30/11): cada nome acende sozinho. */
+    [data-dt~="artista-ligado"]{ transition: color var(--dt-rapido) var(--dt-curva); cursor: pointer; }
+    [data-dt~="artista-ligado"]:hover{ color: ${COR.texto}; text-decoration: underline; }
     /* Os amigos na lateral (AmigosNaLateral.web.tsx): a linha acende e o ▶
        aparece pelo CSS -- o hover do RNW caía com o rato no próprio ▶. */
     [data-dt~="amigo"]{ transition: background-color var(--dt-rapido) var(--dt-curva); cursor: pointer; }
@@ -388,12 +525,16 @@ export function injectDesktopDocumentStyles() {
     /* A que esta a tocar nao esconde as barrinhas nem mostra o numero. Andam no andamento da
        musica quando ele se sabe (S3, CompassoNoCss), e nos 900 ms de sempre quando nao. O
        atraso e uma parte da volta: sem isso, a 180 BPM as duas de um tempo andavam quase juntas. */
-    [data-dt~="fila"] [data-dt~="barras"] [data-dt~="barra"]{ animation: dt-pular var(--dt-barra-1, 900ms) ease-in-out infinite; }
+    /* Aos saltos, como um medidor de nível (22/11): quatro alturas por volta e nada no meio.
+       Deslizar redesenhava a janela a cada fotograma enquanto houvesse música (a GPU do
+       WebView2 a ~5 % do PC, medido na 7.0.0); aos saltos, o compositor só desenha 4 vezes
+       por volta de cada barra. */
+    [data-dt~="fila"] [data-dt~="barras"] [data-dt~="barra"]{ animation: dt-pular var(--dt-barra-1, 900ms) step-end infinite; }
     [data-dt~="fila"] [data-dt~="barras"] [data-dt~="barra"]:nth-child(2){ animation-duration: var(--dt-barra-2, 900ms); animation-delay: calc(var(--dt-barra-2, 900ms) / 6); }
     [data-dt~="fila"] [data-dt~="barras"] [data-dt~="barra"]:nth-child(3){ animation-duration: var(--dt-barra-3, 900ms); animation-delay: calc(var(--dt-barra-3, 900ms) / 3); }
     /* Em pausa, as barras ficam quietas e baixas (27/9). */
     [data-dt~="fila"] [data-dt~="barras"][data-dt~="parado"] [data-dt~="barra"]{ animation: none; height: 4px; }
-    @keyframes dt-pular{ 0%,100%{ height:4px } 50%{ height:13px } }
+    @keyframes dt-pular{ 0%{ height:4px } 25%{ height:9px } 50%{ height:13px } 75%{ height:7px } 100%{ height:4px } }
 
     /* Dialogos: o veu escurece e a caixa cresce a partir do centro. */
     [data-dt~="veu"]{ animation: dt-aparecer var(--dt-normal) var(--dt-curva) both; }
@@ -522,6 +663,16 @@ export function injectDesktopDocumentStyles() {
       background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.16), transparent 62%); }
     [data-dt~="brilho"]:hover::after{ opacity: 1; }
 
+    /* A foto e a cor da pagina de um artista, FORA do rolo (22/11, BibliotecaPages.web.tsx):
+       sobem com ele 1 px por 1 px pela linha do tempo do rolo (scroll-timeline), no
+       compositor e sem JavaScript. Nao e movimento automatico: com "menos movimento"
+       continua, senao a foto ficava parada com a pagina a rolar por cima. */
+    [data-dt~="pagina-do-artista"]{ timeline-scope: --rolo-do-artista; }
+    [data-dt~="pagina-do-artista"] [data-dt~="rolo-da-pagina"]{ scroll-timeline: --rolo-do-artista y; }
+    [data-dt~="fundo-do-artista"]{ animation: dt-fundo-do-artista linear both; animation-timeline: --rolo-do-artista;
+      animation-range: 0px var(--dt-altura-do-fundo); }
+    @keyframes dt-fundo-do-artista{ to{ transform: translateY(calc(-1 * var(--dt-altura-do-fundo))); } }
+
     /* O vinil por tras do retrato de um artista (30/10, passo 4, desktop/RetratosDosArtistas.web.tsx):
        sai para o lado e roda devagar com o rato no cartao. So transform, e
        so um por cartao. */
@@ -539,6 +690,15 @@ export function injectDesktopDocumentStyles() {
     [data-dt~="bloco"]:nth-child(5){ animation-delay: 240ms; }
     [data-dt~="bloco"]:nth-child(6){ animation-delay: 300ms; }
     [data-dt~="bloco"]:nth-child(n+7){ animation-delay: 360ms; }
+    /* Mudar de secção nas Definições (24/11, a lista "Refinar o PC"): o cartão novo sobe
+       8 px e acende, mais curto do que os blocos de uma página; o que sai não espera. */
+    @keyframes dt-seccao{ from{ opacity: 0; transform: translateY(8px); } to{ opacity: 1; transform: none; } }
+    [data-dt~="seccao-entra"]{ animation: dt-seccao 320ms var(--dt-curva) both; }
+    /* As prateleiras param no começo de um cartão (24/11, a mesma lista): as setas e o
+       largar de um arrasto já o fazem (useCarrossel, ui.web.tsx); isto é para o rolar do
+       trackpad e da roda. O atributo põe-no o useCarrossel. */
+    [data-carrossel]{ scroll-snap-type: x mandatory; }
+    [data-carrossel] > div > *{ scroll-snap-align: start; }
 
     /* A decada (30/10): o numero e so contorno, e enche-se com o rato no cartao. */
     [data-dt~="decada-nome"]{ transition: color 500ms var(--dt-curva), -webkit-text-stroke-color 500ms var(--dt-curva); }
@@ -549,17 +709,76 @@ export function injectDesktopDocumentStyles() {
       transition: opacity var(--dt-rapido) var(--dt-curva), transform var(--dt-normal) var(--dt-curva); }
     [data-dt~="cartao"]:hover [data-dt~="play-cartao"], [data-dt~="cartao"]:focus-within [data-dt~="play-cartao"]{ opacity: 1; transform: none; }
 
+    /* O mosaico de uma playlist abre-se (8/11, a maquete das Playlists de 30/10,
+       paginas/comum.web.tsx). Desde 24/11 (a maquete "Hover dos Albums e das
+       Playlists"), com o rato no cartao os quadros soltam-se como capas separadas: a
+       moldura escura apaga-se (a cor da playlist, por tras, aparece nos intervalos),
+       cada quadro sai 5 px do centro com os seus cantos e a sua sombra, um a seguir ao
+       outro (30 ms; a fechar, juntos), e a imagem cresce 5 % dentro dele. Ate ai saiam
+       2,5 px e a moldura cortava-os pelas bordas: lia-se como as linhas a engrossar. Os
+       cantos de fora de cada quadro sao os da moldura, por isso ela ja nao corta. No
+       cabecalho da playlist (que nao e um cartao) fica parado. */
+    [data-dt~="mosaico"]{ overflow: visible !important;
+      transition: background-color 400ms var(--dt-curva), border-color 400ms var(--dt-curva), box-shadow 400ms var(--dt-curva); }
+    [data-dt~="cartao"]:hover [data-dt~="mosaico"]{ background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+    [data-dt~="mosaico-quadro"]{ transition: transform 600ms var(--dt-curva), border-radius 600ms var(--dt-curva), box-shadow 600ms var(--dt-curva); }
+    [data-dt~="mq-te"]{ border-radius: 13px 0 0 0; }
+    [data-dt~="mq-td"]{ border-radius: 0 13px 0 0; }
+    [data-dt~="mq-be"]{ border-radius: 0 0 0 13px; }
+    [data-dt~="mq-bd"]{ border-radius: 0 0 13px 0; }
+    [data-dt~="mq-e"]{ border-radius: 13px 0 0 13px; }
+    [data-dt~="mq-d"]{ border-radius: 0 13px 13px 0; }
+    [data-dt~="mosaico-img"]{ transition: transform 800ms var(--dt-curva); }
+    [data-dt~="cartao"]:hover [data-dt~="mosaico-quadro"]{ box-shadow: 0 10px 22px rgba(0,0,0,.45); }
+    [data-dt~="cartao"]:hover [data-dt~="mq-te"]{ transform: translate(-5px, -5px); border-radius: 13px 8px 8px 8px; }
+    [data-dt~="cartao"]:hover [data-dt~="mq-td"]{ transform: translate(5px, -5px); border-radius: 8px 13px 8px 8px; transition-delay: 30ms; }
+    [data-dt~="cartao"]:hover [data-dt~="mq-be"]{ transform: translate(-5px, 5px); border-radius: 8px 8px 8px 13px; transition-delay: 60ms; }
+    [data-dt~="cartao"]:hover [data-dt~="mq-bd"]{ transform: translate(5px, 5px); border-radius: 8px 8px 13px 8px; transition-delay: 90ms; }
+    [data-dt~="cartao"]:hover [data-dt~="mq-e"]{ transform: translateX(-5px); border-radius: 13px 8px 8px 13px; }
+    [data-dt~="cartao"]:hover [data-dt~="mq-d"]{ transform: translateX(5px); border-radius: 8px 13px 13px 8px; transition-delay: 30ms; }
+    [data-dt~="cartao"]:hover [data-dt~="mosaico-img"]{ transform: scale(1.05); }
+    /* A pasta dos Albums abre-se (24/11, a mesma maquete, a "Separar"): as capas
+       afastam-se na diagonal em que estao, abrem o angulo e ficam opacas. Os dois
+       lugares vem no style de cada uma (--rodar, --dx...), de lib/albunsGuardados.ts.
+       So transform e opacidade. */
+    [data-dt~="pasta-capa"]{ opacity: var(--opacidade); transform: translate(0px, 0px) rotate(var(--rodar));
+      transition: transform 600ms var(--dt-curva), opacity 400ms var(--dt-curva); }
+    [data-dt~="cartao"]:hover [data-dt~="pasta-capa"], [data-dt~="cartao"]:focus-visible [data-dt~="pasta-capa"]{
+      opacity: 1; transform: translate(var(--dx), var(--dy)) rotate(var(--rodar-aberta)); }
+    /* A cor da playlist por tras do cartao (a "aura" da maquete): so opacidade. */
+    [data-dt~="cartao-aura"]{ opacity: 0; transition: opacity 600ms var(--dt-curva); }
+    [data-dt~="cartao"]:hover [data-dt~="cartao-aura"], [data-dt~="cartao"]:focus-within [data-dt~="cartao-aura"]{ opacity: .85; }
+    @media (prefers-reduced-motion: reduce){
+      [data-dt~="cartao"]:hover [data-dt~="mosaico-quadro"], [data-dt~="cartao"]:hover [data-dt~="mosaico-img"]{ transform: none; }
+      [data-dt~="cartao"]:hover [data-dt~="pasta-capa"], [data-dt~="cartao"]:focus-visible [data-dt~="pasta-capa"]{ transform: translate(0px, 0px) rotate(var(--rodar)); }
+    }
+    /* A cor da playlist no topo da pagina dela chega depois de ler a capa: entra
+       devagar, em vez de aparecer de repente (so opacidade). */
+    [data-dt~="lavagem-da-playlist"]{ animation: dt-lavagem 600ms var(--dt-curva) both; }
+    @keyframes dt-lavagem { from { opacity: 0; } to { opacity: 1; } }
+    /* As lavagens desfazem-se nos lados e em cima (9/11): sem a moldura, a borda
+       reta da cor (a da playlist, o cinzento das Liked Songs) lia-se como um fio
+       entre a lateral e a página, e outro por baixo da faixa da janela. */
+    /* A barra das escolhidas (9/11) entra como as placas, por cima do leitor. */
+    [data-dt~="barra-das-escolhidas"]{ animation: dt-placa var(--dt-premir-ms) var(--dt-premir) both; }
+    [data-dt~="lavagem"], [data-dt~="lavagem-da-playlist"]{
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 160px, #000 calc(100% - 160px), transparent), linear-gradient(180deg, transparent, #000 56px);
+      -webkit-mask-composite: source-in;
+      mask-image: linear-gradient(90deg, transparent, #000 160px, #000 calc(100% - 160px), transparent), linear-gradient(180deg, transparent, #000 56px);
+      mask-composite: intersect;
+    }
+
     /* O Social (30/10, passo 7, components/SocialOverview.web.tsx). Um amigo a
        ouvir: as barrinhas mexem-se, e o "Listen along" aparece com o rato no
        cartao (ou com o foco la dentro, para o teclado o encontrar). A linha de
        uma conversa acende com o rato. So opacidade, transform e fundo. */
-    [data-dt~="eq"] > *{ transform-origin: bottom; animation: dt-eq 1s ease-in-out infinite; }
+    /* Aos saltos, como as barras da fila (22/11): 4 desenhos por segundo, e não 60. */
+    [data-dt~="eq"] > *{ transform-origin: bottom; animation: dt-eq 1s step-end infinite; }
     [data-dt~="eq"] > *:nth-child(2){ animation-delay: 250ms; }
     [data-dt~="eq"] > *:nth-child(3){ animation-delay: 500ms; }
-    @keyframes dt-eq{ 0%, 100%{ transform: scaleY(.3); } 50%{ transform: scaleY(1); } }
-    [data-dt~="ouvir-ja"]{ opacity: 0; transform: translateX(6px);
-      transition: opacity var(--dt-rapido) var(--dt-curva), transform var(--dt-normal) var(--dt-curva); }
-    [data-dt~="cartao-ouvir"]:hover [data-dt~="ouvir-ja"], [data-dt~="cartao-ouvir"]:focus-within [data-dt~="ouvir-ja"]{ opacity: 1; transform: none; }
+    @keyframes dt-eq{ 0%{ transform: scaleY(.3); } 25%{ transform: scaleY(.7); } 50%{ transform: scaleY(1); } 75%{ transform: scaleY(.55); } 100%{ transform: scaleY(.3); } }
+    /* O cartão de quem ouve e o "Listen along" ao passar saíram a 22/11 (a B4): quem ouve
+       é a linha dos amigos da lateral (\`ouvinte\`, mais abaixo). */
     [data-dt~="conversa"]{ transition: background-color var(--dt-rapido) var(--dt-curva); }
     [data-dt~="conversa"]:hover{ background-color: rgba(233,234,238,.05); }
 
@@ -644,7 +863,6 @@ export function injectDesktopDocumentStyles() {
     /* play / pause: o ícone que sai roda um quarto de volta e encolhe, o que entra vem do outro lado */
     [data-dt~="ie-i1"], [data-dt~="ie-i2"]{ position: absolute; inset: 0; display: grid; place-items: center;
       transition: transform 500ms var(--dt-mola), opacity 200ms var(--dt-curva); }
-    [data-dt~="ie-i1"] svg{ transform: translateX(1px); }
     [data-dt~="ie-play"][data-s="playing"] [data-dt~="ie-i1"]{ opacity: 0; transform: rotate(-90deg) scale(.35); }
     [data-dt~="ie-play"][data-s="paused"] [data-dt~="ie-i2"]{ opacity: 0; transform: rotate(90deg) scale(.35); }
     /* volume: os arcos desenham-se um a um; sem som, um traço corta o altifalante */
@@ -661,12 +879,116 @@ export function injectDesktopDocumentStyles() {
     [data-dt~="ie-jam"][data-s="on"]::after{ animation: dt-ie-onda 2400ms ease-out 1200ms infinite; }
     @keyframes dt-ie-onda{ from{ opacity: .9; transform: scale(.7); } to{ opacity: 0; transform: scale(1.6); } }
 
+    /* A primeira música abre espaço sem um salto. O nó mantém-se nos skips;
+       o recorte só dura a entrada, para depois deixar passar os efeitos dos botões.
+       Desde 23/11 (a maquete "Painel e leitor a abrir") a barra sobe da borda da janela ao
+       passo do lugar, sem o acender de 12 px, e a capa com o título, os botões e os ícones
+       acendem em escada. */
+    [data-dt~="entrada-da-barra"] { display: grid; grid-template-rows: 1fr; flex-shrink: 0; animation: dt-barra-entra 460ms var(--dt-entrada) backwards; }
+    [data-dt~="entrada-da-barra"] > div { min-height: 0; }
+    @keyframes dt-barra-entra {
+      from { grid-template-rows: 0fr; opacity: .3; overflow: hidden; }
+      to { grid-template-rows: 1fr; opacity: 1; overflow: hidden; }
+    }
+    [data-dt~="entrada-da-barra"] [data-dt~="barra-e"]{ animation: dt-barra-e 300ms var(--dt-entrada) 80ms backwards; }
+    [data-dt~="entrada-da-barra"] [data-dt~="barra-e-2"]{ animation-delay: 130ms; }
+    [data-dt~="entrada-da-barra"] [data-dt~="barra-e-3"]{ animation-delay: 180ms; }
+    @keyframes dt-barra-e { from { opacity: 0; } to { opacity: 1; } }
+    /* Fechar pelo botão ou pelo menu (23/11): a barra desce para fora da janela e a página
+       desce com ela, num só movimento, no tempo do som a apagar-se (o closeGain, 300 ms).
+       Arrastar para a direita continua a fechar para a direita (o dragX). */
+    [data-dt~="entrada-da-barra"][data-fechar] { animation: dt-barra-fecha 300ms var(--dt-travar) both; }
+    @keyframes dt-barra-fecha {
+      from { grid-template-rows: 1fr; opacity: 1; overflow: hidden; }
+      to { grid-template-rows: 0fr; opacity: .3; overflow: hidden; }
+    }
+    /* A troca de música na barra (23/11): o título e o artista saem para cima e os novos
+       sobem de baixo; a voltar à anterior, ao contrário. A capa faz a Ocultação ao lado. */
+    [data-dt~="texto-entra"]{ animation: dt-texto-sobe 420ms var(--dt-entrada) both; }
+    [data-dt~="texto-entra"][data-dt~="recua"]{ animation-name: dt-texto-desce; }
+    [data-dt~="texto-sai"]{ pointer-events: none; animation: dt-texto-sai-sobe var(--dt-sair-ms) var(--dt-sair) both; }
+    [data-dt~="texto-sai"][data-dt~="recua"]{ animation-name: dt-texto-sai-desce; }
+    @keyframes dt-texto-sobe { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes dt-texto-desce { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+    @keyframes dt-texto-sai-sobe { to { opacity: 0; transform: translateY(-10px); } }
+    @keyframes dt-texto-sai-desce { to { opacity: 0; transform: translateY(10px); } }
+    /* E a saída (22/11): a barra já desvaneceu (o closeGain); o lugar dela fecha-se
+       com a mesma curva, e a página desce sem um salto. */
+    [data-dt~="saida-da-barra"] { flex-shrink: 0; overflow: hidden; pointer-events: none;
+      animation: dt-barra-sai 320ms var(--dt-curva) both; }
+    @keyframes dt-barra-sai { from { height: var(--dt-altura-da-barra); } to { height: 0; } }
+    /* As saídas (22/11, antes da 7.0.0): tudo o que entra também sai, com a curva de
+       sair (160 ms, a acelerar). Quem sai fica montado esse tempo (desktop/Saida.web.tsx)
+       e não apanha o rato. Os menus deixam uma cópia a desvanecer (desktop/fantasma.web.ts),
+       e lá dentro nada mais mexe. */
+    [data-dt~="a-sair"]{ pointer-events: none !important; }
+    [data-dt~="veu"][data-dt~="a-sair"]{ animation: dt-desaparecer var(--dt-sair-ms) var(--dt-sair) both; }
+    [data-dt~="dialogo"][data-dt~="a-sair"]{ animation: dt-dialogo-sai var(--dt-sair-ms) var(--dt-sair) both; }
+    [data-dt~="aviso"][data-dt~="a-sair"], [data-dt~="barra-da-selecao"][data-dt~="a-sair"]{
+      animation: dt-descer var(--dt-sair-ms) var(--dt-sair) both; }
+    [data-fantasma], [data-fantasma] *{ animation: none !important; transition: none !important; }
+    @keyframes dt-desaparecer{ from{ opacity: 1; } to{ opacity: 0; } }
+    @keyframes dt-dialogo-sai{ from{ opacity: 1; transform: none; } to{ opacity: 0; transform: translateY(4px) scale(.98); } }
+    @keyframes dt-descer{ from{ opacity: 1; transform: none; } to{ opacity: 0; transform: translateY(40%); } }
+    [data-dt~="aviso-msg"][data-dt~="a-sair"]{ animation: dt-aviso-msg-sai var(--dt-sair-ms) var(--dt-sair) both; }
+    @keyframes dt-aviso-msg-sai{ from{ opacity: 1; transform: none; } to{ opacity: 0; transform: translateY(-16px) scale(.98); } }
+    /* O que aparece no meio de uma lista (uma opção que só existe com outra ligada,
+       desktop/Revelar.web.tsx): abre o lugar e fecha-o, e o resto desce e sobe com ele. */
+    [data-dt~="revelar"]{ display: grid; grid-template-rows: 1fr; }
+    [data-dt~="revelar"] > div{ min-height: 0; overflow: hidden; }
+    [data-dt~="revelar"][data-dt~="a-entrar"]{ animation: dt-revelar 240ms var(--dt-curva) both; }
+    [data-dt~="revelar"][data-dt~="a-sair"]{ animation: dt-revelar 200ms var(--dt-sair) reverse both; }
+    @keyframes dt-revelar{ from{ grid-template-rows: 0fr; opacity: 0; } to{ grid-template-rows: 1fr; opacity: 1; } }
+
+    /* O Social do PC (22/11, a B4 de .claude/planos/PLANO-SOCIAL-B4.md). */
+    /* Quem ouve: o Listen along aparece com o rato, como na lateral; a seguir, fica. */
+    [data-dt~="ouvinte"]{ transition: background-color var(--dt-rapido) var(--dt-curva); }
+    [data-dt~="ouvinte"]:hover, [data-dt~="ouvinte"]:focus-within{ background-color: ${ESTADO.hover}; }
+    [data-dt~="ouvinte-play"]{ opacity: 0; transition: opacity var(--dt-rapido) var(--dt-curva), transform var(--dt-rapido) var(--dt-curva); }
+    [data-dt~="ouvinte"]:hover [data-dt~="ouvinte-play"], [data-dt~="ouvinte-play"]:focus-visible, [data-dt~="ouvinte-play"][data-dt~="a-seguir"]{ opacity: 1; }
+    [data-dt~="ouvinte-play"]:hover{ transform: scale(1.08); }
+    /* Um ícone que troca roda com a mola ESTADO (▶ e ×, ♪ e ↑), como o giro do play/pause. */
+    [data-dt~="vira"]{ transition: transform var(--dt-estado-ms) var(--dt-estado); }
+    [data-dt~="a-seguir"] > [data-dt~="vira"], [data-dt~="com-texto"] > [data-dt~="vira"]{ transform: rotate(360deg); }
+    /* O contador das por ler entra com a mola SOLTAR. */
+    [data-dt~="contador"]{ animation: dt-contador var(--dt-soltar-ms) var(--dt-soltar) both; }
+    @keyframes dt-contador{ from{ opacity: 0; transform: scale(.3); } to{ opacity: 1; transform: none; } }
+    /* Trocar de conversa: a nova sobe 10 px com a ENTRADA. */
+    [data-dt~="conversa-entra"]{ animation: dt-conversa-entra var(--dt-entrada-ms) var(--dt-entrada) both; }
+    @keyframes dt-conversa-entra{ from{ opacity: 0; transform: translateY(10px); } to{ opacity: 1; transform: none; } }
+    /* O painel do amigo: a conversa abre lugar em 460 ms; o painel entra 140 ms depois, e sai com a curva de sair. */
+    [data-dt~="conversa-com-painel"]{ transition: padding-right 460ms var(--dt-entrada); }
+    [data-dt~="conversa-com-painel"][data-dt~="com-painel"]{ padding-right: calc(var(--dt-painel-amigo, 220px) + ${ESP.xl}px); }
+    html[data-a-redimensionar] [data-dt~="conversa-com-painel"]{ transition: none; }
+    [data-dt~="painel-amigo"]{ animation: dt-painel-amigo 320ms var(--dt-entrada) 140ms both; }
+    [data-dt~="painel-amigo"][data-dt~="a-sair"]{ animation: dt-painel-amigo-sai 190ms var(--dt-sair) both; }
+    @keyframes dt-painel-amigo{ from{ opacity: 0; transform: translateX(28px); } to{ opacity: 1; transform: none; } }
+    @keyframes dt-painel-amigo-sai{ from{ opacity: 1; transform: none; } to{ opacity: 0; transform: translateX(16px); } }
+    /* As mensagens esbatem-se nos 28 px de cima. */
+    [data-dt~="mascara-da-conversa"]{ -webkit-mask-image: linear-gradient(180deg, transparent, #000 28px); mask-image: linear-gradient(180deg, transparent, #000 28px); }
+    /* Mandar: a linha abre-se (as de cima sobem a deslizar) e o balão sobe do campo com a SOLTAR.
+       Receber: chega 8 px e a 0,98 com a ENTRADA. Abrir: as de baixo em cascata. */
+    [data-dt~="msg-minha"], [data-dt~="msg-dele"]{ display: grid; grid-template-rows: 1fr; }
+    [data-dt~="msg-minha"] > div, [data-dt~="msg-dele"] > div{ min-height: 0; overflow: hidden; }
+    [data-dt~="msg-minha"]{ animation: dt-msg-abre 420ms var(--dt-entrada) both; }
+    [data-dt~="msg-minha"] > div{ transform-origin: 100% 100%; animation: dt-msg-sobe var(--dt-soltar-ms) var(--dt-soltar) both; }
+    [data-dt~="msg-dele"]{ animation: dt-msg-abre 300ms var(--dt-entrada) both; }
+    [data-dt~="msg-dele"] > div{ transform-origin: 0 100%; animation: dt-msg-chega var(--dt-entrada-ms) var(--dt-entrada) both; }
+    [data-dt~="msg-cascata"] > div{ animation: dt-msg-cascata var(--dt-entrada-ms) var(--dt-entrada) both; }
+    @keyframes dt-msg-abre{ from{ grid-template-rows: 0fr; } to{ grid-template-rows: 1fr; } }
+    @keyframes dt-msg-sobe{ from{ opacity: 0; transform: translateY(26px) scale(.94); } to{ opacity: 1; transform: none; } }
+    @keyframes dt-msg-chega{ from{ opacity: 0; transform: translateY(8px) scale(.98); } to{ opacity: 1; transform: none; } }
+    @keyframes dt-msg-cascata{ from{ opacity: 0; transform: translateY(10px); } to{ opacity: 1; transform: none; } }
+
     /* Quem pediu menos movimento no Windows nao leva nada disto. O estado
        final e o mesmo: aqui so morre o caminho ate la. */
     @media (prefers-reduced-motion: reduce){
       [data-dt~="painel-do-leitor"] { transition: none !important; }
+      [data-dt~="a-sair"]{ animation: none !important; opacity: 0 !important; }
+      [data-dt~="revelar"]{ animation: none !important; }
       [data-dt~="separador"]::after{ transition: none !important; }
       #duotone-dica{ transition: none !important; transform: none !important; }
+      [data-dt~="entrada-da-barra"], [data-dt~="saida-da-barra"],
       [data-dt~="fila"], [data-dt~="dialogo"], [data-dt~="veu"], [data-dt~="aviso"],
       [data-dt~="menu-amigo"], [data-dt~="aviso-msg"],
       [data-dt~="pagina"], [data-dt~="pagina"] [data-dt~="cartao"], [data-dt~="formas"],
@@ -691,6 +1013,15 @@ export function injectDesktopDocumentStyles() {
       [data-dt~="amigo"]:hover [data-dt~="rola"]{ animation: none !important; overflow: hidden !important; text-overflow: ellipsis !important; }
       [data-dt~="amigo"]:hover [data-dt~="rola-caixa"]{ -webkit-mask-image: none; mask-image: none; }
       [data-dt~="premir"]:active{ transform: none !important; }
+      /* O Social (B4, 22/11): os estados ficam, o caminho não. */
+      [data-dt~="contador"], [data-dt~="conversa-entra"], [data-dt~="painel-amigo"], [data-dt~="msg-minha"], [data-dt~="msg-minha"] > div,
+      [data-dt~="msg-dele"], [data-dt~="msg-dele"] > div, [data-dt~="msg-cascata"] > div{ animation: none !important; }
+      [data-dt~="vira"], [data-dt~="conversa-com-painel"], [data-dt~="ouvinte"], [data-dt~="ouvinte-play"]{ transition: none !important; }
+      /* O painel e o Now Playing a abrir (23/11): o lugar e a página mudam logo, sem caminho. */
+      [data-dt~="painel-dentro"], [data-dt~="pagina-sob-o-leitor"]{ transition: none !important; }
+      [data-dt~="np-camada"] [data-dt~="np-sobe"]{ animation: none !important; }
+      [data-dt~="barra-e"], [data-dt~="texto-entra"], [data-dt~="texto-sai"], [data-dt~="seccao-entra"]{ animation: none !important; }
+      [data-dt~="texto-sai"]{ opacity: 0 !important; }
     }
   `;
   document.head.appendChild(style);
@@ -699,7 +1030,22 @@ export function injectDesktopDocumentStyles() {
 }
 
 /** `comPainel`: a seta do painel da Queue e das Lyrics só existe com a app aberta (no login não há painel). */
-export function TitleBar({ comPainel = false }: { comPainel?: boolean }) {
+/**
+ * A marca da janela no topo da lateral (9/11): saiu da barra de título, que na app
+ * passou a ser só a faixa por cima da página. Arrasta a janela e o duplo clique
+ * maximiza, como a barra de onde veio. Recolhida, fica só o símbolo.
+ */
+export function MarcaDaJanela({ compacta = false }: { compacta?: boolean }) {
+  return <View style={[styles.marcaDaJanela, compacta && { paddingLeft: 0, justifyContent: 'center' }] as any}
+    onDoubleClick={() => window.duotoneDesktop?.toggleMaximize()}>
+    <Image source={require('../../assets/auth-logo.png')} style={{ width: 22, height: 22 }} resizeMode="contain" />
+    {compacta ? null : <Text style={styles.titleText}>Duotone</Text>}
+  </View>;
+}
+
+export function TitleBar({ comPainel = false, semMarca = false }: { comPainel?: boolean;
+  /** Na app a marca está no topo da lateral (`MarcaDaJanela`); no login fica aqui. */
+  semMarca?: boolean }) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     const bridge = window.duotoneDesktop;
@@ -707,7 +1053,7 @@ export function TitleBar({ comPainel = false }: { comPainel?: boolean }) {
     return bridge?.onMaximizedChange(setMaximized);
   }, []);
   return <View style={styles.titleBar as any} onDoubleClick={() => window.duotoneDesktop?.toggleMaximize()}>
-    <View style={styles.titleBrand}><Image source={require('../../assets/auth-logo.png')} style={{ width: 22, height: 22 }} resizeMode="contain" /><Text style={styles.titleText}>Duotone</Text></View>
+    {semMarca ? null : <View style={styles.titleBrand}><Image source={require('../../assets/auth-logo.png')} style={{ width: 22, height: 22 }} resizeMode="contain" /><Text style={styles.titleText}>Duotone</Text></View>}
     <View style={styles.dragRegion as any} />
     {comPainel ? <SetaDoPainel /> : null}
     <View style={styles.windowButtons as any}>
@@ -718,21 +1064,28 @@ export function TitleBar({ comPainel = false }: { comPainel?: boolean }) {
   </View>;
 }
 
-export function Sidebar({ route, navigate, notify, voltar }: { route: Route; navigate: (route: Route) => void; notify: (texto: string) => void;
+export function Sidebar({ route, navigate, notify, voltar, leitorAberto = false }: { route: Route; navigate: (route: Route) => void; notify: (texto: string) => void;
   /** O voltar da janela: uma música arrastada que abriu as Playlists volta por aqui (25/10). */
-  voltar?: () => void }) {
+  voltar?: () => void;
+  /**
+   * O Now Playing está aberto por cima da página (8/11): nenhuma entrada fica acesa.
+   * Ficava a de onde se veio ("Social" aceso com o leitor à frente), e a lateral
+   * dizia que se estava num sítio que não se via.
+   */
+  leitorAberto?: boolean }) {
   const session = useAuth((s) => s.session);
   // Arrastada para menos de metade do caminho, a lateral recolhe numa régua só de ícones (31/10).
   const compacta = useLateralRecolhida();
   const tema = useTheme((s) => s.theme);
   // Uma mistura abre-se a partir da Pesquisa: e ai que o separador tem de
   // ficar aceso, senao a barra dizia que se estava noutro sitio.
-  const active = route.name === 'artist' ? 'artists'
+  const active: string | null = leitorAberto ? null
+    : route.name === 'artist' ? 'artists'
     : route.name === 'mistura' ? 'search'
     : route.name === 'library-check' ? 'settings'
     : route.name === 'stats' || route.name === 'retrospetiva' ? 'profile'
     : route.name === 'voces-os-dois' ? 'social'
-    : route.name === 'playlist' || route.name === 'import' ? 'playlists' : route.name;
+    : route.name === 'playlist' || route.name === 'import' || route.name === 'albuns' || route.name === 'album' ? 'playlists' : route.name;
 
   const [name,setName]=useState('Profile');
   // O @ da conta (30/10): por baixo do nome, em vez do email. É do mesmo perfil
@@ -797,6 +1150,7 @@ export function Sidebar({ route, navigate, notify, voltar }: { route: Route; nav
   // a lista "Pinned" crescia para lá do fundo, cortada, e o scroll dela nunca
   // chegava a existir -- os de baixo não se alcançavam (João, 20/10).
   return <View style={[styles.sidebar, { flex: 1, minHeight: 0 }]}>
+    <MarcaDaJanela compacta={compacta} />
     {/* Do tamanho do que tem: o espaço de baixo é dos atalhos. */}
     <ScrollView style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={styles.sidebarContent}>
       {realce?<View pointerEvents="none" {...marcar('desliza')}
@@ -822,9 +1176,13 @@ export function Sidebar({ route, navigate, notify, voltar }: { route: Route; nav
       <Pressable accessibilityLabel="Settings" {...(compacta ? comDica('Settings', undefined) : {})} onPress={() => navigate({ name: 'settings' })} style={({ hovered }) => [styles.accountDefinicoes, (hovered || active === 'settings') && styles.navHover]}><Ionicons name="settings-outline" size={17} color={active === 'settings' ? COR.texto : COR.textoMedio} /></Pressable>
     </View>
     {compacta ? null : <ProgressoDaImportacao />}
+    {/* A zona que os amigos e os atalhos dividem (20/11): os amigos vão até `--dt-amigos` dela
+        e rolam daí para a frente, e a pega entre os dois muda a divisão (SeparadorDosAmigos). */}
+    <View style={{ flex: 1, minHeight: 0 }}>
     <AmigosNaLateral navigate={navigate} notify={notify} compacta={compacta} />
     {/* O espaço que sobrava por baixo: é do utilizador (26/9). */}
     <AtalhosNaLateral navigate={navigate} notify={notify} compacta={compacta} />
+    </View>
     {menuDasLiked ? <MenuDeContexto rato={menuDasLiked} rotulo="Options for Liked Songs"
       linhas={menuDasGostadas({ semRede }).map((l) => ({ id: l.id, rotulo: l.rotulo, icone: l.icone, motivo: l.motivo }))}
       aoEscolher={(id) => void tocarAsLiked(id)} aoFechar={() => setMenuDasLiked(null)} /> : null}
@@ -965,7 +1323,7 @@ function BarraDoVolume() {
     <V role="slider" aria-label="Volume" aria-valuemin={0} aria-valuemax={100} aria-valuenow={volume}
       aria-valuetext={volume === 0 ? 'Muted' : `${volume}%`} tabIndex={0} onKeyDown={teclar}
       onMouseDown={startDragVolume} onTouchStart={startDragVolume} style={styles.volumeHit}>
-      <V style={styles.volumeTrack}><V style={[styles.volumeFill, { width: `${volume}%` }]} {...marcar('cheio')} /></V><V {...marcar('pega')} style={{ left: `${volume}%` }} />
+      <V style={styles.volumeTrack} {...marcar('cunha')}><V style={[styles.volumeFill, { width: `${volume}%` }]} {...marcar('cheio')} /></V><V {...marcar('pega')} style={{ left: `${volume}%` }} />
     </V>
   </V>;
 }
@@ -1022,6 +1380,35 @@ function CapaDaBarra({ faixa }: { faixa: Track }) {
   );
 }
 
+/**
+ * O título e o artista da barra a trocar de música (23/11, a maquete): o texto velho sai
+ * para cima e o novo sobe de baixo; a voltar à anterior, ao contrário (o mesmo sentido da
+ * Ocultação da capa). O velho fica montado o tempo de sair, por cima, sem apanhar o rato.
+ * Ao aparecer a barra não mexe: aí acende com ela (`barra-e`).
+ */
+function TextoQueTroca({ chave, children }: { chave: string; children: React.ReactNode }) {
+  const [chaveVista, setChaveVista] = useState(chave);
+  const [saindo, setSaindo] = useState<{ chave: string; no: React.ReactNode } | null>(null);
+  const [recua, setRecua] = useState(false);
+  const ultimo = useRef<React.ReactNode>(children);
+  if (chaveVista !== chave) {
+    setChaveVista(chave);
+    setRecua(sentidoDaOcultacao(usePlayer.getState().saltoDaFaixa, Date.now()) < 0);
+    setSaindo(menosMovimentoAgora() ? null : { chave: chaveVista, no: ultimo.current });
+  }
+  useEffect(() => { ultimo.current = children; });
+  useEffect(() => {
+    if (!saindo) return;
+    const t = setTimeout(() => setSaindo(null), 240);
+    return () => clearTimeout(t);
+  }, [saindo]);
+  return <View style={{ minWidth: 0, flexShrink: 1, position: 'relative' }}>
+    {saindo ? <View key={`sai:${saindo.chave}`} aria-hidden {...marcar('texto-sai', recua ? 'recua' : '')}
+      style={{ position: 'absolute', left: 0, right: 0, top: 0, minWidth: 0 }}>{saindo.no}</View> : null}
+    <View key={`entra:${chave}`} {...(saindo ? marcar('texto-entra', recua ? 'recua' : '') : {})} style={{ minWidth: 0 }}>{children}</View>
+  </View>;
+}
+
 export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLigado = false, onAviso, aoMenuDaFaixa }: {
   currentIsSaved: boolean; toggleSaveCurrent: () => void; onJam: () => void;
   /** O botão direito na música que toca (24/10): o menu dela, com o "Open Now Playing". */
@@ -1038,13 +1425,16 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
   // redesenhava a barra inteira a cada `_setProgress` (auditoria de 17/9, §1.5).
   // A posição vive na `BarraDeProgresso`, que é a única que precisa dela.
   const p = usePlayer(useShallow((s) => ({
-    current: s.current, closeGain: s.closeGain,
+    current: s.current, closeGain: s.closeGain, closing: s.closing,
     shuffle: s.shuffle, shuffleInteligente: s.shuffleInteligente, toggleShuffle: s.toggleShuffle,
     prev: s.prev, next: s.next, showRewindButton: s.showRewindButton, isPlaying: s.isPlaying,
-    buffering: s.buffering, togglePlay: s.togglePlay, repeatMode: s.repeatMode,
+    togglePlay: s.togglePlay, repeatMode: s.repeatMode,
     cycleRepeat: s.cycleRepeat, error: s.error, seekTo: s.seekTo,
   })));
   const jam = useOuvirJuntos((s) => s.sessao);
+  // A saída da barra (22/11): quando a música sai, o lugar dela fecha-se em vez de
+  // desaparecer num fotograma (desktop/saidaDaBarra.web.tsx).
+  const { ref: barraRef, espaco: saidaDaBarra } = useSaidaDaBarra(p.current);
   // A música como se MOSTRA: a mesma do Now Playing e do painel, com o catálogo
   // (1/11). A barra mostrava a crua e o Now Playing a do catálogo, e quando o
   // catálogo a corrigia pareciam duas músicas. O motor continua a receber a crua.
@@ -1070,13 +1460,17 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
     onPanResponderTerminate:()=>{setDragX(0);swiping.current=false;},
   })).current;
   // Sem nada a tocar aqui, a barra é a do outro aparelho, se houver um a tocar (1/11).
-  if (!p.current) return <BarraDoOutroAparelho />;
+  if (!p.current) return <>{saidaDaBarra}<BarraDoOutroAparelho /></>;
 
   // Largar uma música na barra põe-na a seguir à que toca (24/10).
-  return <V ref={refDoAlvo('barra-do-leitor', p.current ? alvoDaBarra() : null)} style={[styles.player,{opacity:p.closeGain*Math.max(0.2,1-dragX/swipeWidth.current),transform:[{translateX:reducedMotion?0:dragX+(1-p.closeGain)*180}]}]}>
+  // Fechar sem arrastar (o botão, o menu): desce com o lugar, pelo CSS. A arrastar para a
+  // direita continua a ir para a direita e a apagar-se com o som.
+  const fechaParaBaixo = p.closing && dragX === 0 && !reducedMotion;
+  return <div data-dt="entrada-da-barra" ref={barraRef} data-fechar={fechaParaBaixo ? '' : undefined}><div>
+    <V ref={refDoAlvo('barra-do-leitor', p.current ? alvoDaBarra() : null)} style={[styles.player,fechaParaBaixo?null:{opacity:p.closeGain*Math.max(0.2,1-dragX/swipeWidth.current),transform:[{translateX:reducedMotion?0:dragX+(1-p.closeGain)*180}]}]}>
     {/* O motor: se rebentar, volta a montar sozinho e retoma a faixa. */}
-    <BarreiraDeErros onde="leitor" discreta><YouTubePlayerView track={p.current} /></BarreiraDeErros>
-    <View style={styles.playerTrack} {...dragClose.panHandlers} onLayout={e=>{swipeWidth.current=e.nativeEvent.layout.width;}}>
+    <BarreiraDeErros onde="leitor" discreta><MotorDoPc track={p.current} /></BarreiraDeErros>
+    <View style={styles.playerTrack} {...marcar('barra-e')} {...dragClose.panHandlers} onLayout={e=>{swipeWidth.current=e.nativeEvent.layout.width;}}>
       <Pressable
         style={styles.playerTrackLink}
         onPress={() => {if(!swiping.current)irPara({ tipo: 'a-tocar' });}}
@@ -1086,7 +1480,7 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
         <View nativeID="alvo-seguinte"><CapaDaBarra faixa={mostrada ?? p.current} /></View>
         {/* O título limpo e o artista, como em todas as listas: aqui ia o
             título cru do upload, sem artista nenhum. */}
-        <View style={{ minWidth: 0, flexShrink: 1 }}>
+        <TextoQueTroca chave={`${p.current.source}:${p.current.sourceId}`}>
           <Text numberOfLines={1} style={styles.playerTitle}>{tituloDaFaixa(mostrada ?? p.current)}</Text>
           {/* Uma falha diz-se no lugar do artista, a 12 px, enquanto dura (16/10,
               W5, variante A de docs/ui-seguinte.html): era uma linha de 10 px
@@ -1097,16 +1491,16 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
                 <Text numberOfLines={1} style={[styles.playerArtista, { color: COR.aviso, marginTop: 0, flexShrink: 1 }]}>{p.error}</Text>
               </View>
             : <Text numberOfLines={1} style={styles.playerArtista}>{displayArtist(mostrada ?? p.current)}</Text>}
-        </View>
+        </TextoQueTroca>
       </Pressable>
     </View>
-    <View style={styles.playerCenter}>
+    <View style={styles.playerCenter} {...marcar('barra-e', 'barra-e-2')}>
       <View style={styles.playerControls}>
         <IconButton name="shuffle" label={rotuloDoModo(modoDeShuffle(p.shuffle, p.shuffleInteligente))} active={p.shuffle} estrela={p.shuffleInteligente} onPress={p.toggleShuffle}
           desenho={(cor) => <IconeShuffle estado={estadoDoShuffle(p.shuffle, p.shuffleInteligente)} cor={cor} />} />
         <IconButton name="play-skip-back" label="Previous" atalho="Ctrl+←" onPress={p.prev} />
         {p.showRewindButton && <IconButton name="play-back" label="Rewind 15 seconds" onPress={() => p.seekTo(Math.max(0, usePlayer.getState().positionMs - 15000))} />}
-        <Pressable {...comDica(p.isPlaying ? 'Pause' : 'Play', 'Space')} accessibilityRole="button" accessibilityLabel={p.isPlaying ? 'Pause' : 'Play'} onPress={p.togglePlay} {...marcar('disco-metal')} style={({ hovered, pressed }) => [styles.playButton, hovered && { transform: [{ scale: 1.05 }] }, pressed && { transform: [{ scale: .97 }] }]}><View ref={reflexo} {...marcar('reflexo')} /><View style={{ zIndex: 1 }}>{p.buffering ? <Ionicons name="hourglass-outline" size={19} color="#111117" /> : <IconePlayPause tocando={p.isPlaying} />}</View></Pressable>
+        <Pressable {...comDica(p.isPlaying ? 'Pause' : 'Play', 'Space')} accessibilityRole="button" accessibilityLabel={p.isPlaying ? 'Pause' : 'Play'} onPress={p.togglePlay} {...marcar('disco-metal')} style={({ pressed }) => [styles.playButton, pressed && { transform: [{ scale: .97 }] }]}><View ref={reflexo} {...marcar('reflexo')} /><View style={{ zIndex: 1 }}><IconePlayPause tocando={p.isPlaying} /></View></Pressable>
         <IconButton name="play-skip-forward" label="Next" atalho="Ctrl+→" onPress={p.next} />
         {/* O icone e o MESMO nos dois modos: o `repeat` e o `repeat-outline`
             do Ionicons sao praticamente iguais a este tamanho, e o botao
@@ -1121,7 +1515,7 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
       </View>
       <BarraDeProgresso />
     </View>
-    <View style={styles.playerRight}>
+    <View style={styles.playerRight} {...marcar('barra-e', 'barra-e-3')}>
       <SeguirNaBarra />
       {/* O coração é o primeiro dos ícones da direita (30/10, a escolha do João: ao lado do
           título não lhe agradava): tudo o que é "desta música" junto, e o centro só com o que
@@ -1145,5 +1539,6 @@ export function PlayerBar({ currentIsSaved, toggleSaveCurrent, onJam, discordLig
       <BarraDoVolume />
       <IconButton name="close" label="Close player" onPress={()=>void closePlayerSmoothly()} />
     </View>
-  </V>;
+    </V>
+  </div></div>;
 }

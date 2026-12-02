@@ -47,6 +47,12 @@ const TABELA = [
     leitores: [['src/components/YouTubePlayerView.tsx', /volumeNormalization/]] },
   { opcao: 'Autoplay radio', escreve: ['setAutoplayRadio'],
     leitores: [['src/lib/radioSync.ts', /s\.autoplayRadio/]] },
+  // 10/11: desligada, a playlist importada não lê o link ao abrir.
+  // 10/11: a capa do ecrã bloqueado a dois tons; quem a aplica é o módulo nativo.
+  { opcao: 'Two-tone lock screen', escreve: ['setCapaDoEcraBloqueadoADoisTons'],
+    leitores: [['App.tsx', /getCapaDoEcraBloqueadoADoisTons\(\)\.then\(\(sim\) => definirEstiloDaCapaDoEcraBloqueado\(sim \? 'duotone' : 'original'\)\)/]] },
+  { opcao: 'Update imported playlists', escreve: ['setAtualizarImportadas'],
+    leitores: [['src/state/origemDasPlaylists.ts', /if \(!\(await getAtualizarImportadas\(\)\)\) return;/]] },
   { opcao: 'AutoMix', escreve: ['setAutomix'],
     leitores: [['src/components/YouTubePlayerView.tsx', /st\.automix && temAutomixNativo/]] },
   // Escrita pela store (`ligarMarcaDoRefrao`), lida pelas duas barras do leitor.
@@ -58,6 +64,21 @@ const TABELA = [
     leitores: [['src/components/TrackRow.tsx', /isShowTrackDurationSync\(\)/], ['src/desktop/ui.web.tsx', /isShowTrackDurationSync\(\)/]] },
   { opcao: 'Rewind 15 s', escreve: ['setShowRewindButton'],
     leitores: [['src/components/PlayerRoot.tsx', /showRewindButton/], ['src/desktop/casca.web.tsx', /showRewindButton/]] },
+  // 15/11: a língua. Escrita pelo `escolherIdioma`; lida antes do primeiro desenho.
+  { opcao: 'Language', escreve: [],
+    leitores: [['index.ts', /comIdioma\(require\('\.\/App'\)\.default\)/], ['src/i18n/instalar.web.ts', /idiomaAtual\(\) !== 'fr'/]] },
+  // 15/11: escrita pela store (`ligarDescarregarGostadas`); o arranque lê-a e junta as que faltam.
+  { opcao: 'Download Liked Songs', escreve: ['setDescarregarGostadas'],
+    leitores: [['App.tsx', /lerDescarregarGostadas\(\);/], ['src/state/gostadasNoAparelho.ts', /descarregarLista\(CHAVE_DAS_GOSTADAS/]] },
+  // 15/11: escrita pela store (`mostrarOutroAparelho`), lida pela sessão que faz a oferta.
+  { opcao: 'Show what your PC/iPhone is playing', escreve: ['setMostrarOutroAparelho'],
+    leitores: [['src/lib/sessionSync.ts', /const oferta = mostrarOutro && picked/]] },
+  // 1/12: escrita pela store (`permitirExplicitas`), lida pelo Radio, pela pesquisa e pela importação.
+  { opcao: 'Allow explicit content', escreve: ['setPermitirExplicitas'],
+    leitores: [['src/api/radio.ts', /filterSuggestions\(semExplicitas\(pool\)\)/], ['src/state/versoesClean.ts', /trocasNoSentido\(trocas, explicitasPermitidas\(\)\)/]] },
+  // 2/12: escrita pela store do leitor (`setPreAmpAutomatico`), lida pelo cálculo da margem que vai aos motores.
+  { opcao: 'Auto pre-amp', escreve: ['setPreAmpAutomatico'],
+    leitores: [['src/lib/equalizer.ts', /if \(!preAmp\) return 0;/], ['App.tsx', /getPreAmpAutomaticoGuardado\(\)/]] },
   { opcao: 'Notifications', escreve: ['setNotificationsEnabled'],
     leitores: [['src/hooks/useInAppNotifications.ts', /getNotificationsEnabled/], ['src/hooks/useDesktopNotifications.ts', /getNotificationsEnabled/]] },
   { opcao: 'Haptic feedback', escreve: ['setHapticsEnabled', 'setHapticsEnabledCache'],
@@ -66,6 +87,9 @@ const TABELA = [
     leitores: [['src/api/potProvider.ts', /getPoTokenServerUrl\(/]] },
   { opcao: 'Car mode keeps the screen on', escreve: ['setCarroMantemEcra'],
     leitores: [['src/components/ModoCarro.tsx', /getCarroMantemEcra\(/]] },
+  // 11/11: o teto do áudio guardado; o arranque lê-o antes da primeira limpeza.
+  { opcao: 'Storage limit', escreve: ['setLimiteDoAudio'],
+    leitores: [['App.tsx', /getLimiteDoAudio\(\)\.then\(definirLimiteDoAudioGuardado\)/]] },
   { opcao: 'Discord Rich Presence', escreve: ['setDiscordRichPresence'],
     leitores: [['src/navigation/RootNavigator.web.tsx', /usePresencaDoDiscord\(discordOn/]] },
   { opcao: 'Effect mode', escreve: ['setGlitchMode'],
@@ -76,12 +100,23 @@ const TABELA = [
     leitores: [['src/navigation/RootNavigator.web.tsx', /getCorNaJanela\(/]] },
   { opcao: 'Two-tone covers', escreve: ['setDoisTons'],
     leitores: [['src/navigation/RootNavigator.web.tsx', /getDoisTons\(/], ['src/desktop/duotone.web.tsx', /useDoisTons\(/]] },
+  { opcao: 'Ambient full screen', escreve: ['setEcraAmbiente'],
+    leitores: [['src/desktop/ModoLimpo.web.tsx', /getEcraAmbiente\(/]] },
+  { opcao: '3D cover', escreve: ['setCapaMetal3D'],
+    leitores: [['src/navigation/RootNavigator.web.tsx', /getCapaMetal3D\(/], ['src/desktop/paginas/NowPlayingPage.web.tsx', /useCapaMetal\(/]] },
+  { opcao: 'Now Playing layout', escreve: ['setDisposicaoDoLeitor'],
+    leitores: [['src/navigation/RootNavigator.web.tsx', /getDisposicaoDoLeitor\(/], ['src/desktop/paginas/NowPlayingPage.web.tsx', /useDisposicaoDoLeitor\(/]] },
+  { opcao: 'Now Playing background', escreve: ['setFundoDoLeitor'],
+    leitores: [['src/navigation/RootNavigator.web.tsx', /getFundoDoLeitor\(/], ['src/desktop/paginas/NowPlayingPage.web.tsx', /useFotoDoFundo\(/]] },
   { opcao: 'Accent', escreve: [],
     leitores: [['src/state/theme.ts', /mode === 'cover'/]] },
   { opcao: 'Artwork style (iPhone)', escreve: [],
     leitores: [['src/components/PlayerRoot.tsx', /useCapaIOS\(\(s\) => s\.style\)/]] },
-  { opcao: 'Glass transparency', escreve: [],
-    leitores: [['src/navigation/RootNavigator.web.tsx', /duotone:panel-opacity/]] },
+  // O vidro do Windows (1/12): o efeito, a casca do Tauri pede-o ao Windows; a força, a casca da página pinta-a.
+  { opcao: 'Window effect', escreve: [],
+    leitores: [['desktop/src/vidro.rs', /janela\.set_effects\(configuracao\(efeito\)\)/]] },
+  { opcao: 'Window strength', escreve: [],
+    leitores: [['src/navigation/RootNavigator.web.tsx', /rgba\(12, 12, 16, \$\{camada\.superficie\}\)/]] },
   { opcao: 'Start with Windows', escreve: [],
     leitores: [['electron/main.cjs', /setLoginItemSettings/]] },
   { opcao: 'Import from Spotify', escreve: [],

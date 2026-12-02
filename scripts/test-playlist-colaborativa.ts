@@ -68,8 +68,8 @@ caso('a linha por baixo do título', () => {
   assert.equal(nomeDaPessoa({ nome: ' ', username: 'x' }), '@x');
 });
 caso('a linha da lista diz que é colaborativa', () => {
-  assert.equal(metaDaPlaylist({ trackCount: 1 }), '1 track');
-  assert.equal(metaDaPlaylist({ trackCount: 3, colaborativa: true }), 'Collaborative · 3 tracks');
+  assert.equal(metaDaPlaylist({ trackCount: 1 }), '1 song');
+  assert.equal(metaDaPlaylist({ trackCount: 3, colaborativa: true }), 'Collaborative · 3 songs');
 });
 
 caso('ao vivo: as duas páginas ouvem os avisos, sem se relerem com as próprias mudanças', () => {

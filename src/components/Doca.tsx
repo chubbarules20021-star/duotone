@@ -1,18 +1,20 @@
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { comAlfa, posicoesDaDoca, ZONA_DA_MUSICA } from '../lib/doca';
 import { molaIOS } from '../lib/transicaoDoLeitor';
-import { IconesDosSeparadores } from '../navigation/BarraDeSeparadores';
-import { definirAlturaDosSeparadores, desvioDaMusica, desvioDoVidro, desvioDosIcones, useAlturaDosSeparadores, useDoca } from '../state/doca';
+import { geometriaDoVidro, MUSICA_NO_VIDRO, separadoresDaBarraNativa, VIDRO_DA_BASE } from '../lib/vidroDaBase';
+import { IconesDosSeparadores, SelecaoDoVidro, SeparadoresDoSistema, temSeparadoresDoSistema } from '../navigation/BarraDeSeparadores';
+import { definirAlturaDosSeparadores, deslizeDoMiniVisto, desvioDaMusica, desvioDoVidro, desvioDosIcones, useAlturaDosSeparadores, useDoca } from '../state/doca';
 import { pedirFluidez } from '../state/fluidez';
 import { usePlayer } from '../state/player';
 import { useTheme } from '../state/theme';
 import { useOutroAparelho } from '../state/outroAparelho';
 import { LinguetaDoOutroAparelho, MiniDoOutroAparelho } from './OutroAparelho';
+import { useVidro, Vidro } from './Vidro';
 
 /**
  * A base de baixo do iPhone: o mini-player e os separadores numa peça só de
@@ -66,22 +68,78 @@ export function Doca() {
   }, [modo, temMusica, insets.bottom, alturaDosSeparadores, reduzido]);
 
   const altura = ZONA_DA_MUSICA + alturaDosSeparadores + insets.bottom;
+  // O Liquid Glass (opção da Customise), refeito a 27/11 depois da 7.2.8
+  // (`lib/vidroDaBase.ts`): duas cápsulas soltas como a barra do iOS 26, a dos
+  // separadores e a da música, cada uma com o vidro do sistema e a sua forma (o
+  // raio no próprio vidro, sem vista de fora a cortá-lo: cortado, perde o rebordo).
+  const vidro = useVidro();
+  // Os separadores na barra do sistema, a `UITabBar` com a lente de vidro (28/11):
+  // em todo o binário que tem o módulo. Sem ele, a cápsula em JavaScript da 7.3.0.
+  const nativa = vidro && temSeparadoresDoSistema;
+  const [alturaNativa, setAlturaNativa] = useState(0);
+  const [linha, setLinha] = useState(0);
+  const [larguraDaCapsula, setLarguraDaCapsula] = useState(0);
+  const geo = geometriaDoVidro(insets.bottom, linha);
+  // A altura que o resto da app conta (o fim das listas, a linha da música, os
+  // avisos) passa a ser a da cápsula: tudo fica por cima dela.
+  useEffect(() => { if (vidro && !nativa && linha > 0) definirAlturaDosSeparadores(geo.separadores); }, [vidro, nativa, linha, geo.separadores]);
+  useEffect(() => {
+    if (nativa && alturaNativa > 0) definirAlturaDosSeparadores(separadoresDaBarraNativa(alturaNativa, insets.bottom));
+  }, [nativa, alturaNativa, insets.bottom]);
+  // O mesmo apagar da linha do mini ao deslizar (o `miniFade` do PlayerRoot).
+  const { width: larguraDoEcra } = useWindowDimensions();
+  const apagarNoDeslize = useMemo(
+    () => deslizeDoMiniVisto.interpolate({ inputRange: [0, larguraDoEcra], outputRange: [1, 0.2], extrapolate: 'clamp' }),
+    [larguraDoEcra],
+  );
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {/* Sem `pointerEvents`: o vidro engole os toques que não acertam num botão,
-          para não irem parar à lista por baixo. */}
-      <Animated.View style={[styles.vidro, { height: altura, transform: [{ translateY: desvioDoVidro }] }]}>
-        <BlurView tint="dark" intensity={85} style={StyleSheet.absoluteFill} />
-        <TintaDaDoca />
-      </Animated.View>
+      {vidro ? <>
+        {/* Nada por trás das cápsulas: o vidro mostra o que passa por baixo. A 7.3.0
+            tinha um esbatido preto (até 72%) que o deixava escuro e opaco. */}
+        {/* A cápsula da música, por baixo da linha dela (que é do PlayerRoot). */}
+        {/* Vai com a linha quando ela desliza para a direita para fechar (28/11): o
+            mesmo deslize e o mesmo apagar do mini (`state/doca.ts`). */}
+        <Animated.View pointerEvents="none" style={[styles.capsulaDaMusica, {
+          bottom: alturaDosSeparadores + insets.bottom + 4,
+          // Aparecer e sair com a música é do próprio vidro (`visivel`, A4 da análise
+          // de 28/11); aqui só fica o apagar do deslize para fechar.
+          opacity: reduzido ? 1 : apagarNoDeslize,
+          transform: [{ translateY: desvioDaMusica }, { translateX: reduzido ? 0 : deslizeDoMiniVisto }],
+        }]}>
+          <Vidro visivel={temMusica} style={[StyleSheet.absoluteFill, { borderRadius: MUSICA_NO_VIDRO.altura / 2 }]} />
+        </Animated.View>
+      </> : (
+        // Sem `pointerEvents`: o vidro engole os toques que não acertam num botão,
+        // para não irem parar à lista por baixo.
+        <Animated.View style={[styles.vidro, { height: altura, transform: [{ translateY: desvioDoVidro }] }]}>
+          <BlurView tint="dark" intensity={85} style={StyleSheet.absoluteFill} />
+          <TintaDaDoca />
+        </Animated.View>
+      )}
       <Animated.View
         pointerEvents={modo === 'separadores' ? 'box-none' : 'none'}
-        style={[styles.icones, { paddingBottom: insets.bottom, transform: [{ translateY: desvioDosIcones }] }]}
+        style={[styles.icones, { paddingBottom: nativa ? 0 : vidro ? geo.fundo : insets.bottom, transform: [{ translateY: desvioDosIcones }] }]}
       >
-        {/* Medidos aqui: é esta altura que o resto da app usa (auditoria 1.3). */}
-        <View onLayout={(e) => definirAlturaDosSeparadores(e.nativeEvent.layout.height)}>
-          {separadores ? <IconesDosSeparadores state={separadores.state} navigation={separadores.navigation} /> : null}
-        </View>
+        {nativa ? (
+          // A barra do sistema já conta com o fundo do ecrã (o indicador de casa).
+          separadores ? <SeparadoresDoSistema state={separadores.state} navigation={separadores.navigation} altura={alturaNativa} aoMedir={setAlturaNativa} /> : null
+        ) : vidro ? (
+          // A cápsula dos separadores: o vidro, a cápsula do escolhido e os ícones.
+          // Engole os toques que não acertam num ícone.
+          <View style={[styles.capsulaDosSeparadores, { height: geo.altura }]} onLayout={(e) => setLarguraDaCapsula(e.nativeEvent.layout.width)}>
+            <Vidro style={[StyleSheet.absoluteFill, { borderRadius: geo.raio }]} />
+            {separadores ? <SelecaoDoVidro state={separadores.state} position={separadores.position} largura={larguraDaCapsula} altura={geo.altura} /> : null}
+            <View style={styles.linhaNoVidro} onLayout={(e) => setLinha(e.nativeEvent.layout.height)}>
+              {separadores ? <IconesDosSeparadores state={separadores.state} navigation={separadores.navigation} /> : null}
+            </View>
+          </View>
+        ) : (
+          // Medidos aqui: é esta altura que o resto da app usa (auditoria 1.3).
+          <View onLayout={(e) => definirAlturaDosSeparadores(e.nativeEvent.layout.height)}>
+            {separadores ? <IconesDosSeparadores state={separadores.state} navigation={separadores.navigation} /> : null}
+          </View>
+        )}
       </Animated.View>
       {/* O outro aparelho (1/11): a lingueta no canto do vidro com música aqui,
           o mini dele na linha da música sem nada aqui. */}
@@ -131,6 +189,12 @@ const styles = StyleSheet.create({
   // me" entre "Songs" e "Artists"): mais desfoque e um pouco mais de tinta. A
   // cor do que passa continua a ver-se; as letras não.
   tinta: { backgroundColor: 'rgba(6,6,8,0.74)' },
+  // O Liquid Glass (`lib/vidroDaBase.ts`).
+  capsulaDaMusica: {
+    position: 'absolute', left: MUSICA_NO_VIDRO.margem, right: MUSICA_NO_VIDRO.margem, height: MUSICA_NO_VIDRO.altura,
+  },
+  capsulaDosSeparadores: { marginHorizontal: VIDRO_DA_BASE.margem, justifyContent: 'center' },
+  linhaNoVidro: { paddingHorizontal: VIDRO_DA_BASE.folgaDaLinha },
   icones: {
     position: 'absolute',
     left: 0,

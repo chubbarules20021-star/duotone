@@ -49,6 +49,18 @@ check('LOGIN_REQUIRED sem pistas e bloqueio de bot',
   classificar({ statusPlayability: 'LOGIN_REQUIRED' }) === 'bloqueio-bot');
 check('LOGIN_REQUIRED com razao de idade e idade',
   classificar({ statusPlayability: 'LOGIN_REQUIRED', mensagem: 'Sign in to confirm your age' }) === 'restrito-idade');
+// 2/12: o IOS diz isto num vídeo com idade. Era "throttled", a faixa ia ao
+// embed (que também não a toca) e a fila parou 10 min com o ecrã bloqueado.
+check('LOGIN_REQUIRED com "inappropriate for some users" e idade',
+  classificar({ statusPlayability: 'LOGIN_REQUIRED', mensagem: 'This video may be inappropriate for some users.' }) === 'restrito-idade');
+check('LOGIN_REQUIRED com "not a bot" continua bloqueio (o "confirm" nao basta)',
+  classificar({ statusPlayability: 'LOGIN_REQUIRED', mensagem: "Sign in to confirm you're not a bot" }) === 'bloqueio-bot');
+check('so o texto "confirm you\'re not a bot" e bloqueio, nao idade',
+  classificar({ mensagem: "Sign in to confirm you're not a bot" }) === 'bloqueio-bot');
+check('o texto do HLS do relatorio de 2/12 e idade',
+  classificar({ mensagem: 'HLS: VISIONOS: Sign in to confirm your age | IOS: This video may be inappropriate for some users.' }) === 'restrito-idade');
+check('"inadequado" (PT) e idade',
+  classificar({ mensagem: 'Este vídeo pode ser inadequado para alguns utilizadores.' }) === 'restrito-idade');
 check('403 e bloqueio de bot', classificar({ http: 403 }) === 'bloqueio-bot');
 check('429 e bloqueio de bot', classificar({ http: 429 }) === 'bloqueio-bot');
 check('404 e indisponivel', classificar({ http: 404 }) === 'indisponivel');
@@ -90,8 +102,9 @@ check('indisponivel procura outra copia', recuperacao('indisponivel').alternativ
 check('embed bloqueado procura outra copia', recuperacao('embed-bloqueado').alternativa === true);
 check('bloqueio de bot vai ao embed', recuperacao('bloqueio-bot').embed === true);
 check('bloqueio de bot NAO salta', recuperacao('bloqueio-bot').saltar === false);
-check('idade salta e nao procura copia',
-  recuperacao('restrito-idade').saltar === true && recuperacao('restrito-idade').alternativa === false);
+check('idade procura outra copia (a idade e do video), sem embed',
+  recuperacao('restrito-idade').saltar === true && recuperacao('restrito-idade').alternativa === true
+  && recuperacao('restrito-idade').embed === false);
 check('sem formato vai ao embed', recuperacao('sem-formato').embed === true);
 
 console.log('\nsinal a partir do Error do resolver');
@@ -130,6 +143,11 @@ check('indisponivel ganha a bloqueio-bot',
   consolidar(['bloqueio-bot', 'indisponivel', 'cdn-recusou']) === 'indisponivel');
 check('idade ganha a indisponivel', consolidar(['indisponivel', 'restrito-idade']) === 'restrito-idade');
 check('bloqueio-bot ganha a cdn-recusou', consolidar(['cdn-recusou', 'bloqueio-bot']) === 'bloqueio-bot');
+// O leitor do iPhone junta o veredito do HLS ao da cascata antes de ir ao embed.
+check('cascata "bloqueio" + HLS "idade" -> salta, nao vai ao embed',
+  recuperacao(consolidar(['bloqueio-bot', 'restrito-idade'])).saltar === true);
+check('cascata "bloqueio" + HLS sem rede -> continua a ir ao embed',
+  recuperacao(consolidar(['bloqueio-bot', 'sem-rede'])).embed === true);
 check('so desconhecidos ficam desconhecidos', consolidar(['desconhecido', 'desconhecido']) === 'desconhecido');
 // A consequencia pratica: quatro 403 mandam a app ao embed, quatro
 // UNPLAYABLE mandam-na saltar. Sao caminhos opostos.

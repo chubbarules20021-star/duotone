@@ -1,3 +1,4 @@
+import { useDestinos } from '../navigation/destinos';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Image } from 'expo-image';
@@ -19,7 +20,8 @@ import {
 import { useDownloadsFixados } from '../lib/downloadsFixados';
 import { hapticNotification, hapticSelection } from '../lib/haptics';
 import { readLikedSongsCache } from '../lib/likedSongsCache';
-import { formatCacheSize, listarDescarregados, MAX_CACHE_BYTES, useAudioCache } from '../lib/youtubeCache';
+import { formatCacheSize, limiteDoAudioGuardado, listarDescarregados, useAudioCache } from '../lib/youtubeCache';
+import { rotuloDoLimite } from '../lib/limiteDoAudio';
 import { useAuth } from '../state/auth';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { usePlayer } from '../state/player';
@@ -41,15 +43,17 @@ interface Linha {
  *
  * Mostrava os FICHEIROS em disco -- incluindo cada música que só tinha tocado
  * -- e para um download não ser apagado era preciso fixá-lo com o cadeado. Agora
- * a lista são os downloads que alguém pediu (lib/downloadsExplicitos.ts): todos
- * ficam protegidos da limpeza, sem segundo passo. O que tocou e ficou em disco
- * é a cache, numa linha só, e sai sozinho acima do limite.
+ * a lista são os downloads que alguém pediu (lib/downloadsExplicitos.ts).
+ * Downloads e cache partilham o teto das Definições (300 MB de origem): os mais antigos saem
+ * automaticamente e deixam de aparecer como descarregados.
  *
  * Os títulos vêm da cópia guardada com o pedido, por isso a lista mostra-se sem
  * rede e mostra faixas que já saíram da biblioteca. Só os pedidos que vieram
  * dos fixados antigos (que guardavam só o id) vão buscar o título à biblioteca.
  */
 export function DownloadsScreen({ navigation }: Props) {
+  // Os vazios dizem para onde ir (25/11, item 14 do plano de melhorias).
+  const { irPara } = useDestinos();
   // O título encolhe ao rolar (3/10, lib/tituloQueEncolhe.ts).
   const cab = useCabecalhoQueEncolhe();
   const insets = useSafeAreaInsets();
@@ -106,7 +110,7 @@ export function DownloadsScreen({ navigation }: Props) {
     [gostadas, ficheiros, registo],
   );
 
-  const { linhas, bytesDosDownloads, emFalta, cache, protegidasAte, protegidas } = useMemo(() => {
+  const { linhas, bytesDosDownloads, emFalta, cache } = useMemo(() => {
     const linhas: Linha[] = pedidosPorOrdem(registo).map((id) => {
       const p = registo.pedidos[id];
       return {
@@ -125,16 +129,11 @@ export function DownloadsScreen({ navigation }: Props) {
       cacheBytes += bytes;
       cacheFaixas++;
     }
-    const m = registo.migracao;
-    const agora = Date.now();
-    const protegidas = m && agora < m.ate ? m.ids.filter((id) => ficheiros.has(id) && !(id in registo.pedidos)).length : 0;
     return {
       linhas,
       bytesDosDownloads,
       emFalta: linhas.filter((l) => l.situacao === 'em-falta'),
       cache: { bytes: cacheBytes, faixas: cacheFaixas },
-      protegidasAte: m?.ate ?? 0,
-      protegidas,
     };
   }, [registo, aDescarregar, ficheiros, daBiblioteca]);
 
@@ -204,16 +203,18 @@ export function DownloadsScreen({ navigation }: Props) {
     () => [...linhas.filter((l) => l.situacao === 'descarregada').map((l) => l.faixa), ...tambemAqui],
     [linhas, tambemAqui],
   );
+  /** O topo do leitor diz de onde vem (24/11); era só o símbolo. */
+  const origem = { tipo: 'prateleira' as const, nome: 'Downloads' };
   const tocar = (faixa: Track) => {
     const dentro = tocaveis.some((t) => t.sourceId === faixa.sourceId);
     if (!dentro && offline) return;
-    void tocarMusica(faixa, dentro ? tocaveis : [faixa], true);
+    void tocarMusica(faixa, dentro ? tocaveis : [faixa], true, undefined, origem);
   };
   const tocarTudo = (baralhar: boolean) => {
     if (!tocaveis.length) return;
     hapticSelection();
-    if (baralhar) void playShuffled(tocaveis);
-    else void playTrack(tocaveis[0], tocaveis, true);
+    if (baralhar) void playShuffled(tocaveis, false, origem);
+    else void playTrack(tocaveis[0], tocaveis, true, false, undefined, origem);
   };
 
   return (
@@ -224,6 +225,10 @@ export function DownloadsScreen({ navigation }: Props) {
             icon="arrow-down-circle-outline"
             title="Nothing saved yet"
             subtitle="Tap Download in a track's menu. It stays on this phone and plays without internet."
+            acoes={[
+              { rotulo: 'Open Liked Songs', aoTocar: () => irPara({ tipo: 'gostadas' }) },
+              { rotulo: 'Browse playlists', aoTocar: () => irPara({ tipo: 'playlists' }) },
+            ]}
           />
         ) : (
           <>
@@ -325,16 +330,11 @@ export function DownloadsScreen({ navigation }: Props) {
                   em vez de misteriosa. */}
               <Text style={styles.notaDoFundo}>
                 Cache: {formatCacheSize(cache.bytes)} from {cache.faixas} played {cache.faixas === 1 ? 'song' : 'songs'}.
-                {' '}Above {formatCacheSize(MAX_CACHE_BYTES)} in total, the oldest cached songs are removed
-                automatically. Downloads are never removed.
+                {/* O teto das Definições (11/11); a revisão da cache sobe quando ele muda. */}
+                {Number.isFinite(limiteDoAudioGuardado())
+                  ? ` Audio saved on this phone is limited to ${rotuloDoLimite(limiteDoAudioGuardado())} (Settings › Storage). Older cached songs and downloads are removed automatically. The song playing now is kept.`
+                  : ' There is no limit on audio saved on this phone (Settings › Storage). Songs stay until you remove them.'}
               </Text>
-              {protegidas > 0 ? (
-                <Text style={styles.notaDoFundo}>
-                  {protegidas} {protegidas === 1 ? 'song you already had stays protected' : 'songs you already had stay protected'}
-                  {' '}until {new Date(protegidasAte).toLocaleDateString()}. To keep one, tap Download in its
-                  menu — it uses no data.
-                </Text>
-              ) : null}
             </View>
 
             <Pressable onPress={limparTudo} style={({ pressed }) => [styles.limpar, pressed && { opacity: 0.7 }]}>

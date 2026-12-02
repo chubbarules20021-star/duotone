@@ -36,6 +36,18 @@ public class DuotoneDiagnosticoModule: Module {
       }
     }
 
+    /**
+     * Os fotogramas da thread principal durante uma transição (30/11,
+     * DuotoneMedidorDeFotogramas.swift): a abertura do leitor mede-se com isto.
+     */
+    Function("medirFotogramas") { (ms: Double) in
+      DuotoneMedidorDeFotogramas.shared.comecar(ms: ms)
+    }
+
+    Function("lerFotogramas") { () -> [String: Any] in
+      return DuotoneMedidorDeFotogramas.shared.ler()
+    }
+
     /** Os resumos guardados, em JSON, e apaga-os. */
     Function("lerEApagar") { () -> String in
       return DuotoneRecolhaDeDiagnosticos.shared.lerEApagar()

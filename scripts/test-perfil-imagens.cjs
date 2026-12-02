@@ -123,6 +123,10 @@ const { MenuFlutuante } = load('src/components/MenuFlutuante.tsx', {
   '../hooks/useCoracaoAoCarregar': { useCoracaoAoCarregar: () => ({ mostrada: false, pulso: 0, onPressIn() {}, onPress() {}, onPressOut() {} }) },
   '../lib/posicaoDoMenu': load('src/lib/posicaoDoMenu.ts'),
   '../state/theme': { useTheme: (seletor) => seletor({ theme: { color: '#fff' } }) },
+  // Segurar e levantar (25/11): aqui ninguém segurou nada, por isso não há cópia.
+  './DesfocadoQueEntra': { DesfocadoQueEntra: 'DesfocadoQueEntra' },
+  '../state/previaDoMenu': { levarPrevia: () => null },
+  '../state/fluidez': { pedirFluidez() {} },
 });
 const open = { visivel: true, ancora: { x: 20, y: 180, width: 300, height: 100 },
   accoes: [{ label: 'Choose a photo', icon: 'images-outline', onPress() {} }], aoFechar() {} };
@@ -204,6 +208,7 @@ const { ProfileEditor } = load('src/components/ProfileEditor.tsx', {
   './ArtworkCollage': {}, './MenuFlutuante': { MenuFlutuante },
   '../state/social': {}, '../state/theme': { useTheme: fn => fn({ theme: { color: '#fff' } }) },
   './socialUI': { SocialModal: 'SocialModal', socialStyles: {} },
+  './SocialPc': { DialogoDoSocial: 'DialogoDoSocial', BotoesDoDialogo: 'BotoesDoDialogo' },
   './socialTokens': { colors: {}, radii: {} },
 });
 const profile = { profile: { id: 'me', name: 'João', username: 'joao' } };

@@ -6,6 +6,8 @@ const {
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { criarSaude } = require('./saude.cjs');
+const contaDoSpotify = require('./contaDoSpotify.cjs');
+const sessaoDeMediaJs = require('./sessaoDeMedia.cjs');
 
 // Os crashes nativos ficam no disco (Crashpad) e não vão para servidor
 // nenhum: `electron/saude.cjs` só conta os novos, e o renderer manda a
@@ -96,6 +98,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const atualizacao = require('./atualizacao.cjs');
+const exportacao = require('./exportacao.cjs');
 const atalhos = require('./atalhos.cjs');
 const mini = require('./miniLeitor.cjs');
 const { linhasDoMenuDoTexto } = require('./menuDoTexto.cjs');
@@ -208,61 +211,13 @@ ipcMain.on('notification:message', (event, message) => {
 let localServers = [];
 const SERVER_PORT = 18081;
 
-function resolverFicheiroLocal(reqUrl, webRoot) {
-  let urlPath;
-  try {
-    urlPath = decodeURIComponent((reqUrl || '/').split('?')[0]);
-  } catch {
-    return { status: 400 };
-  }
-  const safeUrlPath = (urlPath === '/' ? '/index.html' : urlPath).replace(/^[/\\]+/, '');
-  const filePath = path.resolve(webRoot, safeUrlPath);
-  const relative = path.relative(webRoot, filePath);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return { status: 403 };
-  return { status: 200, filePath };
-}
+// O que cada pedido recebe (ficheiro, tipo, ETag e cache) vive em
+// electron/servidorLocal.cjs; aqui ficam as portas.
+const { resolverFicheiroLocal, servirFicheiros } = require('./servidorLocal.cjs');
 
 function startLocalServer() {
   const webRoot = path.resolve(__dirname, '..', 'dist-web');
-  const servir = (req, res) => {
-    const resolved = resolverFicheiroLocal(req.url, webRoot);
-    if (resolved.status !== 200) {
-      res.statusCode = resolved.status;
-      res.end(resolved.status === 400 ? 'Bad Request' : 'Forbidden');
-      return;
-    }
-    const filePath = resolved.filePath;
-    
-    fs.readFile(filePath, (err, data) => {
-      if (err) {
-        fs.readFile(path.resolve(webRoot, 'index.html'), (err2, data2) => {
-          if (err2) {
-            res.statusCode = 404;
-            res.end('Not Found');
-          } else {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(data2);
-          }
-        });
-      } else {
-        const ext = path.extname(filePath).toLowerCase();
-        let contentType = 'application/octet-stream';
-        if (ext === '.html') contentType = 'text/html; charset=utf-8';
-        else if (ext === '.js') contentType = 'application/javascript; charset=utf-8';
-        else if (ext === '.css') contentType = 'text/css; charset=utf-8';
-        else if (ext === '.json') contentType = 'application/json; charset=utf-8';
-        else if (ext === '.png') contentType = 'image/png';
-        else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
-        else if (ext === '.gif') contentType = 'image/gif';
-        else if (ext === '.webp') contentType = 'image/webp';
-        else if (ext === '.svg') contentType = 'image/svg+xml; charset=utf-8';
-        else if (ext === '.ico') contentType = 'image/x-icon';
-        
-        res.writeHead(200, { 'Content-Type': contentType });
-        res.end(data);
-      }
-    });
-  };
+  const servir = servirFicheiros(webRoot);
 
   // Duas escutas de loopback, nao uma. O bind era so em 127.0.0.1 mas a janela
   // carrega `localhost` -- e em Windows o localhost resolve muitas vezes para
@@ -590,7 +545,8 @@ function sendWindowState(win) {
 // Atalhos globais (electron/atalhos.cjs). NENHUM vem posto: cada um cria-se nas
 // Definições. Este processo é o dono -- guarda em atalhos.json, regista, e da
 // página só aceita o id da ação e a tecla, validados do lado de cá. As teclas
-// multimédia ficam onde estavam (registadas no arranque, à parte).
+// multimédia não passam por aqui: chegam pela sessão de média do Windows
+// (electron/sessaoDeMedia.cjs, issue #10).
 // ---------------------------------------------------------------------------
 const ficheiroDosAtalhos = () => path.join(app.getPath('userData'), 'atalhos.json');
 function lerFicheiroDosAtalhos() {
@@ -945,6 +901,9 @@ ipcMain.on('mini:modo-limpo', (event, ligado) => {
 // A barra de tarefas (10/10, electron/barraDeTarefas.cjs): anterior, tocar e
 // seguinte na miniatura da janela, e a lista de saltos do ícone.
 let estadoDaBarra = { aTocar: false, temFaixa: false };
+// Desde quando nada toca (null a tocar): a atualização só se instala sozinha
+// passados dez minutos parada (`instalarProntaSePuder`).
+let paradaDesde = Date.now();
 // Aberta pela lista de saltos: a página tira-a quando estiver pronta (com conta).
 let acaoDaBarraPendente = barra.acaoDosArgumentos(process.argv);
 const iconesDaBarra = new Map();
@@ -977,6 +936,8 @@ ipcMain.on('barra:estado', (event, estado) => {
   if (!daJanelaPrincipal(event)) return;
   const e = barra.estadoValido(estado);
   if (!e || (e.aTocar === estadoDaBarra.aTocar && e.temFaixa === estadoDaBarra.temFaixa)) return;
+  if (e.aTocar) paradaDesde = null;
+  else if (paradaDesde === null) paradaDesde = Date.now();
   estadoDaBarra = e;
   porBotoesNaMiniatura();
 });
@@ -1060,6 +1021,11 @@ function createWindow() {
   });
 
   win.once('ready-to-show', () => {
+    // Reaberta pelo instalador de uma atualização feita sozinha (11/11): volta
+    // como estava, sem se pôr à frente de ninguém.
+    const reaberta = lerMarcaDeReabrir();
+    if (reaberta === 'escondida') return;
+    if (reaberta === 'minimizada') { win.minimize(); return; }
     if (!process.argv.includes('--duotone-auto-start') || startupMode() === 'window') win.show();
   });
   // O Windows esquece os botões da miniatura quando a janela se esconde.
@@ -1122,6 +1088,9 @@ function createWindow() {
 
   if (isDev) win.loadURL(process.env.DUOTONE_DEV_URL || 'http://localhost:8081');
   else win.loadURL(`http://localhost:${SERVER_PORT}/index.html`);
+  // Um frame do YouTube novo (o arranque, o leitor que prepara a seguinte)
+  // recebe já a sessão da música que toca (electron/sessaoDeMedia.cjs).
+  win.webContents.on('did-frame-finish-load', (_e, principal) => { if (!principal) void aplicarSessaoDeMedia(win); });
   mainWindow = win;
 }
 
@@ -1494,7 +1463,58 @@ const CAMINHOS_DO_CATALOGO = [
   /^\/album\/\d{1,20}$/,
   // Os artistas em alta, para o questionario da primeira vez (26/9).
   /^\/chart\/0\/artists\?limit=\d{1,3}$/,
+  // Uma playlist publica, para a importacao por link (5/11,
+  // src/api/playlistPorLink.ts): o cabecalho e as paginas seguintes.
+  /^\/playlist\/\d{1,20}$/,
+  /^\/playlist\/\d{1,20}\/tracks\?index=\d{1,5}&limit=\d{1,3}$/,
 ];
+
+/**
+ * A pagina publica de uma playlist do Apple Music (5/11), para a importacao
+ * por link (src/lib/linkDePlaylist.ts). Do renderer vem o link da partilha, que
+ * tem de ser EXACTAMENTE uma playlist em music.apple.com: nunca um proxy.
+ */
+const LINK_DA_APPLE = /^https:\/\/music\.apple\.com\/[a-z]{2}\/playlist\/[^\s/?#]{1,200}\/pl\.[A-Za-z0-9.-]{5,80}$/i;
+ipcMain.handle('apple:playlist', async (event, url) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  if (typeof url !== 'string' || !LINK_DA_APPLE.test(url)) throw new Error('Playlist invalida.');
+  const controlador = new AbortController();
+  const relogio = setTimeout(() => controlador.abort(), 15000);
+  try {
+    const resposta = await net.fetch(url, {
+      signal: controlador.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36' },
+    });
+    if (!resposta.ok || new URL(resposta.url).hostname !== 'music.apple.com') return null;
+    return await resposta.text();
+  } finally {
+    clearTimeout(relogio);
+  }
+});
+
+/**
+ * O link curto da partilha do Deezer (`link.deezer.com/s/...`, 5/11): segue os
+ * redirecionamentos e devolve o endereco final mais o principio da pagina,
+ * onde o renderer procura o id da playlist. So estes dois anfitrioes.
+ */
+const LINK_CURTO_DO_DEEZER = /^https:\/\/(?:link\.deezer\.com\/s\/[A-Za-z0-9]{4,40}|deezer\.page\.link\/[A-Za-z0-9]{4,40})$/;
+ipcMain.handle('deezer:link', async (event, url) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  if (typeof url !== 'string' || !LINK_CURTO_DO_DEEZER.test(url)) throw new Error('Link invalido.');
+  const controlador = new AbortController();
+  const relogio = setTimeout(() => controlador.abort(), 10000);
+  try {
+    const resposta = await net.fetch(url, {
+      signal: controlador.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36' },
+    });
+    if (!/(^|\.)deezer\.(com|page\.link)$/.test(new URL(resposta.url).hostname)) return null;
+    const corpo = resposta.ok ? await resposta.text() : '';
+    return `${resposta.url} ${corpo.slice(0, 200000)}`;
+  } finally {
+    clearTimeout(relogio);
+  }
+});
 
 /**
  * A pagina de embed de uma playlist PUBLICA do Spotify (26/9), para a
@@ -1502,6 +1522,58 @@ const CAMINHOS_DO_CATALOGO = [
  * e o Spotify nao manda `Access-Control-Allow-Origin`. Do renderer vem so o id
  * da playlist (22 caracteres), e o endereco e fixo deste lado: nunca um proxy.
  */
+/**
+ * A conta do Spotify pelo leitor web (10/11, `electron/contaDoSpotify.cjs`):
+ * entrar numa janela do Spotify e ler a biblioteca, sem o teto de cinco contas
+ * da app em modo de desenvolvimento. O `sp_dc` e o token ficam deste lado; a
+ * janela da app so recebe as respostas das consultas.
+ */
+/**
+ * A sessão de média da música que toca, para os controlos do Windows (issue
+ * #10, electron/sessaoDeMedia.cjs): vai para DENTRO dos frames do YouTube,
+ * que é de onde o Windows a lê. A página manda-a a cada música, pausa e salto.
+ */
+let sessaoDeMedia = null;
+async function aplicarSessaoDeMedia(win) {
+  if (!sessaoDeMedia || !win || win.isDestroyed()) return;
+  let origem = null;
+  try { origem = new URL(win.webContents.getURL()).origin; } catch {}
+  if (!origem || origem === 'null') return;
+  const script = sessaoDeMediaJs.scriptDaSessao(sessaoDeMedia, origem);
+  for (const frame of framesDoYouTube(win.webContents.mainFrame)) {
+    try { await frame.executeJavaScript(script); } catch {}
+  }
+}
+ipcMain.handle('media:sessao', async (event, pedido) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  const sessao = sessaoDeMediaJs.validarSessao(pedido);
+  if (!sessao) return false;
+  sessaoDeMedia = sessao;
+  await aplicarSessaoDeMedia(mainWindow);
+  return true;
+});
+
+ipcMain.handle('spotify:conta:ligada', async (event) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  return contaDoSpotify.ligada();
+});
+ipcMain.handle('spotify:conta:entrar', async (event) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  return contaDoSpotify.entrar(mainWindow);
+});
+ipcMain.handle('spotify:conta:sair', async (event) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  await contaDoSpotify.sair();
+});
+ipcMain.handle('spotify:conta:consultar', async (event, nome, variaveis) => {
+  if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
+  if (typeof nome !== 'string' || !variaveis || typeof variaveis !== 'object' || Array.isArray(variaveis)
+    || JSON.stringify(variaveis).length > 4000) {
+    return { ok: false, falha: 'recusado' };
+  }
+  return contaDoSpotify.consultar(nome, variaveis);
+});
+
 ipcMain.handle('spotify:embed', async (event, id) => {
   if (!daJanelaPrincipal(event)) throw new Error('Pedido invalido.');
   if (typeof id !== 'string' || !/^[A-Za-z0-9]{22}$/.test(id)) throw new Error('Playlist invalida.');
@@ -1660,6 +1732,10 @@ ipcMain.handle('atualizacao:instalar', async (event) => {
         fetch: (url, opcoes) => net.fetch(url, opcoes), url: alvo.url, destino: instalador, tamanho: alvo.tamanho, fs,
         aoProgresso: (progresso) => { if (!remetente.isDestroyed()) remetente.send('atualizacao:progresso', progresso); },
       });
+      // Antes de qualquer instalador, a exportação (a versão ponte).
+      if (!(await exportarParaACascaNova()).ok) {
+        return { ok: false, erro: 'Could not prepare the update. Try again in a moment.' };
+      }
       await atualizacao.lancarInstalador({ spawn, instalador });
       // Fechar a SÉRIO: sem o `isQuitting` o X só escondia para o tabuleiro, e o
       // instalador encontrava a app aberta.
@@ -1703,6 +1779,41 @@ function apagarInstaladores(manter) {
   } catch {}
 }
 
+/**
+ * A versão ponte (22/11, `electron/exportacao.cjs`): o que a casca em Tauri lê no
+ * 1.º arranque (a sessão, as preferências e os JSON da pasta de dados). Só a app
+ * instalada: uma corrida de desenvolvimento tem outra origem e outro armazenamento.
+ */
+let ultimaExportacao = null;
+let exportadaEm = 0;
+let exportacaoEmCurso = null;
+function exportarParaACascaNova() {
+  if (!app.isPackaged) return Promise.resolve({ ok: true, escrita: false });
+  if (exportacaoEmCurso) return exportacaoEmCurso;
+  exportacaoEmCurso = exportacao.exportar({
+    webContents: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
+    eDaApp: origemDaApp,
+    pastaDeDados: app.getPath('userData'),
+    versaoDaApp: app.getVersion(),
+    fs, path, crypto: require('node:crypto'),
+    ultima: ultimaExportacao,
+  }).then((r) => {
+    if (r.ok) { ultimaExportacao = r.assinatura; exportadaEm = Date.now(); }
+    else console.warn('[exportacao] não foi possível gravar:', r.erro);
+    return r;
+  }).finally(() => { exportacaoEmCurso = null; });
+  return exportacaoEmCurso;
+}
+/** Com a página pronta (20 s depois de abrir) e de 15 em 15 min; só reescreve quando muda. */
+let vigiaDaExportacao = null;
+function vigiarExportacao() {
+  if (vigiaDaExportacao || !app.isPackaged || process.platform !== 'win32') return;
+  const vez = () => { void exportarParaACascaNova(); };
+  setTimeout(vez, 20_000).unref?.();
+  vigiaDaExportacao = setInterval(vez, 15 * 60_000);
+  vigiaDaExportacao.unref?.();
+}
+
 /** Na abertura: devolve true quando o instalador arrancou e a app vai fechar. */
 async function instalarPendenteAoAbrir() {
   if (!app.isPackaged || process.platform !== 'win32') return false;
@@ -1720,6 +1831,9 @@ async function instalarPendenteAoAbrir() {
       return false;
     }
     if (decisao !== 'instalar') return false;
+    // Sem uma exportação boa (a versão ponte) não se instala: a app abre, exporta,
+    // e a versão nova instala-se depois em segundo plano (`instalarProntaSePuder`).
+    if (!exportacao.lerExportacao({ fs, path, pastaDeDados: app.getPath('userData') })) return false;
     // A tentativa conta ANTES de correr: se o instalador falhar e a app voltar
     // a abrir na mesma versão, é esta contagem que a deixa desistir.
     gravarPendente({ ...pendente, tentativas: (Number(pendente.tentativas) || 0) + 1 });
@@ -1731,6 +1845,74 @@ async function instalarPendenteAoAbrir() {
     console.warn('[atualizacao] não foi possível instalar ao abrir', erro);
     return false;
   }
+}
+
+/**
+ * Instalar sem esperar por uma abertura de raiz (11/11). A app vive no
+ * tabuleiro e o PC suspende em vez de desligar: a versão descarregada ficava
+ * dias à espera. A regra (nada a tocar há dez minutos, e a janela escondida
+ * ou o PC sem uso) está em `podeInstalarJa`. A janela volta como estava,
+ * por uma marca que o arranque lê (`comoReabrir`).
+ */
+const ficheiroDeReabrir = () => path.join(pastaDaAtualizacao(), 'reabrir.json');
+function lerMarcaDeReabrir() {
+  let marca = null;
+  try { marca = JSON.parse(fs.readFileSync(ficheiroDeReabrir(), 'utf8')); } catch { return null; }
+  try { fs.rmSync(ficheiroDeReabrir(), { force: true }); } catch { /* lê-se uma vez; a idade trava o resto */ }
+  return atualizacao.comoReabrir(marca, Date.now());
+}
+// A janela ('escondida' | 'minimizada' | 'visivel') vem do `estadoDaJanela` das medidas.
+let aInstalarJa = false;
+/** 'instalou' (a app vai fechar), 'espera' (há versão pronta, ainda não é altura) ou 'nada'. */
+async function instalarProntaSePuder() {
+  if (!app.isPackaged || process.platform !== 'win32' || isQuitting || aInstalarJa) return 'nada';
+  const pendente = lerPendente();
+  const tamanho = pendente && pendente.caminho ? tamanhoDe(pendente.caminho) : -1;
+  if (atualizacao.decidirAoAbrir(pendente, app.getVersion(), tamanho) !== 'instalar') return 'nada';
+  let semUsoHaS = 0;
+  try { semUsoHaS = powerMonitor.getSystemIdleTime(); } catch { /* sem a medida, só com a janela escondida */ }
+  const janela = estadoDaJanela();
+  if (!atualizacao.podeInstalarJa({
+    porUtilizador: atualizacao.instalacaoPorUtilizador(process.execPath, process.env.LOCALAPPDATA),
+    aTocar: estadoDaBarra.aTocar,
+    paradaHaMs: paradaDesde === null ? 0 : Date.now() - paradaDesde,
+    janela,
+    semUsoHaS,
+  })) return 'espera';
+  aInstalarJa = true;
+  // Antes de qualquer instalador, a exportação (a versão ponte). Sem ela, espera-se.
+  if (!(await exportarParaACascaNova()).ok) {
+    aInstalarJa = false;
+    return 'espera';
+  }
+  try {
+    // Conta como uma tentativa, como ao abrir: duas falhas e desiste-se dela.
+    gravarPendente({ ...pendente, tentativas: (Number(pendente.tentativas) || 0) + 1 });
+    fs.writeFileSync(ficheiroDeReabrir(), JSON.stringify({ janela, em: Date.now() }));
+    await atualizacao.lancarInstalador({ spawn, instalador: pendente.caminho });
+    isQuitting = true;
+    app.quit();
+    return 'instalou';
+  } catch (erro) {
+    console.warn('[atualizacao] não foi possível instalar em segundo plano', erro);
+    try { fs.rmSync(ficheiroDeReabrir(), { force: true }); } catch { /* não chegou a existir */ }
+    aInstalarJa = false;
+    return 'nada';
+  }
+}
+// Com uma versão pronta, de dez em dez minutos vê se já é altura (as regras
+// também contam dez minutos: instala entre 10 e 20 minutos depois de parar).
+// Só lê memória e o tempo sem uso do Windows: nenhum pedido à rede, nem ao Supabase.
+let vigiaDaInstalacao = null;
+function vigiarInstalacao() {
+  if (vigiaDaInstalacao || !app.isPackaged || process.platform !== 'win32') return;
+  vigiaDaInstalacao = setTimeout(() => {
+    void instalarProntaSePuder().then((r) => {
+      vigiaDaInstalacao = null;
+      if (r === 'espera' && !isQuitting) vigiarInstalacao();
+    });
+  }, 10 * 60_000);
+  vigiaDaInstalacao.unref?.();
 }
 
 let procuraEmCurso = null;
@@ -1766,7 +1948,9 @@ function procurarAtualizacao() {
       const pendente = lerPendente();
       const instalador = path.join(pastaDaAtualizacao(), `Duotone-Setup-${alvo.versao}.exe`);
       if (!atualizacao.precisaDeDescarregar(alvo, pendente, tamanhoDe(instalador))) {
-        return { estado: pendente && pendente.desistiu && pendente.versao === alvo.versao ? 'desistiu' : 'pronta', versao: alvo.versao };
+        const desistiu = !!(pendente && pendente.desistiu && pendente.versao === alvo.versao);
+        if (!desistiu) vigiarInstalacao();
+        return { estado: desistiu ? 'desistiu' : 'pronta', versao: alvo.versao };
       }
       fs.mkdirSync(pastaDaAtualizacao(), { recursive: true });
       estadoDaDescarga = { versao: alvo.versao, fracao: 0 };
@@ -1777,6 +1961,7 @@ function procurarAtualizacao() {
       });
       apagarInstaladores(instalador);
       gravarPendente({ versao: alvo.versao, caminho: instalador, tamanho: alvo.tamanho, tentativas: 0 });
+      vigiarInstalacao();
       return { estado: 'pronta', versao: alvo.versao };
     } catch (erro) {
       console.warn('[atualizacao] procura em segundo plano falhou', erro);
@@ -1827,9 +2012,20 @@ ipcMain.on('context-menu', (event, items) => {
   }))).popup({ window: BrowserWindow.fromWebContents(event.sender) });
 });
 
+// Ao sair, uma última exportação (a versão ponte), com 2,5 s no máximo. Só uma vez,
+// e não quando acabou de se fazer (antes de um instalador, por exemplo).
+let exportouAoSair = false;
+app.on('before-quit', (evento) => {
+  if (exportouAoSair || !app.isPackaged || !mainWindow || mainWindow.isDestroyed() || Date.now() - exportadaEm < 60_000) return;
+  exportouAoSair = true;
+  evento.preventDefault();
+  void Promise.race([exportarParaACascaNova(), new Promise((r) => setTimeout(r, 2500))]).finally(() => app.quit());
+});
+
 app.on('before-quit', () => {
   isQuitting = true;
   procuraAutomatica?.parar();
+  if (vigiaDaInstalacao) { clearTimeout(vigiaDaInstalacao); vigiaDaInstalacao = null; }
   powerMonitor.removeListener?.('resume', retomarProcuraDeAtualizacoes);
   app.removeListener?.('browser-window-focus', aoFocarParaAtualizar);
   // Fecha o socket do Discord a sair. Sem isto, a ultima faixa ficava colada
@@ -1877,25 +2073,19 @@ app.whenReady().then(async () => {
   }
   configurarCaptura(session.defaultSession);
   imagensSemReferer(session.defaultSession);
+  contaDoSpotify.configurar();
 
   createWindow();
   createTray();
   porListaDeSaltos();
+  vigiarExportacao();
   if (veioDoDiscord(process.argv)) void prepararDiscord(DISCORD_APP_ID);
 
-  try {
-    globalShortcut.register('MediaPlayPause', () => {
-      if (mainWindow) mainWindow.webContents.send('media:play-pause');
-    });
-    globalShortcut.register('MediaNextTrack', () => {
-      if (mainWindow) mainWindow.webContents.send('media:next');
-    });
-    globalShortcut.register('MediaPreviousTrack', () => {
-      if (mainWindow) mainWindow.webContents.send('media:prev');
-    });
-  } catch (e) {
-    console.error('Could not register global shortcuts:', e);
-  }
+  // As teclas de média NÃO se registam aqui (issue #10, 11/11): pedi-las ao
+  // globalShortcut desliga o tratamento interno do Chromium, e com ele a
+  // Duotone some dos controlos do Windows (o Win+A, o ecrã bloqueado, os
+  // auscultadores). O Windows entrega-as pela sessão de média, que a página e
+  // o frame do YouTube já definem (electron/sessaoDeMedia.cjs).
   // Os que a pessoa criou nas Definições (nenhum por omissão).
   registarAtalhos();
 

@@ -16,6 +16,8 @@ let library=[],discovered=[],page=[],songRadio=[],flowCalls=0,radioMemo=null;con
 const {fetchRadioTracks}=load('src/api/radio.ts',{
   '../state/connectivity':{useConnectivity:{getState:()=>({offline:false})}},
   '../state/recommendationFeedback':{feedbackReady:async()=>{},filterSuggestions:ts=>ts},
+  // "Allow explicit content" (1/12): ligada, o filtro deixa tudo passar.
+  '../state/versoesClean':{filtroDeExplicitas:async()=>ts=>ts},
   './library':{getLibrary:async()=>library},'../lib/cacheDaBiblioteca':{lerFaixas:fn=>fn()},
   './plays':{getFlowMix:async()=>{flowCalls++;return [t('bruno','Unrelated','Bruno Mars')];}},
   './albunsDoArtista':{paginaDoArtista:async()=>({musicas:page})},

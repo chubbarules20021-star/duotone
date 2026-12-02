@@ -1,5 +1,7 @@
+import { useSaidaDaBarra } from './saidaDaBarra.web';
+import { sairComFantasma } from './fantasma.web';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { useComandarOutro } from '../lib/comandarOutro';
@@ -9,7 +11,7 @@ import { continuarAqui, usePosicaoDoOutro } from '../lib/sessionSync';
 import { abrirOutroAparelho, fecharOutroAparelho, useOutroAparelho } from '../state/outroAparelho';
 import { useTheme } from '../state/theme';
 import { styles } from './estilos.web';
-import { COR, ESP, ESTADO, FONT, RAIO, TIPO } from './tokens.web';
+import { COR, ESP, ESTADO, flutuante, FONT, RAIO, RAIO_FLUTUANTE, TIPO } from './tokens.web';
 import { Artwork } from './ui.web';
 
 const { createPortal } = require('react-dom') as { createPortal: (filho: React.ReactNode, onde: Element) => React.ReactElement };
@@ -113,8 +115,8 @@ export function BotaoDoOutroAparelho() {
     <>
       <P nativeID={ID_DO_BOTAO} accessibilityRole="button" accessibilityLabel={`Playing on ${nome}`} accessibilityState={{ expanded: aberto }}
         onPress={() => (aberto ? fecharOutroAparelho() : abrirOutroAparelho())}
-        style={({ hovered }: any) => [{ height: 32, borderRadius: RAIO.cartao, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 8, cursor: 'pointer' },
-          (hovered || aberto) && { backgroundColor: ESTADO.hover }]}>
+        // Sem fundo no hover nem aberto (8/11), como os botões de ícone ao lado.
+        style={{ height: 32, borderRadius: RAIO.cartao, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 8, cursor: 'pointer' }}>
         <View>
           <IconeDosAparelhos cor={COR.texto} />
           <View style={{ position: 'absolute', left: 13, top: -2, borderRadius: RAIO.pilula, borderWidth: 2, borderColor: '#0A0A0D' }}>
@@ -134,6 +136,9 @@ function CartaoDoOutroAparelho({ sessao }: { sessao: RemoteSession }) {
   const posicao = usePosicaoDoOutro(sessao);
   const { comandar, aMandar, aviso } = useComandarOutro(sessao);
   const [lugar, setLugar] = useState<{ right: number; bottom: number } | null>(null);
+  // Fechado (um clique fora, o Esc), deixa uma cópia a desvanecer (22/11, fantasma.web.ts).
+  const cartao = useRef<any>(null);
+  useLayoutEffect(() => () => sairComFantasma(cartao.current), []);
   useEffect(() => {
     const botao = document.getElementById(ID_DO_BOTAO);
     if (botao) {
@@ -152,9 +157,8 @@ function CartaoDoOutroAparelho({ sessao }: { sessao: RemoteSession }) {
     <View style={{ position: 'fixed', inset: 0, zIndex: 320 } as any}>
       {/* Um clique fora fecha. */}
       <P accessibilityLabel="Close" onPress={fecharOutroAparelho} style={{ position: 'absolute', inset: 0, cursor: 'default' } as any} />
-      <View accessibilityRole={'dialog' as any} accessibilityLabel={`Playing on ${nome}`}
-        style={{ position: 'absolute', right: lugar.right, bottom: lugar.bottom, width: 360, borderRadius: 12, backgroundColor: '#15151B',
-          borderWidth: 1, borderColor: COR.linha, boxShadow: '0 26px 60px rgba(0,0,0,.65)', overflow: 'hidden',
+      <View ref={cartao} accessibilityRole={'dialog' as any} accessibilityLabel={`Playing on ${nome}`}
+        style={{ position: 'absolute', right: lugar.right, bottom: lugar.bottom, width: 360, ...flutuante(RAIO_FLUTUANTE.menu), overflow: 'hidden',
           animationName: 'dt-linha', animationDuration: '260ms', animationTimingFunction: 'var(--dt-curva)' } as any}>
         <Text style={[TIPO.seccao, { color: COR.texto, paddingHorizontal: ESP.lg, paddingTop: 14, paddingBottom: ESP.sm }]}>Playing on {nome}</Text>
         <View style={{ marginHorizontal: 10, marginBottom: 10, borderRadius: RAIO.cartao, padding: ESP.md, borderWidth: 1, borderColor: COR.linha, backgroundColor: 'rgba(233,234,238,0.03)' }}>
@@ -199,7 +203,9 @@ export function BarraDoOutroAparelho() {
   const cor = useTheme((s) => s.theme.color);
   const posicao = usePosicaoDoOutro(oferta);
   const { comandar, aMandar } = useComandarOutro(oferta);
-  if (!oferta) return null;
+  // Entra e sai como a barra do leitor (22/11): a abrir o lugar e a fechá-lo.
+  const { ref, espaco } = useSaidaDaBarra(oferta);
+  if (!oferta) return <>{espaco}</>;
   const duracao = (oferta.track.durationSeconds ?? 0) * 1000;
   const fracao = duracao > 0 ? Math.min(1, posicao / duracao) : 0;
   const ouve = estaAcordado(oferta);
@@ -210,6 +216,7 @@ export function BarraDoOutroAparelho() {
     </P>
   );
   return (
+    <div data-dt="entrada-da-barra" ref={ref}><div>
     <View style={styles.player}>
       <View style={styles.playerTrack}>
         <View style={[styles.playerTrackLink, { cursor: 'default' } as any]}>
@@ -243,6 +250,7 @@ export function BarraDoOutroAparelho() {
         <BotaoDoOutroAparelho />
       </View>
     </View>
+    </div></div>
   );
 }
 

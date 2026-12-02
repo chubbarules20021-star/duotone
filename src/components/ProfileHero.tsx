@@ -1,4 +1,6 @@
 import React,{useEffect,useState} from 'react';
+import { SeloDoPerfil } from './SeloDoPerfil';
+import { seloDoPerfil } from '../lib/seloDoPerfil';
 import {Animated,Platform,Pressable,StyleSheet,Text,useWindowDimensions,View} from 'react-native';
 import {Image} from 'expo-image';
 import {profileImageCacheKey} from '../lib/profileMedia';
@@ -93,10 +95,14 @@ function CorDaCapaDoPerfil({cover,alturaDaCapa}:{cover:string|null;alturaDaCapa:
     style={{position:'absolute',left:0,right:0,top:0,height:alturaDaCapa+EXTENSAO_DO_AMBIENTE}}/>;
 }
 
+/** O lado de um botão de vidro e o espaço entre eles: a barra do nome do iPhone (`CimaDoPerfil`) reserva-lhes o lugar. */
+export const BOTAO_DE_VIDRO=44;
+export const ESPACO_ENTRE_BOTOES=10;
+
 /** Um botão redondo de vidro (as conversas, as definições, voltar). */
 export function BotaoDeVidro({label,icon,onPress,badge=0}:{label:string;icon:keyof typeof Ionicons.glyphMap;onPress:()=>void;badge?:number}) {
   return <Pressable accessibilityRole="button" accessibilityLabel={badge?`${label}, ${badge} unread`:label} onPress={onPress} hitSlop={6}
-    style={({pressed,hovered,focused}:any)=>({width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center',
+    style={({pressed,hovered,focused}:any)=>({width:BOTAO_DE_VIDRO,height:BOTAO_DE_VIDRO,borderRadius:BOTAO_DE_VIDRO/2,alignItems:'center',justifyContent:'center',
       backgroundColor:pressed||hovered||focused?colors.surfacePressed:'rgba(6,6,8,0.5)',borderWidth:StyleSheet.hairlineWidth,borderColor:'rgba(255,255,255,0.16)'})}>
     <Ionicons name={icon} size={19} color={colors.text}/>
     {badge>0&&<View style={{position:'absolute',right:-3,top:-3,minWidth:18,height:18,borderRadius:9,paddingHorizontal:4,backgroundColor:colors.danger,justifyContent:'center',borderWidth:2,borderColor:colors.bg}}>
@@ -163,10 +169,13 @@ export function ProfileHero({profile,own,cover,unread,status,recorte,botoesFora,
 
   // Sem capa não há onde assentar: a identidade fica logo por baixo dos botões.
   const sobreposicao=cover?Math.round(alturaDaCapa*SOBREPOSICAO_DA_CAPA):0;
+  // E a caixa da capa encolhe aos botões (28/11, E11 da análise do iPhone): sem capa
+  // ficava um retângulo preto de ~300 pt por cima do avatar.
+  const alturaDaCaixa=cover?alturaDaCapa:(web?16:safe.top+8)+BOTAO_DE_VIDRO+16;
   return <View onLayout={web?(e=>setLargura(e.nativeEvent.layout.width)):undefined} style={{backgroundColor:colors.bg}}>
     {/* Primeiro, para ficar por baixo da capa e do nome; transborda para a secção seguinte e apaga-se lá. */}
     <CorDaCapaDoPerfil cover={cover} alturaDaCapa={alturaDaCapa}/>
-    <View style={{height:alturaDaCapa,overflow:'hidden'}}>
+    <View style={{height:alturaDaCaixa,overflow:'hidden'}}>
       <CapaDoPerfil cover={cover} recorte={recorte} rolagem={rolagem}/>
       {!botoesFora&&botoes}
     </View>
@@ -174,9 +183,13 @@ export function ProfileHero({profile,own,cover,unread,status,recorte,botoesFora,
       <View style={{borderRadius:(AVATAR+ANEL*2)/2,borderWidth:ANEL,borderColor:'rgba(255,255,255,0.92)',
         shadowColor:'#000',shadowOpacity:0.35,shadowRadius:12,shadowOffset:{width:0,height:6}}}>
         <FriendAvatar avatarUrl={profile.profile.avatar_url} name={profile.profile.name} size={AVATAR}/>
+        {/* O selo (30/11): uma moeda no canto da foto, por cima do anel. */}
+        {seloDoPerfil(profile)?<View style={{position:'absolute',right:-4,bottom:-4}}>
+          <SeloDoPerfil selo={seloDoPerfil(profile)!} forma="moeda" tamanho={11}/>
+        </View>:null}
       </View>
       <View style={[s.row,{gap:8,marginTop:12,maxWidth:'100%'}]}
-        onLayout={aoMedirNome?(e=>aoMedirNome(alturaDaCapa-sobreposicao+AVATAR+ANEL*2+12+e.nativeEvent.layout.height)):undefined}>
+        onLayout={aoMedirNome?(e=>aoMedirNome(alturaDaCaixa-sobreposicao+AVATAR+ANEL*2+12+e.nativeEvent.layout.height)):undefined}>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} accessibilityRole="header"
           style={{fontSize:42,lineHeight:46,fontWeight:'800',letterSpacing:-1.2,color:colors.text,flexShrink:1}}>{profile.profile.name}</Text>
       </View>
@@ -198,7 +211,7 @@ export function ProfileHero({profile,own,cover,unread,status,recorte,botoesFora,
 /** Os botões de cima, para quem os põe fora do scroll (o iPhone). */
 export function BotoesDoPerfil({own,unread,onBack,onSocial,onSettings,onStats}:{own:boolean;unread:number;onBack?:()=>void;onSocial?:()=>void;onSettings?:()=>void;onStats?:()=>void}) {
   const safe=useSafeAreaInsets();
-  return <View pointerEvents="box-none" style={[s.row,{gap:10,position:'absolute',top:safe.top+8,left:SOCIAL_GUTTER,right:SOCIAL_GUTTER,zIndex:5}]}>
+  return <View pointerEvents="box-none" style={[s.row,{gap:ESPACO_ENTRE_BOTOES,position:'absolute',top:safe.top+8,left:SOCIAL_GUTTER,right:SOCIAL_GUTTER,zIndex:5}]}>
     {onBack&&<BotaoDeVidro label="Back" icon="chevron-back" onPress={onBack}/>}
     <View style={{flex:1}} pointerEvents="none"/>
     {own&&onSocial&&<BotaoDeVidro label="Friends and chats" icon="chatbubbles-outline" onPress={onSocial} badge={unread}/>}

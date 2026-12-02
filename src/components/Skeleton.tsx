@@ -142,6 +142,15 @@ export function SkeletonDePrateleira({ cartoes = 4, largura = 120 }: {
   );
 }
 
+/** Uma capa a chegar (28/11, E12 da análise do iPhone): a da Daily mix enquanto se faz. */
+export function SkeletonDaCapa({ lado }: { lado: number }) {
+  return (
+    <LuzDoCarregamento>
+      <Barra style={{ width: lado, height: lado, borderRadius: radii.md }} />
+    </LuzDoCarregamento>
+  );
+}
+
 /** A grelha redonda dos artistas. */
 export function SkeletonDeArtistas({ linhas = 6 }: { linhas?: number }) {
   return (

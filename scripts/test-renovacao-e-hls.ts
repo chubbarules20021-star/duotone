@@ -10,7 +10,8 @@
  * O YouTube é um `fetch` falso: regista cada pedido e responde conforme o
  * cliente e o URL. Corre com o `registar-duplos.mjs` (AsyncStorage em memória).
  */
-import { criarRenovacao, resolveYouTubeHls } from '../src/api/ytstream.ts';
+import { criarRenovacao, resolveYouTubeHls, resolveYouTubeStream } from '../src/api/ytstream.ts';
+import { recuperacao } from '../src/lib/playbackDiagnostics.ts';
 
 let bad = 0;
 const check = (label: string, cond: boolean, extra = '') => {
@@ -25,6 +26,12 @@ let visitantes = 0;
 let clientesRecusados = new Set<string>();
 /** Quando falso, a resposta do /player não traz HLS. */
 let comHls = true;
+/** Um vídeo com idade, como o do relatório de 2/12: cada cliente com a sua frase. */
+let comIdade = false;
+const RAZAO_DA_IDADE: Record<string, string> = {
+  VISIONOS: 'Sign in to confirm your age',
+  IOS: 'This video may be inappropriate for some users.',
+};
 
 const resposta = (corpo: unknown, status = 200) =>
   new Response(typeof corpo === 'string' ? corpo : JSON.stringify(corpo), { status });
@@ -42,6 +49,11 @@ const resposta = (corpo: unknown, status = 200) =>
     const cliente = corpo.context.client.clientName;
     pedidos.push({ url: 'player', cliente, visitorData: corpo.context.client.visitorData });
     if (clientesRecusados.has(cliente)) return resposta({}, 400);
+    if (comIdade) {
+      return resposta({
+        playabilityStatus: { status: 'LOGIN_REQUIRED', reason: RAZAO_DA_IDADE[cliente] ?? 'Sign in to confirm your age' },
+      });
+    }
     return resposta({
       playabilityStatus: { status: 'OK' },
       responseContext: { visitorData: corpo.context.client.visitorData },
@@ -145,6 +157,23 @@ console.log('\nHLS de recurso');
   try { await resolveYouTubeHls('abc', 'high'); } catch { falhou = true; }
   check('sem manifesto nenhum, falha (e o leitor vai ao embed)', falhou);
   comHls = true;
+}
+
+console.log('\nvídeo com idade (relatório de 2/12)');
+{
+  // A rádio parou 10 min num vídeo com idade: o resolver dizia "throttled" e a
+  // faixa ia ao embed, que também não o toca. Agora o veredito é idade, e salta.
+  comIdade = true;
+  let doHls: any = null;
+  try { await resolveYouTubeHls('idade1', 'high'); } catch (e) { doHls = e; }
+  check('o HLS falha com o veredito "idade"', doHls?.tipoConsolidado === 'restrito-idade', String(doHls?.tipoConsolidado));
+  let daCascata: any = null;
+  try { await resolveYouTubeStream('idade2', 'high', true, 'aac'); } catch (e) { daCascata = e; }
+  check('a cascata inteira falha com o veredito "idade" (também no último IOS)',
+    daCascata?.tipoConsolidado === 'restrito-idade', `${daCascata?.tipoConsolidado} :: ${daCascata?.message}`);
+  check('e o leitor salta em vez de ir ao embed',
+    recuperacao(daCascata?.tipoConsolidado).saltar === true && recuperacao(daCascata?.tipoConsolidado).embed === false);
+  comIdade = false;
 }
 
 console.log(bad ? `\n  ${bad} caso(s) falharam.\n` : '\n  Todos os casos passaram.\n');

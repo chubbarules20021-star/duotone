@@ -2,7 +2,7 @@
   "expo": {
     "name": "Duotone",
     "slug": "duotone-carplay",
-    "version": "5.7.0",
+    "version": "7.7.5",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "duotone",
@@ -23,6 +23,7 @@
         ],
         "ITSAppUsesNonExemptEncryption": false,
         "CADisableMinimumFrameDurationOnPhone": true,
+        "NSSupportsLiveActivities": true,
         "UIApplicationShortcutItems": [
           {
             "UIApplicationShortcutItemType": "com.joao.duotone.continuar",
@@ -59,6 +60,7 @@
     },
     "plugins": [
       "./plugins/atalhos-da-siri",
+      "./plugins/icones-alternativos",
       "./plugins/velocidade-expo-video",
       "expo-secure-store",
       [
@@ -97,7 +99,7 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-native-8",
+    "runtimeVersion": "midnight-ios-native-9",
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",

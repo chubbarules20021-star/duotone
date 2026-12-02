@@ -22,7 +22,7 @@ const leitor = readFileSync(new URL('../src/components/PlayerRoot.tsx', import.m
 assert.match(leitor, /<DuploToqueParaGostar aoGostar=\{aoGostar\} \/>/, 'a face da capa tem o duplo toque');
 assert.match(leitor, /const aoGostarPelaCapa = useCallback\(\(\) => gostarPelaCapa\.current\(\), \[\]\);/,
   'a função é estável (a capa é memorizada)');
-assert.match(leitor, /deveGuardar\(saved\)/, 'só gosta');
+assert.match(leitor, /deveGuardar\(guardadaAgora\)/, 'só gosta');
 const camada = readFileSync(new URL('../src/components/DuploToqueParaGostar.tsx', import.meta.url), 'utf8');
 assert.match(camada, /accessible=\{false\}/, 'fora do VoiceOver (dois toques lá são "ativar")');
 assert.match(camada, /pedirFluidez\(/, 'a animação nativa pede os 120 Hz');

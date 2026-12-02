@@ -2,7 +2,8 @@ import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { PanGestureHandler, State, type PanGestureHandlerGestureEvent, type PanGestureHandlerStateChangeEvent } from 'react-native-gesture-handler';
 import {
-  BANDAS, ETIQUETAS_BANDAS, GANHO_MAXIMO, normalizar, ondaDoEqualizador, PERFIS, PLANO,
+  BANDAS_NO_ECRA, FRASE_EM_REPOUSO, GANHO_MAXIMO, normalizar, ondaDoEqualizador, PERFIS, PLANO,
+  SIMBOLO_DA_PRATELEIRA, type BandaNoEcra,
 } from '../lib/equalizer';
 import { presetDosGanhos } from '../lib/presetsDoEqualizador';
 import { hapticSelection } from '../lib/haptics';
@@ -29,6 +30,12 @@ const ALTURA = 150;
 const ALTURA_DO_VALOR = 14;
 const ESPACO_DO_VALOR = 6;
 const BOLA = 14;
+/** A bola da banda com o dedo: cresce, com um halo, para se ver qual é. */
+const BOLA_TOCADA = 20;
+const HALO = 6;
+/** A linha do que a banda faz, por cima das bandas. Fixa, para as bandas não
+ * saltarem ao tocar: o título e até duas linhas de frase. */
+const ALTURA_DA_LINHA = 64;
 /** A onda desenha-se aos bocados (ver `OndaDoEqualizador`): de quantos em
  * quantos pontos vai a linha, e de quantos a area por baixo dela. */
 const PASSO_DA_LINHA = 4;
@@ -62,19 +69,29 @@ export function formatarGanho(v: number): string {
  *
  * O desvio ao neutro já não é uma barra a sair do meio: é a onda por trás
  * (`OndaDoEqualizador`), que liga os dez pontos e diz o mesmo de uma vez.
+ *
+ * A etiqueta é a frequência (1/12, opção B), com ◣/◢ nas prateleiras. O nome e
+ * o que a banda faz aparecem na linha por cima (`LinhaDaBanda`) enquanto o dedo
+ * aqui estiver -- por isso o `aoTocar`.
  */
 function DeslizadorDeBanda({
   valor,
-  etiqueta,
+  coluna,
+  tocada,
   aoMudar,
+  aoTocar,
 }: {
   valor: number;
-  etiqueta: string;
+  coluna: BandaNoEcra;
+  tocada: boolean;
   aoMudar: (v: number) => void;
+  aoTocar: (sim: boolean) => void;
 }) {
   const alturaRef = useRef(ALTURA);
   const aoMudarRef = useRef(aoMudar);
   aoMudarRef.current = aoMudar;
+  const aoTocarRef = useRef(aoTocar);
+  aoTocarRef.current = aoTocar;
   const ultimoRef = useRef(valor);
   ultimoRef.current = valor;
   const inicioRef = useRef(0);
@@ -100,10 +117,17 @@ function DeslizadorDeBanda({
    * distância para começar a deslizar -- e aí a página já não pode.
    */
   const aoMudarDeEstado = useMemo(() => (e: PanGestureHandlerStateChangeEvent) => {
+    const estado = e.nativeEvent.state;
     // Tocar sem arrastar também acerta a banda onde se tocou.
-    if (e.nativeEvent.state === State.BEGAN) {
+    if (estado === State.BEGAN) {
       inicioRef.current = e.nativeEvent.y;
+      aoTocarRef.current(true);
       aplicar(inicioRef.current);
+    }
+    // O dedo saiu (ou a página ficou com o gesto): a linha de cima volta à
+    // frase de repouso.
+    if (estado === State.END || estado === State.CANCELLED || estado === State.FAILED) {
+      aoTocarRef.current(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -113,20 +137,19 @@ function DeslizadorDeBanda({
   }, []);
 
   const fraccao = 1 - (valor + GANHO_MAXIMO) / (GANHO_MAXIMO * 2);
-  const nome = etiqueta.charAt(0) + etiqueta.slice(1).toLowerCase();
+  const bola = tocada ? BOLA_TOCADA : BOLA;
 
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
       <Text
         numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.8}
         style={{
           height: ALTURA_DO_VALOR,
           lineHeight: ALTURA_DO_VALOR,
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: '600',
           fontVariant: ['tabular-nums'],
+          letterSpacing: -0.2,
           color: valor === 0 ? colors.textTertiary : colors.text,
         }}
       >
@@ -138,7 +161,8 @@ function DeslizadorDeBanda({
         collapsable={false}
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={nome}
+        accessibilityLabel={coluna.titulo}
+        accessibilityHint={coluna.frase}
         accessibilityValue={{
           min: -GANHO_MAXIMO, max: GANHO_MAXIMO, now: valor, text: `${formatarGanho(valor)} dB`,
         }}
@@ -155,38 +179,95 @@ function DeslizadorDeBanda({
       >
         <View style={{
           position: 'absolute', left: '50%', marginLeft: -1.5, top: 0, bottom: 0,
-          width: 3, borderRadius: radii.pill, backgroundColor: colors.border,
+          width: 3, borderRadius: radii.pill, backgroundColor: tocada ? colors.borderStrong : colors.border,
         }} />
+        {tocada ? (
+          <View style={{
+            position: 'absolute', left: '50%', marginLeft: -(bola / 2 + HALO),
+            top: `${fraccao * 100}%`, marginTop: -(bola / 2 + HALO),
+            width: bola + HALO * 2, height: bola + HALO * 2, borderRadius: radii.pill,
+            backgroundColor: 'rgba(233,234,238,0.12)',
+          }} />
+        ) : null}
         <View style={{
-          position: 'absolute', left: '50%', marginLeft: -BOLA / 2,
-          top: `${fraccao * 100}%`, marginTop: -BOLA / 2,
-          width: BOLA, height: BOLA, borderRadius: radii.pill,
+          position: 'absolute', left: '50%', marginLeft: -bola / 2,
+          top: `${fraccao * 100}%`, marginTop: -bola / 2,
+          width: bola, height: bola, borderRadius: radii.pill,
           backgroundColor: colors.text,
           shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 3, shadowOffset: { width: 0, height: 2 },
         }} />
       </View>
       </PanGestureHandler>
+      {/* A frequência, a 11 pt como o resto da app (test-letra-minima.ts), e o
+          ◣/◢ das prateleiras mais apagado. */}
       <Text
         numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.75}
-        style={[
-          type.micro,
-          {
-            marginTop: spacing.sm,
-            alignSelf: 'stretch',
-            textAlign: 'center',
-            color: colors.textTertiary,
-            fontSize: 9,
-            lineHeight: 12,
-            // Sem espacamento a mais: "TREBLE" tem de caber numa decima da
-            // largura sem encolher.
-            letterSpacing: 0,
-          },
-        ]}
+        style={{
+          marginTop: spacing.sm,
+          alignSelf: 'stretch',
+          textAlign: 'center',
+          fontSize: 11,
+          lineHeight: 14,
+          fontWeight: '600',
+          fontVariant: ['tabular-nums'],
+          letterSpacing: -0.2,
+          color: tocada ? colors.text : colors.textSecondary,
+        }}
       >
-        {etiqueta}
+        {coluna.prateleira === 'graves' ? (
+          <Text style={{ color: colors.textTertiary }}>{SIMBOLO_DA_PRATELEIRA.graves}</Text>
+        ) : null}
+        {coluna.etiqueta}
+        {coluna.prateleira === 'agudos' ? (
+          <Text style={{ color: colors.textTertiary }}>{SIMBOLO_DA_PRATELEIRA.agudos}</Text>
+        ) : null}
       </Text>
+    </View>
+  );
+}
+
+/**
+ * A linha por cima das bandas (1/12): com o dedo numa banda, o nome dela, o
+ * valor e o que faz; sem dedo, a frase que diz que se pode tocar. Altura fixa,
+ * para as bandas não saltarem quando aparece.
+ */
+function LinhaDaBanda({ coluna, valor }: { coluna: BandaNoEcra | null; valor: number }) {
+  return (
+    <View
+      // O leitor de ecrã já lê o nome e a frase em cada deslizador.
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        height: ALTURA_DA_LINHA,
+        marginHorizontal: spacing.xs,
+        marginBottom: spacing.sm,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: radii.md,
+        borderCurve: 'continuous',
+        backgroundColor: coluna ? colors.surfaceHigh : 'transparent',
+        justifyContent: coluna ? 'flex-start' : 'center',
+      }}
+    >
+      {coluna ? (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, lineHeight: 16, fontWeight: '600', color: colors.text }}>
+              {coluna.titulo}
+            </Text>
+            <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', fontVariant: ['tabular-nums'], color: colors.text }}>
+              {`${formatarGanho(valor)} dB`}
+            </Text>
+          </View>
+          <Text numberOfLines={2} style={{ fontSize: 12, lineHeight: 16, color: colors.textSecondary }}>
+            {coluna.frase}
+          </Text>
+        </>
+      ) : (
+        <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, textAlign: 'center', color: colors.textTertiary }}>
+          {FRASE_EM_REPOUSO}
+        </Text>
+      )}
     </View>
   );
 }
@@ -335,6 +416,9 @@ export function Equalizador({
    *  ligado por baixo quando e o escolhido. Quem o passa decide o que o toque
    *  faz (na faixa ou no padrao). */
   recomendado,
+  /** Só para ver (a seguir um amigo ou a Jam): sem a linha "Touch a band…",
+   *  que ali seria mentira. */
+  soVer = false,
 }: {
   ganhos: readonly number[];
   aoMudar: (ganhos: number[]) => void;
@@ -346,8 +430,12 @@ export function Equalizador({
   aoEscolherPreset?: (id: string) => void;
   semPresets?: boolean;
   recomendado?: { escolhido: boolean; aoEscolher: () => void; linha: React.ReactNode };
+  soVer?: boolean;
 }) {
   const g = normalizar(ganhos);
+  // A coluna (no ecrã) com o dedo, para a linha de cima e a bola que cresce.
+  const [tocada, setTocada] = useState<number | null>(null);
+  const colunaTocada = tocada === null ? null : BANDAS_NO_ECRA[tocada] ?? null;
   // Com o Recommended escolhido nenhum outro acende, mesmo que a curva dele
   // calhe ser a de um (plana, no altifalante, e a do Flat).
   const comRecomendado = !!recomendado?.escolhido;
@@ -375,22 +463,32 @@ export function Equalizador({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { mostrar(idEscolhido, true); }, [idEscolhido]);
 
+  // As colunas vão pela ordem do ecrã (por frequência, 1/12); cada uma lê e
+  // escreve o ganho da sua banda (`coluna.banda`), que continua na ordem de
+  // `BANDAS`. A onda faz a mesma troca por dentro (`ondaDoEqualizador`).
   const bandas = (
-    <View onLayout={(e) => setLargura(e.nativeEvent.layout.width)}>
-      <OndaDoEqualizador ganhos={g} largura={largura} />
-      <View style={{ flexDirection: 'row' }}>
-        {BANDAS.map((hz, i) => (
-          <DeslizadorDeBanda
-            key={hz}
-            valor={g[i]}
-            etiqueta={ETIQUETAS_BANDAS[i]}
-            aoMudar={(v) => {
-              const novo = g.slice();
-              novo[i] = v;
-              aoMudar(normalizar(novo));
-            }}
-          />
-        ))}
+    <View>
+      {soVer ? null : (
+        <LinhaDaBanda coluna={colunaTocada} valor={colunaTocada ? g[colunaTocada.banda] : 0} />
+      )}
+      <View onLayout={(e) => setLargura(e.nativeEvent.layout.width)}>
+        <OndaDoEqualizador ganhos={g} largura={largura} />
+        <View style={{ flexDirection: 'row' }}>
+          {BANDAS_NO_ECRA.map((coluna, i) => (
+            <DeslizadorDeBanda
+              key={coluna.etiqueta}
+              valor={g[coluna.banda]}
+              coluna={coluna}
+              tocada={tocada === i}
+              aoTocar={(sim) => setTocada((t) => (sim ? i : t === i ? null : t))}
+              aoMudar={(v) => {
+                const novo = g.slice();
+                novo[coluna.banda] = v;
+                aoMudar(normalizar(novo));
+              }}
+            />
+          ))}
+        </View>
       </View>
     </View>
   );

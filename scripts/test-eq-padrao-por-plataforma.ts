@@ -35,12 +35,23 @@ const aoArrancar = (f: Track) => aoTocar(st().ajustesPorFaixa, chaveDaFaixa(f), 
 usePlayer.setState({ current: A, ajustesPorFaixa: {}, padraoGanhos: PLANO, eqGanhos: PLANO, carro: null, eqRecomendado: null, playbackRate: 1, padraoRate: 1 });
 
 console.log('\no padrão desta plataforma');
-await t('escolher um preset como padrão fica no aparelho, vale para as faixas sem EQ próprio e não mexe na que toca', () => {
+await t('escolher um preset como padrão fica no aparelho, vale para as faixas sem EQ próprio e já para a que toca sem EQ seu', () => {
   st().setEqGanhos(BASS, true);
   assert.deepEqual(st().padraoGanhos, BASS);
   assert.deepEqual(guardadas.eqPadrao, BASS, 'persistido na chave desta plataforma');
-  assert.deepEqual(st().eqGanhos, PLANO, 'a faixa que toca só muda na seguinte');
+  // 1/12 (feedback de um amigo): a que toca segue o padrão, por isso ouve-o na hora.
+  assert.deepEqual(st().eqGanhos, BASS, 'a faixa que toca sem EQ próprio muda já');
+  assert.equal(st().ajustesPorFaixa[chaveDaFaixa(A)], undefined, 'e não fica com EQ próprio por isso');
   assert.deepEqual(aoArrancar(B), BASS);
+});
+
+await t('uma faixa com EQ próprio a tocar não muda quando o padrão muda', () => {
+  const C = faixa('c-propria');
+  usePlayer.setState({ current: C, eqGanhos: TREBLE, ajustesPorFaixa: { [chaveDaFaixa(C)]: { rate: null, ganhos: TREBLE, visto: Date.now() } } });
+  st().setEqGanhos(VOCAL, true);
+  assert.deepEqual(st().eqGanhos, TREBLE, 'fica com o dela');
+  st().setEqGanhos(BASS, true);
+  usePlayer.setState({ current: A, eqGanhos: BASS, ajustesPorFaixa: {} });
 });
 
 await t('o padrão já não viaja pela linha das faixas: o outro aparelho fica com o seu', () => {
@@ -101,7 +112,9 @@ await t('uma chave por plataforma, o padrão de antes só como ponto de partida'
   assert.match(PREFS, /const KEY_EQ_PADRAO_IOS = 'pref:eqPadrao:ios';/);
   assert.match(PREFS, /const KEY_EQ_PADRAO_WINDOWS = 'pref:eqPadrao:windows';/);
   assert.match(PREFS, /navigator\.product === 'ReactNative'/);
-  assert.match(PREFS, /\(await AsyncStorage\.getItem\(chaveDoEqPadrao\(\)\)\) \?\? \(await AsyncStorage\.getItem\(KEY_EQ_PADRAO\)\)/);
+  // 15/11: o partilhado de antes passa a ser desta plataforma uma vez, e sai.
+  assert.match(PREFS, /let guardado = await AsyncStorage\.getItem\(chaveDoEqPadrao\(\)\);/);
+  assert.match(PREFS, /await AsyncStorage\.setItem\(chaveDoEqPadrao\(\), antigo\);\n\s+await AsyncStorage\.removeItem\(KEY_EQ_PADRAO\);/);
   assert.match(PREFS, /await AsyncStorage\.setItem\(chaveDoEqPadrao\(\), JSON\.stringify\(normalizarGanhos\(ganhos\)\)\);/);
   assert.ok(!/setItem\(KEY_EQ_PADRAO,/.test(PREFS), 'ninguém volta a escrever a chave partilhada');
 });
@@ -111,10 +124,22 @@ await t('a linha da conta leva só o ritmo (ganhos a null, para um aparelho anti
   assert.ok(!/guardarOPadrao\([^)]*,/.test(PLAYER), 'ninguém passa ganhos');
 });
 await t('uma plataforma reinstalada recupera o padrão da conta sem esperar pelo arranque seguinte', () => {
-  assert.match(SYNC, /export function sincronizarPreferencias\(userId: string, aoRestaurar\?: \(chaves: string\[\]\) => void\): \(\) => void \{/);
+  assert.match(SYNC, /export function sincronizarPreferencias\(\s*userId: string,\s*aoRestaurar\?: \(chaves: string\[\]\) => void,/);
   assert.match(SYNC, /aoRestaurar\?\.\(aEscrever\.map\(\(\[chave\]\) => chave\)\)/);
   assert.match(APP, /chave\.startsWith\('pref:eqPadrao'\)/);
   assert.match(APP, /usePlayer\.setState\(\{ padraoGanhos: ganhos \}\)/);
+});
+await t('no PC, o que a casca leu no arranque volta a ler-se quando chega da conta (22/11)', () => {
+  assert.match(APP, /window\.dispatchEvent\(new CustomEvent\('duotone:prefs-restauradas', \{ detail: chaves \}\)\);/);
+  // Antes do return do EQ: o aviso vai sempre, não só quando chega o EQ.
+  assert.ok(APP.indexOf("'duotone:prefs-restauradas'") < APP.indexOf("chave.startsWith('pref:eqPadrao')"));
+  const NAV = ler('src/navigation/RootNavigator.web.tsx');
+  assert.match(NAV, /window\.addEventListener\('duotone:prefs-restauradas', voltarALer\);/);
+  const corpo = NAV.slice(NAV.indexOf('const voltarALer = () => {'), NAV.indexOf("window.addEventListener('duotone:prefs-restauradas'"));
+  // A opacidade da janela saiu (1/12): o vidro é do aparelho e não vem da conta.
+  for (const lida of ['getDoisTons', 'getCapaMetal3D', 'getDisposicaoDoLeitor', 'getFundoDoLeitor', 'getCorNaJanela', 'getDiscordRichPresence']) {
+    assert.ok(corpo.includes(lida), 'volta a ler ' + lida);
+  }
 });
 
 console.log('\no que as Definições dizem');

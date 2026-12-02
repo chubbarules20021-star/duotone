@@ -37,11 +37,11 @@ caso('"Recent" é a ordem da loja, sem a mexer, e uma cópia nunca altera a orig
 caso('"A–Z" ignora maiúsculas e acentos', () => {
   assert.deepEqual(ordenarPlaylists(lista, 'az').map((p) => p.name), ['álbum favorito', 'Gym', 'Juice WRLD', 'Moradia', 'Zeca']);
 });
-caso('"Most tracks" põe as maiores primeiro e desempata pelo nome', () => {
+caso('"Most songs" põe as maiores primeiro e desempata pelo nome', () => {
   assert.deepEqual(ordenarPlaylists(lista, 'most').map((p) => p.name), ['Moradia', 'álbum favorito', 'Gym', 'Juice WRLD', 'Zeca']);
 });
 caso('as três opções são as da maquete, por esta ordem', () => {
-  assert.deepEqual(OPCOES_DE_ORDEM.map((o) => o.rotulo), ['Recent', 'A–Z', 'Most tracks']);
+  assert.deepEqual(OPCOES_DE_ORDEM.map((o) => o.rotulo), ['Recent', 'A–Z', 'Most songs']);
   assert.deepEqual(OPCOES_DE_ORDEM.map((o) => o.id), ['recent', 'az', 'most']);
 });
 
@@ -61,20 +61,20 @@ caso('o resumo conta as playlists e as colaborativas', () => {
 
 console.log('\na grelha');
 caso('o título leva o resumo, e a barra tem pesquisa e as opções de ordem', () => {
-  assert.match(grelha, /<Page title="Playlists" subtitle=\{items\.length \? resumoDasPlaylists\(items\) : undefined\}/);
+  // 16/11: dentro de uma pasta, o título é o dela.
+  assert.match(grelha, /<Page title=\{pasta \?\? 'Playlists'\} subtitle=\{pasta \? FRASES_DAS_PASTAS\.quantas\(visiveis\.length\) : items\.length \? resumoDasPlaylists\(items\) : undefined\}/);
   assert.match(grelha, /<Field icon="search" placeholder="Search playlists" value=\{consulta\} onChangeText=\{setConsulta\} \/>/);
   assert.match(grelha, /<Chips rotulo="Sort playlists" valor=\{ordemDaGrelha\} opcoes=\{OPCOES_DE_ORDEM\} aoMudar=\{setOrdemDaGrelha\} \/>/);
 });
 caso('a grelha mostra as visíveis (filtradas e ordenadas), e a pesquisa diz "N of M"', () => {
-  assert.match(grelha, /const visiveis = useMemo\(\(\) => ordenarPlaylists\(filtrarPlaylists\(items, consulta\), ordemDaGrelha\), \[items, consulta, ordemDaGrelha\]\);/);
-  assert.match(grelha, /\{visiveis\.map\(\(item\) => <Pressable key=\{item\.id\}/);
+  assert.match(grelha, /const ordenadas = ordenarPlaylists\(filtrarPlaylists\(items, consulta\), ordemDaGrelha\);\n\s+return pasta \? playlistsDaPasta\(ordenadas, pasta\) : ordenadas;/);
+  assert.match(grelha, /\{itensDaGrelha\.map\(\(celula\) => \{/);
   assert.match(grelha, /\{visiveis\.length\} of \{items\.length\}/);
 });
-caso('uma porta só para importar: abre um menu com o YouTube e o Spotify (a exceção da regra)', () => {
+caso('uma porta só para importar: vai direto à página de importar de qualquer sítio (5/11)', () => {
   assert.ok(!/>YouTube<\/Button>/.test(grelha) && !/>Spotify<\/Button>/.test(grelha), 'sobraram os dois botões');
-  assert.match(grelha, /<Button secondary icon="download-outline" onPress=\{\(\) => \{ setOndeImportar\(ultimoClique\(\)\); setImportarAberto\(true\); \}\}>Import<\/Button>/);
-  assert.match(grelha, /\{ id: 'youtube', rotulo: 'From YouTube', icone: 'logo-youtube' \}, \{ id: 'spotify', rotulo: 'From Spotify', icone: 'musical-notes-outline' \}/);
-  assert.match(grelha, /navigate\(\{ name: id === 'youtube' \? 'import' : 'spotify-import' \}\)/);
+  assert.match(grelha, /<Button secondary icon="download-outline" onPress=\{\(\) => navigate\(\{ name: 'import' \}\)\}>Import<\/Button>/);
+  assert.ok(!/rotulo: 'From YouTube'/.test(grelha), 'o menu com o YouTube e o Spotify saiu: a página percebe o link sozinha');
 });
 caso('os cartões continuam a ser alvos de largar e a levar o menu do botão direito', () => {
   assert.match(grelha, /ref=\{refDoAlvo\(`cartao-playlist:\$\{item\.id\}`, alvoDaPlaylist\(/);
@@ -84,8 +84,39 @@ caso('os cartões continuam a ser alvos de largar e a levar o menu do botão dir
 console.log('\na viagem partilhada');
 caso('o cartão abre a playlist com o mosaico a viajar, e o cabeçalho é onde ele chega', () => {
   assert.match(grelha, /onPress=\{\(\) => viajar\(retratoDe\(RETRATO\.playlist\(item\.id\)\), \(\) => navigate\(\{ name: 'playlist', id: item\.id, title: item\.name \}\)\)\}/);
-  assert.match(grelha, /<View ref=\{guardarRetrato\(RETRATO\.playlist\(item\.id\)\) as any\}><PlaylistArtwork/);
-  assert.match(PAGINA, /<View style=\{\{ viewTransitionName: NOME_DO_RETRATO \} as any\}><PlaylistArtwork artworks=\{artworks\} lado=\{176\} \/><\/View>/);
+  // 8/11: o mosaico que parte leva o brilho de metal; o do cabeçalho passou a 220 (o da maquete).
+  assert.match(grelha, /<View ref=\{guardarRetrato\(RETRATO\.playlist\(item\.id\)\) as any\} \{\.\.\.marcar\('brilho'\)\} style=\{styles\.retratoDoCartao\}><PlaylistArtwork/);
+  assert.match(PAGINA, /<View style=\{\{ viewTransitionName: NOME_DO_RETRATO \} as any\}><PlaylistArtwork artworks=\{artworks\} lado=\{220\} \/><\/View>/);
+});
+
+console.log('\nos cartões e a página com vida (8/11, o resto da maquete de 30/10)');
+caso('o cartão: a cor da playlist por trás, e o play no canto do mosaico (só com músicas)', () => {
+  assert.match(grelha, /<AuraDaPlaylist capa=\{item\.artworks\[0\] \?\? null\} \/>/);
+  assert.match(grelha, /\{item\.trackCount > 0 \? <PlayDoCartao aoTocar=\{\(\) => void tocarSemAbrir\(item, 'tocar', notify\)\} rotulo=\{`Play \$\{item\.name\}`\} \/> : null\}/);
+  assert.match(PAGINA, /useCorDoAmbiente\(capaParaLista\(capa\)\)/, 'a cor sai da 16:9, sem as barras pretas');
+});
+caso('o mosaico abre-se com o rato no cartão, só com transform, e parado com menos movimento', () => {
+  const comum = ler('src/desktop/paginas/comum.web.tsx');
+  for (const q of ['te', 'td', 'be', 'bd', 'e', 'd']) assert.match(comum, new RegExp(`${q}: marcar\\('mosaico-quadro', 'mq-${q}'\\)`));
+  const casca = ler('src/desktop/casca.web.tsx');
+  // 24/11 (a maquete "Hover dos Albums e das Playlists"): os quadros soltam-se 5 px, com
+  // os seus cantos, um a seguir ao outro, e a moldura escura apaga-se e já não os corta.
+  assert.match(casca, /\[data-dt~="cartao"\]:hover \[data-dt~="mq-te"\]\{ transform: translate\(-5px, -5px\); border-radius: 13px 8px 8px 8px; \}/);
+  assert.match(casca, /\[data-dt~="cartao"\]:hover \[data-dt~="mq-bd"\]\{ transform: translate\(5px, 5px\); border-radius: 8px 8px 13px 8px; transition-delay: 90ms; \}/);
+  assert.match(casca, /\[data-dt~="cartao"\]:hover \[data-dt~="mosaico-img"\]\{ transform: scale\(1\.05\); \}/);
+  assert.match(casca, /\[data-dt~="mosaico-quadro"\]\{ transition: transform 600ms var\(--dt-curva\), border-radius 600ms var\(--dt-curva\), box-shadow 600ms var\(--dt-curva\); \}/);
+  assert.match(casca, /\[data-dt~="mosaico"\]\{ overflow: visible !important;/);
+  assert.match(casca, /\[data-dt~="cartao"\]:hover \[data-dt~="mosaico"\]\{ background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; \}/);
+  assert.equal((comum.match(/<View \{\.\.\.marcar\('mosaico'\)\} style=\{mosaico\}>/g) ?? []).length, 2, 'as duas formas do mosaico têm a marca');
+  // A pasta dos Albums abre-se como a "Separar" da maquete.
+  assert.match(casca, /\[data-dt~="cartao"\]:hover \[data-dt~="pasta-capa"\], \[data-dt~="cartao"\]:focus-visible \[data-dt~="pasta-capa"\]\{\n\s*opacity: 1; transform: translate\(var\(--dx\), var\(--dy\)\) rotate\(var\(--rodar-aberta\)\); \}/);
+  assert.match(ler('src/components/PastaDosAlbuns.web.tsx'), /data-dt="pasta-capa"/);
+  assert.match(casca, /prefers-reduced-motion: reduce\)\{\s+\[data-dt~="cartao"\]:hover \[data-dt~="mosaico-quadro"\], \[data-dt~="cartao"\]:hover \[data-dt~="mosaico-img"\]\{ transform: none; \}/);
+});
+caso('a página de uma playlist: a cor da capa no topo, a entrar devagar', () => {
+  assert.match(PAGINA, /<View style=\{styles\.paginaDaPlaylist\}><LavagemDaPlaylist capa=\{artworks\[0\] \?\? null\} \/><ContentScroll/);
+  const casca = ler('src/desktop/casca.web.tsx');
+  assert.match(casca, /\[data-dt~="lavagem-da-playlist"\]\{ animation: dt-lavagem 600ms/);
 });
 caso('só viaja com a API, com a janela à vista e sem "menos movimento"; senão navega como sempre', () => {
   assert.match(VIAGEM, /typeof \(document as ComViagem\)\.startViewTransition !== 'function'\) return false;/);

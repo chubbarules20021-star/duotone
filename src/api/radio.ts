@@ -27,6 +27,7 @@ import { misturarPorFamiliaridade } from '../lib/contextoDaDescoberta';
 import { candidatasParaDescoberta } from './descoberta';
 import { lerPerfilDeRecomendacoes, type PerfilDeRecomendacoes } from './perfilDeRecomendacoes';
 import { idDaConta } from '../lib/idDaConta';
+import { filtroDeExplicitas } from '../state/versoesClean';
 
 /**
  * O perfil de escuta (uma RPC ao Supabase) guardado 10 min, por conta (16/10,
@@ -82,6 +83,9 @@ export async function fetchRadioTracks(
 ): Promise<Track[]> {
   if(useConnectivity.getState().offline)return [];
   await feedbackReady();
+  // "Allow explicit content" desligado (1/12): a clean no lugar da explícita
+  // conhecida, e as marcadas saltam-se. Ligado, não mexe em nada.
+  const semExplicitas = await filtroDeExplicitas();
   const artists = seedArtists(seeds, displayArtist);
   const pool: Track[] = [];
   let library:Track[]=[];
@@ -111,7 +115,7 @@ export async function fetchRadioTracks(
     // primeiro lote for todo conhecido, as três novas por cada tua nunca
     // chegariam às candidatas novas que estão logo a seguir.
     // E antes disso, fora o que não é música (ver `onlyPlausibleMusic`).
-    const musica=onlyPlausibleMusic(filterSuggestions(pool),(t)=>knownKeys.has(trackKey(t)),pareceMusica);
+    const musica=onlyPlausibleMusic(filterSuggestions(semExplicitas(pool)),(t)=>knownKeys.has(trackKey(t)),pareceMusica);
     // O mesmo artista é tempero: no máximo um quarto do lote. O resto vem de
     // artistas com um tom parecido (ver `limitarMesmoArtista`).
     const variadas=limitarMesmoArtista(musica,artists,displayArtist,chaveDeArtista,limit);

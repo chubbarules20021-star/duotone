@@ -8,8 +8,10 @@ import {LyricsView} from './LyricsView';
 import {LinearGradient} from 'expo-linear-gradient';
 import {CAPA_FLUTUANTE,geometriaDaLateral,LATERAIS,type Lateral} from '../lib/capaFlutuante3D';
 import type {PoseDaCapa3D} from './CapaFlutuante3D';
-import type {MontagemDaCapa} from '../hooks/useMontagemDaCapa';
+import type {AnimacaoDaMontagem} from '../hooks/useMontagemDaCapa';
 import {desfoqueLeve} from '../lib/capaGrande';
+import { QuadrosNativos } from '../../modules/duotone-capa';
+import type { QuadrosDaCamada, QuadrosDaPassagem } from '../lib/ocultacao';
 
 type Props={track:Track;size:number;artwork?:string|null;front:React.ReactNode;showLyrics:boolean;onChange:(open:boolean)=>void;
   /**
@@ -32,6 +34,12 @@ type Props={track:Track;size:number;artwork?:string|null;front:React.ReactNode;s
    */
   raio?:number;
   /**
+   * A face da capa sem fundo (o Poster do iPhone, 16/11): a capa é o fundo da
+   * página, e o quadrado só se vê quando roda para as letras. Sem o véu escuro
+   * da frente, que ali seria um quadrado preto a rodar.
+   */
+  frenteTransparente?:boolean;
+  /**
    * A pose da capa 3D do iPhone (CapaFlutuante3D). Com ela, o cubo desenha-se
    * como uma CAIXA de seis faces -- a capa, as letras no verso e quatro laterais
    * com a própria capa -- e o gesto vira a caixa inteira 180° em vez de rodar um
@@ -43,16 +51,31 @@ type Props={track:Track;size:number;artwork?:string|null;front:React.ReactNode;s
    * letras não: liam a linha a cada verso, com o ecrã apagado. Montam-se de
    * novo `LETRAS_DEPOIS_MS` depois de ele abrir, já com a abertura acabada.
    */
-  aVista?:boolean};
+  aVista?:boolean;
+  /**
+   * A Ocultação nas laterais da capa 3D (26/11, `useOcultacao` no leitor): a capa
+   * que sai, enquanto passa, e a opacidade nativa dela. Sem isto (o Poster, o
+   * PC), as laterais trocam com a frente, como sempre.
+   */
+  velhaDasLaterais?:string|null;
+  opacidadeDaVelha?:Animated.AnimatedInterpolation<number>|null;
+  /** O escuro do disco em cada lateral (29/11), da `useOcultacao`. */
+  sombrasDasLaterais?:Partial<Record<Lateral,Animated.AnimatedAddition<number>>>|null;
+  /**
+   * A passagem no Core Animation (29/11, A8): a velha e o escuro de cada lateral
+   * em vistas nativas, no mesmo relógio do disco. Com ela, as duas de cima não
+   * se usam; `null` (um binário sem a vista, ou o Poster) fica como era.
+   */
+  quadrosDasLaterais?:QuadrosDaPassagem|null};
 // Translação Z equivalente, também nos motores nativos que só expõem X e Y.
 /** Quanto as letras esperam pela faixa: o fim da abertura e do recuo do skip. */
 const LETRAS_DEPOIS_MS=900;
 const depth=(z:number)=>[{rotateY:'90deg'},{translateX:-z},{rotateY:'-90deg'}];
 
 /** Onde está uma peça da montagem (0 longe, 1 no sítio), com o recuo se for a que está presa. */
-const posicaoDaPeca=(m:MontagemDaCapa,i:number)=>m.proxima===i?Animated.subtract(m.pecas[i],m.recuo):m.pecas[i];
+const posicaoDaPeca=(m:AnimacaoDaMontagem,i:number)=>Animated.subtract(m.pecas[i],m.recuos[i]);
 /** A peça a chegar ao sítio ao longo da sua normal: a `distancia` quando está longe, 0 no sítio. */
-const chegar=(m:MontagemDaCapa|null,i:number,distancia:number)=>m
+const chegar=(m:AnimacaoDaMontagem|null,i:number,distancia:number)=>m
   ?[{rotateY:'90deg'},{translateX:posicaoDaPeca(m,i).interpolate({inputRange:[0,1],outputRange:[-distancia,0]})},{rotateY:'-90deg'}]
   :[];
 
@@ -70,8 +93,29 @@ const chegar=(m:MontagemDaCapa|null,i:number,distancia:number)=>m
  * fotograma da flutuação em vez de recorte, degradê e mosaicos. A transformação
  * 3D continua a animar por cima dele.
  */
-const LateralDaCaixa=React.memo(function LateralDaCaixa({lado,size,pose3D,virar,artwork}:{lado:Lateral;size:number;pose3D:PoseDaCapa3D;
-  virar:Animated.AnimatedInterpolation<string>|string;artwork?:string|null}){
+/** O escuro nativo de uma lateral em repouso: preto, sem se ver (a passagem mostra-o). */
+const SOMBRA_NATIVA=[StyleSheet.absoluteFill,{backgroundColor:'#000',opacity:0}];
+
+const LateralDaCaixa=React.memo(function LateralDaCaixa({lado,size,pose3D,virar,artwork,velha=null,opacidadeDaVelha=null,sombra=null,quadrosDaVelha=null,quadrosDaSombra=null}:{lado:Lateral;size:number;pose3D:PoseDaCapa3D;
+  virar:Animated.AnimatedInterpolation<string>|string;artwork?:string|null;
+  /**
+   * A capa que sai na Ocultação (27/11), por cima da nova DENTRO desta camada,
+   * com a opacidade nativa da velha da frente: apaga-se na totalidade. Numa cópia
+   * da lateral por cima (a b7b8d32) nunca se via: o Core Animation ordena pela
+   * profundidade as camadas irmãs com 3D, e duas no mesmo plano empatam -- ganhava
+   * a de baixo, já com a capa nova (o vídeo do João, 27/11: as laterais trocavam
+   * no primeiro fotograma do skip). Dentro de uma camada vale a ordem dos filhos.
+   */
+  velha?:string|null;opacidadeDaVelha?:Animated.AnimatedInterpolation<number>|null;
+  /**
+   * O escuro do disco nesta lateral (29/11, o eclipse sincronizado com as laterais):
+   * nativo, da mesma fase do disco. Dentro da camada, como a velha: por cima da capa
+   * na ordem dos filhos. A lateral rasteriza-se outra vez a cada fotograma só durante
+   * a passagem (~0,8 s), e é uma tira fina.
+   */
+  sombra?:Animated.AnimatedAddition<number>|null;
+  /** A velha e o escuro no Core Animation (A8): em vez das duas de cima. */
+  quadrosDaVelha?:QuadrosDaCamada|null;quadrosDaSombra?:QuadrosDaCamada|null}){
   const t=pose3D.espessura;
   const g=geometriaDaLateral(lado,size,t);
   const meio=size/2-CAPA_FLUTUANTE.recuoDasLaterais;
@@ -88,24 +132,53 @@ const LateralDaCaixa=React.memo(function LateralDaCaixa({lado,size,pose3D,virar,
   const grupo=lado==='esquerda'?0:1;
   // Guardado entre desenhos: a lateral redesenha-se a cada faixa (a capa muda),
   // e um nó animado novo era religar o grafo nativo no instante do skip (2/10).
-  const estilo=useMemo(()=>({position:'absolute' as const,left:g.left,top:g.top,width:g.largura,height:g.altura,
+  const estilo=useMemo(()=>{
+    const base=!m?pose3D.pose:fechaACaixa?Animated.multiply(pose3D.pose,m.fecho):Animated.multiply(pose3D.pose,m.opacidades[grupo]);
+    return {position:'absolute' as const,left:g.left,top:g.top,width:g.largura,height:g.altura,
     overflow:'hidden' as const,backfaceVisibility:'hidden' as const,
-    opacity:!m?pose3D.pose:fechaACaixa?Animated.multiply(pose3D.pose,m.fecho):Animated.multiply(pose3D.pose,m.opacidades[grupo]),
-    transform:[...pose3D.postura,...depth(-t/2),{rotateY:virar},...colocar,...(fechaACaixa?[]:chegar(m,grupo,0.26*size))]}),
+    opacity:base,
+    transform:[...pose3D.postura,...depth(-t/2),{rotateY:virar},...colocar,...(fechaACaixa?[]:chegar(m,grupo,0.26*size))]};},
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lado,size,pose3D,virar,m,t]);
+  const sitio={position:'absolute' as const,left:g.imagem.x,top:g.imagem.y,width:size,height:size};
+  // Guardado entre desenhos, como o `estilo`: no skip a lateral redesenha-se (a
+  // capa nova), e um estilo animado novo era ligar outro nó a meio da passagem.
+  const estiloDaVelha=useMemo(()=>opacidadeDaVelha?[sitio,{opacity:opacidadeDaVelha}]:null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [g.imagem.x,g.imagem.y,size,opacidadeDaVelha]);
+  // Guardado entre desenhos, como a velha.
+  const estiloDaSombra=useMemo(()=>sombra?[StyleSheet.absoluteFill,{backgroundColor:'#000',opacity:sombra}]:null,[sombra]);
+  // No Core Animation (A8): em repouso a opacidade 0 do estilo, e a passagem por cima.
+  const velhaNativa=!!(QuadrosNativos&&quadrosDaVelha);
+  const estiloDaVelhaNativa=useMemo(()=>[sitio,{opacity:0}],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [g.imagem.x,g.imagem.y,size]);
   return <Animated.View pointerEvents="none" shouldRasterizeIOS style={estilo}>
     <View style={{width:g.largura,height:g.altura,overflow:'hidden',transform:[g.espelho==='x'?{scaleX:-1}:{scaleY:-1}]}}>
-      {artwork?<ImagemDaCapa source={{uri:artwork}} cachePolicy="memory-disk" contentFit="cover" style={{position:'absolute',left:g.imagem.x,top:g.imagem.y,width:size,height:size}} />:null}
+      {artwork?<ImagemDaCapa source={{uri:artwork}} cachePolicy="memory-disk" contentFit="cover" style={sitio} />:null}
+      {/* A opacidade só muda na totalidade (de 1 para 0): a lateral rasteriza-se
+          outra vez uma vez por skip. Sem achatar: o motor nativo anima esta vista. */}
+      {velha&&velhaNativa&&QuadrosNativos?<QuadrosNativos quadros={quadrosDaVelha} pointerEvents="none" style={estiloDaVelhaNativa}>
+        <ImagemDaCapa source={{uri:velha}} cachePolicy="memory-disk" contentFit="cover" style={StyleSheet.absoluteFill} />
+      </QuadrosNativos>
+      :velha&&estiloDaVelha?<Animated.View collapsable={false} style={estiloDaVelha}>
+        <ImagemDaCapa source={{uri:velha}} cachePolicy="memory-disk" contentFit="cover" style={StyleSheet.absoluteFill} />
+      </Animated.View>:null}
+      {QuadrosNativos&&quadrosDaSombra?<QuadrosNativos quadros={quadrosDaSombra} pointerEvents="none" style={SOMBRA_NATIVA} />
+        :sombra&&estiloDaSombra?<Animated.View collapsable={false} pointerEvents="none" style={estiloDaSombra} />:null}
     </View>
     <LinearGradient colors={veu} start={g.degrade.start} end={g.degrade.end} style={StyleSheet.absoluteFill} />
   </Animated.View>;
 });
 
 /** Duas faces do mesmo cubo. O motor de áudio vive fora destas transformações. */
-export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,aoRodar,raio=20,pose3D,aVista=true}:Props){
+export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,aoRodar,raio=20,pose3D,aVista=true,frenteTransparente=false,velhaDasLaterais=null,opacidadeDaVelha=null,sombrasDasLaterais=null,quadrosDasLaterais=null}:Props){
   const reduced=useReducedMotion();
   const progress=useRef(new Animated.Value(showLyrics?1:0)).current;
+  // Já nasce na face pedida. Uma mola 0 -> 0 marcava o cubo como a rodar e
+  // montava as letras no primeiro fotograma da abertura. Também evita repetir
+  // a mola do gesto quando o onChange chega às props.
+  const destinoDaVolta=useRef<number|null>(showLyrics?1:0);
   const [direction,setDirection]=useState(1);
   const [moving,setMoving]=useState(false);
   // O `moving` ja existia para calar as letras a meio da volta; agora tambem
@@ -141,6 +214,8 @@ export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,
   // a aparecer da proxima vez que se abrisse.
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;progress.stopAnimation();aoRodarRef.current?.(false);};},[progress]);
   const settle=useCallback((value:number)=>{
+    if(destinoDaVolta.current===value&&!latest.current.reduced)return;
+    destinoDaVolta.current=value;
     progress.stopAnimation();
     if(latest.current.reduced){progress.setValue(value);setMoving(false);return;}
     setMoving(true);
@@ -159,6 +234,7 @@ export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,
     // captura. A fase normal dá ao cubo a mesma decisão para arrastos laterais.
     onMoveShouldSetPanResponder:querGesto,
     onPanResponderGrant:()=>{
+      destinoDaVolta.current=null;
       progress.stopAnimation();setDirection(gesture.current.direction);setMoving(true);
     },
     onPanResponderMove:(_,g)=>{
@@ -192,6 +268,7 @@ export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,
       if(!g.active){
         if(!acceptsCubeSwipe(dx,dy))return;
         g.active=true;g.direction=cubeDirection(latest.current.showLyrics,dx);
+        destinoDaVolta.current=null;
         progress.stopAnimation();setDirection(g.direction);setMoving(true);
         element.setPointerCapture?.(g.pointer);
       }
@@ -259,16 +336,21 @@ export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,
       if(['ArrowLeft','ArrowRight','Enter',' '].includes(event.key)){event.preventDefault();onChange(!showLyrics);}
       else if(event.key==='Escape'&&showLyrics){event.preventDefault();onChange(false);}
     }}:{})} style={[{width:size,height:size},Platform.OS==='web'&&({touchAction:'pan-y',userSelect:'none'} as any)]}>
-    {pose3D?LATERAIS.map((l)=><LateralDaCaixa key={l.lado} lado={l.lado} size={size} pose3D={pose3D} virar={reduced?'0deg':virar} artwork={artwork} />):null}
+    {/* Cada lateral leva por cima a capa que sai (26/11, dentro dela a 27/11): fica
+        no skip, como a da frente, e a Ocultação apaga-a na totalidade com a mesma
+        opacidade nativa. Nada corre em JavaScript a meio da passagem. Em repouso é
+        a mesma imagem da de baixo, apagada. */}
+    {pose3D?LATERAIS.map((l)=><LateralDaCaixa key={l.lado} lado={l.lado} size={size} pose3D={pose3D} virar={reduced?'0deg':virar} artwork={artwork} velha={velhaDasLaterais??artwork} opacidadeDaVelha={opacidadeDaVelha} sombra={sombrasDasLaterais?.[l.lado]??null}
+          quadrosDaVelha={quadrosDasLaterais?.velha??null} quadrosDaSombra={quadrosDasLaterais?.sombras[l.lado]??null} />):null}
     {/* O lugar da face antes de ela pousar, e a luz que lhe dá a volta enquanto
         ainda não há download. Ver lib/montagemDaCapa.ts. */}
     {m?<Animated.View pointerEvents="none" style={[styles.fantasma,{borderRadius:raio,opacity:m.contorno,transform:transformDaFace}]} />:null}
     {m?<Animated.View pointerEvents="none" style={[styles.espera,{transform:transformDaFace}]}>
       <Animated.View style={[styles.luz,{opacity:m.luz.opacidade,transform:nos.luz}]} />
     </Animated.View>:null}
-    <Animated.View pointerEvents="none" aria-hidden={showLyrics} accessibilityElementsHidden={showLyrics} importantForAccessibility={showLyrics?'no-hide-descendants':'auto'} style={[styles.face,{borderRadius:raio},frontStyle3D??frontStyle]}>
+    <Animated.View pointerEvents="none" aria-hidden={showLyrics} accessibilityElementsHidden={showLyrics} importantForAccessibility={showLyrics?'no-hide-descendants':'auto'} style={[styles.face,{borderRadius:raio},frenteTransparente&&styles.semFundo,frontStyle3D??frontStyle]}>
       {front}
-      <Animated.View style={[StyleSheet.absoluteFill,{backgroundColor:'#000',opacity:nos.veuDaFrente}]} />
+      {frenteTransparente?null:<Animated.View style={[StyleSheet.absoluteFill,{backgroundColor:'#000',opacity:nos.veuDaFrente}]} />}
     </Animated.View>
     <Animated.View pointerEvents={showLyrics&&!moving?'auto':'none'} aria-hidden={!showLyrics} accessibilityElementsHidden={!showLyrics} importantForAccessibility={showLyrics?'auto':'no-hide-descendants'} style={[styles.face,{borderRadius:raio},lyricsStyle3D??lyricsStyle]}>
       {verso?<ImagemDaCapa source={{uri:verso.uri}} cachePolicy="memory-disk" contentFit="cover" blurRadius={verso.raio} style={[StyleSheet.absoluteFill,{opacity:0.6,transform:[{scale:1.12}]}]} />:null}
@@ -280,6 +362,7 @@ export function ArtworkLyricsCube({track,size,artwork,front,showLyrics,onChange,
   </View>;
 }
 const styles=StyleSheet.create({
+  semFundo:{backgroundColor:'transparent'},
   face:{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:'#16161d',borderRadius:20,overflow:'hidden',backfaceVisibility:'hidden'},
   fantasma:{position:'absolute',top:0,bottom:0,left:0,right:0,borderWidth:1,borderColor:'rgba(255,255,255,0.9)',backgroundColor:'rgba(255,255,255,0.05)',backfaceVisibility:'hidden'},
   espera:{position:'absolute',top:0,bottom:0,left:0,right:0,backfaceVisibility:'hidden'},

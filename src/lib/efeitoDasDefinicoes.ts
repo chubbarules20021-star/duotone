@@ -158,9 +158,70 @@ export function efeitoDoRadio(e: { ligado: boolean; aTocarRadio: boolean }): str
   return 'When the queue ends: your library first, then similar artists';
 }
 
+/**
+ * "Allow explicit content" (1/12, `lib/explicitas.ts`). Ligada explica-se
+ * sozinha. Desligada, diz o que faz e até onde: só onde se sabe qual é a
+ * explícita, e nunca na biblioteca de quem ouve.
+ */
+/**
+ * O "Auto pre-amp" (2/12, `lib/equalizer.ts`). Desligado, a descrição chega
+ * (é como sempre foi); ligado, diz o que se ouve e o que fazer.
+ */
+export function efeitoDoPreAmp(ligado: boolean): string | null {
+  return ligado ? 'Boosts lower the whole song · nothing gets compressed, turn the volume up' : null;
+}
+
+export function efeitoDasExplicitas(permitir: boolean): string | null {
+  if (permitir) return null;
+  return 'Clean versions where both exist · Radio and mixes skip explicit songs where we can tell';
+}
+
 // ---------------------------------------------------------------------------
 // O resto
 // ---------------------------------------------------------------------------
+
+/**
+ * Mostrar o outro aparelho (15/11). Ligada explica-se sozinha; desligada, o que
+ * se tem de ler é que só vale AQUI: o outro continua a ver este.
+ */
+export function efeitoDoOutroAparelho(e: { mostrar: boolean; outro: 'PC' | 'iPhone' }): string | null {
+  if (e.mostrar) return null;
+  return `Hidden here · your ${e.outro} still shows what plays on this ${e.outro === 'PC' ? 'iPhone' : 'PC'}`;
+}
+
+/**
+ * As Liked Songs no iPhone (15/11): quantas já estão cá, e à espera de quê.
+ * Desligada explica-se sozinha. As novas também descarregam, e isso diz-se.
+ */
+export function efeitoDasGostadas(e: {
+  ligada: boolean;
+  total: number;
+  descarregadas: number;
+  /** O lote a correr, e porque é que parou (sem rede, ou à espera do Wi-Fi). */
+  aCorrer: boolean;
+  espera: 'rede' | 'wifi' | null;
+}): string | null {
+  if (!e.ligada) return null;
+  if (e.total <= 0) return 'Songs you like will download to this iPhone';
+  const quantas = `${Math.min(e.descarregadas, e.total)} of ${e.total}`;
+  if (e.descarregadas >= e.total) return `All ${e.total} on this iPhone · new likes download too`;
+  if (e.espera === 'wifi') return `Waiting for Wi-Fi · ${quantas} on this iPhone`;
+  if (e.espera === 'rede') return `Waiting for a connection · ${quantas} on this iPhone`;
+  return e.aCorrer ? `Downloading ${quantas} · new likes download too` : `${quantas} on this iPhone`;
+}
+
+/**
+ * A língua (15/11): no iPhone a escolha só vale quando a app volta a abrir, e
+ * isso tem de se ler -- senão parecia que não fez nada. No PC a janela recarrega.
+ */
+export function efeitoDoIdioma(e: { escolhido: string; emVigor: string; nomeDoEscolhido: string }): string | null {
+  return e.escolhido !== e.emVigor ? `Switches to ${e.nomeDoEscolhido} the next time you open Duotone` : null;
+}
+
+/** O ecrã ambiente do PC (25/11): o que faz e quando. */
+export function efeitoDoEcraAmbiente(ligado: boolean): string | null {
+  return ligado ? 'Fills the screen after a minute alone with music playing' : null;
+}
 
 export function efeitoDeManterOEcra(ligado: boolean): string | null {
   return ligado ? 'The screen stays on while Duotone is open' : null;

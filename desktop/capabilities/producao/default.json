@@ -1,0 +1,21 @@
+{
+  "identifier": "default",
+  "description": "Só a janela principal, e só a origem da app (o servidor local). Nunca curingas: a ponte do Tauri existe também dentro do frame do YouTube e é esta lista que o trava.",
+  "windows": ["main", "mini"],
+  "remote": { "urls": ["http://localhost:18081/*", "http://localhost:18081"] },
+  "permissions": [
+    "core:default",
+    "allow-registo-da-pagina",
+    "allow-janela-minimizar", "allow-janela-alternar-maximizar", "allow-janela-fechar", "allow-janela-maximizada",
+    "allow-fechar-para-tabuleiro-ler", "allow-fechar-para-tabuleiro-definir",
+    "allow-arranque-ler", "allow-arranque-definir", "allow-barra-estado", "allow-barra-tirar-acao", "allow-notificacao-mensagem", "allow-notificacao-por-ler", "allow-atualizacao-procurar", "allow-spotify-ligado", "allow-sessao-de-media-definir", "allow-spotify-entrar", "allow-spotify-sair", "allow-spotify-consultar", "allow-atualizacao-descarga", "allow-atualizacao-instalar", "allow-saude-ler", "allow-segundos-sem-interacao", "allow-diagnostico-recursos",
+    "allow-mini-alternar", "allow-mini-esta-aberto", "allow-mini-estado", "allow-mini-modo-limpo",
+    "allow-ambiente-ler", "allow-ambiente-ecra",
+    "allow-vidro-ler", "allow-vidro-definir", "allow-vidro-reiniciar",
+    "allow-mini-pronto", "allow-mini-pega", "allow-mini-lista", "allow-mini-ignorar-rato", "allow-mini-comando",
+    "allow-yt-pesquisa", "allow-ytmusic-pesquisa", "allow-yt-mix", "allow-yt-refrao", "allow-ytmusic-artista", "allow-ytmusic-radio", "allow-ytmusic-letra",
+    "allow-catalogo-pedir", "allow-supabase-pedir", "allow-spotify-embed", "allow-apple-playlist", "allow-deezer-link",
+    "allow-innertube-pedir", "allow-innertube-aquecer", "allow-googlevideo-sondar", "allow-audio-registar", "allow-audio-adiantar", "allow-audio-na-cache",
+    "allow-audio-descarregar", "allow-audio-cancelar-download", "allow-audio-tirar-download", "allow-audio-no-disco"
+  ]
+}

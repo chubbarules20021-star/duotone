@@ -4,8 +4,9 @@
  * Havia texto de 8, 9 e 10 pt espalhado pelos ecrãs -- datas no chat, rótulos,
  * a marca dos avisos. Este teste lê os ecrãs e os componentes do iPhone como
  * TEXTO e falha com um `fontSize` abaixo de 11 fora das exceções de baixo, que
- * não são texto para ler: escalas de gráficos e do equalizador (têm de caber
- * numa coluna estreita) e emblemas com um número ou duas letras.
+ * não são texto para ler: escalas de gráficos (têm de caber numa coluna
+ * estreita) e emblemas com um número ou duas letras. O equalizador saiu delas a
+ * 1/12: as bandas passaram a frequências, e cabem a 11 pt.
  *
  * Correr: node --experimental-strip-types scripts/test-letra-minima.ts
  */
@@ -17,7 +18,6 @@ const MINIMO = 11;
 /** Ficheiro → porque é que ali pode ser mais pequeno. */
 const EXCECOES: Record<string, string> = {
   'src/components/BarraVelocidade.tsx': 'a régua por baixo da barra da velocidade',
-  'src/components/Equalizador.tsx': 'os valores e os nomes das dez bandas, numa décima da largura',
   'src/components/PlayerRoot.tsx': 'o "1" dentro do ícone do repeat',
   'src/components/BotaoDasMensagens.tsx': 'o número no emblema das mensagens',
   'src/components/ProfileHero.tsx': 'o número no emblema do perfil',

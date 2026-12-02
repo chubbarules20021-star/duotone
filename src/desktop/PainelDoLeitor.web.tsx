@@ -5,18 +5,19 @@ import { LyricsView } from '../components/LyricsView';
 import { BarreiraDeErros } from '../components/BarreiraDeErros';
 import { usePlayer } from '../state/player';
 import { comCatalogo, garantirCatalogo, useCatalogoDeFaixas } from '../state/catalogoDeFaixas';
-import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { useReducedMotion } from '../hooks/useReducedMotion';
-import { FilaDoLeitor } from './FilaDoLeitor.web';
+import { AgoraNaFila, FilaDoLeitor, OrigemNoPainel } from './FilaDoLeitor.web';
 import { SobreAMusica } from './SobreAMusica.web';
 import { SeparadorDoPainel } from './SeparadorDeLargura.web';
-import { Artwork, Empty } from './ui.web';
-import { COR, ESP, ESTADO, FONT, TIPO } from './tokens.web';
+import { Empty } from './ui.web';
+import { COR, ESP, ESTADO, FONT } from './tokens.web';
 import type { CommonPageProps } from './rotas';
 import { usePainelDoLeitor, type AbaDoPainel as Aba } from './estadoDoPainel.web';
 
 import { FRASES_DOS_ESTADOS } from '../lib/frasesDosEstados';
-const DURACAO_DA_RECOLHA = 240;
+/** Quanto o painel leva a abrir (a curva de entrada) e a fechar (o conteúdo apaga-se e o lugar fecha a seguir). */
+const DURACAO_DA_ABERTURA = 460;
+const DURACAO_DO_FECHO = 400;
 /** As abas do painel, por ordem, e o nome de cada (31/10: a terceira, About, é nova). */
 const ABAS: readonly Aba[] = ['fila', 'letras', 'sobre'];
 const ROTULO_DA_ABA: Record<Aba, string> = { fila: 'Queue', letras: 'Lyrics', sobre: 'About' };
@@ -48,19 +49,14 @@ function ConteudoDoPainel({ aba, more, notify }: Pick<CommonPageProps, 'more' | 
   useCatalogoDeFaixas((s) => s.versao);
   useEffect(() => { if (current) void garantirCatalogo([current]); }, [current]);
   const track = current ? comCatalogo(current) : null;
-  const identidade = track ? <View style={s.atual}>
-    <Text style={s.rotulo}>Now playing</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Options for ${tituloDaFaixa(track)}`}
-      onPress={() => more(track)} style={({ hovered }: any) => [s.faixaAtual, hovered && { backgroundColor: COR.hover }]}>
-      <Artwork track={track} size={42} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={s.titulo}>{tituloDaFaixa(track)}</Text>
-        <Text numberOfLines={1} style={s.artista}>{displayArtist(track)}</Text>
-      </View>
-      <Ionicons name="ellipsis-horizontal" size={16} color={COR.textoMedio} />
-    </Pressable>
-  </View> : <Empty icon="musical-notes-outline" title={FRASES_DOS_ESTADOS.nadaATocar.titulo} body={FRASES_DOS_ESTADOS.nadaATocar.corpo} />;
-  if (aba === 'fila') return <FilaDoLeitor more={more} notify={notify} atual={identidade} />;
+  // A que toca (25/11, a proposta A da maquete do cartão): a mesma do Up next do Now
+  // Playing, com o "…" do menu da música. Era uma caixa cinzenta.
+  const identidade = track ? <AgoraNaFila track={track} aoMenu={() => more(track)} />
+    : <Empty icon="musical-notes-outline" title={FRASES_DOS_ESTADOS.nadaATocar.titulo} body={FRASES_DOS_ESTADOS.nadaATocar.corpo} />;
+  // Aqui não há o topo do Now Playing a dizer de onde é a fila: diz-se na linha do Radio.
+  // Na fila, sem a linha da que toca (27/11, a opção A): repetia a barra de baixo. Sem
+  // nada a tocar, fica o vazio.
+  if (aba === 'fila') return <FilaDoLeitor more={more} notify={notify} atual={track ? null : identidade} origem={<OrigemNoPainel />} />;
   // O About (31/10): o artista e a música, o mesmo do cartão do Now Playing.
   if (aba === 'sobre') return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: ESP.sm }}>{track ? <SobreAMusica track={track} more={more} notify={notify} /> : identidade}</ScrollView>;
   return <View style={{ flex: 1, minHeight: 0 }}>
@@ -69,18 +65,26 @@ function ConteudoDoPainel({ aba, more, notify }: Pick<CommonPageProps, 'more' | 
   </View>;
 }
 
-/** A seta vive no canto do conteúdo, também por cima do Now Playing grande. */
-export function PainelDoLeitor({ children, more, notify }: Pick<CommonPageProps, 'more' | 'notify'> & { children: React.ReactNode }) {
-  // Com o Now Playing aberto o painel recolhe-se (31/10: a página já tem a fila, a letra e o About).
-  const aberto = usePainelDoLeitor((st) => st.aberto && !st.escondido);
+/**
+ * O painel da fila, da letra e do About, à direita da página. `sobre` é o que se
+ * desenha por cima da página E do painel (o Now Playing, 23/11): com ele aberto o
+ * painel não fecha o lugar, apaga-se por baixo, e o leitor fica com a largura toda
+ * sem nada mudar de tamanho a meio da capa a voar.
+ */
+export function PainelDoLeitor({ children, more, notify, sobre = null }: Pick<CommonPageProps, 'more' | 'notify'> & { children: React.ReactNode; sobre?: React.ReactNode }) {
+  // O lugar do painel é o que está aberto na loja; com o Now Playing aberto (31/10:
+  // a página já tem a fila, a letra e o About) o conteúdo apaga-se, e o lugar fica.
+  const abertoNaLoja = usePainelDoLeitor((st) => st.aberto);
+  const escondido = usePainelDoLeitor((st) => st.escondido);
+  const aberto = abertoNaLoja && !escondido;
   const abaAtual = usePainelDoLeitor((st) => st.aba);
   const estado = { aberto, aba: abaAtual };
   const setEstado = (f: (antes: { aberto: boolean; aba: Aba }) => { aberto: boolean; aba: Aba }) =>
     usePainelDoLeitor.setState((st) => f({ aberto: st.aberto, aba: st.aba }));
-  const [conteudoMontado, setConteudoMontado] = useState(estado.aberto);
-  // O painel no sítio (ou a deslizar para fora). Separado do `aberto`: ao
-  // abrir, monta-se fora do ecrã e só no fotograma seguinte desliza para dentro.
-  const [noSitio, setNoSitio] = useState(estado.aberto);
+  const [conteudoMontado, setConteudoMontado] = useState(abertoNaLoja);
+  // O painel no sítio (ou a sair). Separado do `aberto`: ao abrir, monta-se fechado
+  // e só no fotograma seguinte abre, para a transição ter de onde partir.
+  const [noSitio, setNoSitio] = useState(abertoNaLoja);
   const menosMovimento = useReducedMotion();
   const { width } = useWindowDimensions();
   const porCima = width < 1100;
@@ -92,52 +96,35 @@ export function PainelDoLeitor({ children, more, notify }: Pick<CommonPageProps,
     // deslizar nada: ver `focarSemDeslizar`.
     requestAnimationFrame(() => focarSemDeslizar(document.getElementById(ID_DA_SETA)));
   }, []);
-  // A página reserva os 340 px (encostado) ou o painel fica por cima dela.
-  const [encostado, setEncostado] = useState(estado.aberto && !porCima);
-  // A página acabou de mudar de largura: aparece de 0,7 a 1 num instante, e a
-  // grelha a arrumar-se de novo não se vê como um salto.
-  const [assentar, setAssentar] = useState(false);
-  const encostadoRef = useRef(encostado);
-  const mudarLargura = (v: boolean) => {
-    if (encostadoRef.current === v) return;
-    encostadoRef.current = v;
-    setEncostado(v);
-    if (menosMovimento) return;
-    setAssentar(true);
-    requestAnimationFrame(() => requestAnimationFrame(() => setAssentar(false)));
-  };
   /*
-   * Abrir e fechar (11/10, depois da 4.9.3: "abre, empurra tudo e dá teleport
-   * num frame"). Só se anima o `transform`; a página nunca muda de largura
-   * enquanto o painel se mexe:
-   *   - abrir: o painel desliza POR CIMA da página; quando chega, a página
-   *     encolhe por baixo dele (com o `assentar`), e o foco vai para o fechar;
-   *   - fechar: a página alarga logo, por baixo do painel, e ele desliza para
-   *     fora a destapá-la.
-   * Animar a largura (a 4.9.2) arrumava a página toda a cada fotograma.
+   * Abrir e fechar (23/11, a correção da maquete "Painel e leitor a abrir"; o João:
+   * "continua sem estar clean"). Encostado, o LUGAR do painel cresce e a página
+   * encolhe com ele, no mesmo movimento: a casca anima a `width` do painel com a curva
+   * de entrada. A fila entra lá dentro um pouco depois; a fechar, apaga-se primeiro e o
+   * lugar fecha a seguir. (A 1.ª versão animava a variável `--dt-painel-encostado`,
+   * registada e herdada: cada fotograma recalculava o estilo da página inteira, e o
+   * João viu-o a poucos fps. A variável agora é fixa durante a animação, ver abaixo.) Nada de fundo, sombra nem piscar (a 11/10 o painel
+   * deslizava por cima e a página encolhia de uma vez quando ele chegava).
+   * Por cima da página (janela estreita) continua a deslizar pelo `transform`.
+   * A página volta a mudar de largura em cada fotograma (o que a 4.9.2 deixou): as
+   * tabelas só desenham as linhas à vista.
    */
   useEffect(() => {
     const quadros: number[] = [];
     const tempos: ReturnType<typeof setTimeout>[] = [];
-    if (estado.aberto) {
+    if (abertoNaLoja) {
       setConteudoMontado(true);
-      if (menosMovimento) {
-        setNoSitio(true);
-        mudarLargura(!porCima);
-        quadros.push(requestAnimationFrame(() => focarSemDeslizar(fecharRef.current)));
-      } else {
-        quadros.push(requestAnimationFrame(() => { quadros.push(requestAnimationFrame(() => setNoSitio(true))); }));
-        tempos.push(setTimeout(() => { mudarLargura(!porCima); focarSemDeslizar(fecharRef.current); }, DURACAO_DA_RECOLHA));
-      }
+      if (menosMovimento) setNoSitio(true);
+      else quadros.push(requestAnimationFrame(() => { quadros.push(requestAnimationFrame(() => setNoSitio(true))); }));
+      if (!escondido) tempos.push(setTimeout(() => focarSemDeslizar(fecharRef.current), menosMovimento ? 0 : DURACAO_DA_ABERTURA));
     } else {
-      mudarLargura(false);
       setNoSitio(false);
       // O conteúdo fica até o painel acabar de sair.
-      tempos.push(setTimeout(() => setConteudoMontado(false), menosMovimento ? 0 : DURACAO_DA_RECOLHA));
+      tempos.push(setTimeout(() => setConteudoMontado(false), menosMovimento ? 0 : DURACAO_DO_FECHO));
     }
     return () => { quadros.forEach(cancelAnimationFrame); tempos.forEach(clearTimeout); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [estado.aberto, menosMovimento, porCima]);
+  }, [abertoNaLoja, menosMovimento]);
   useEffect(() => {
     if (!estado.aberto) return;
     const aoEscape = (e: KeyboardEvent) => {
@@ -149,28 +136,45 @@ export function PainelDoLeitor({ children, more, notify }: Pick<CommonPageProps,
     window.addEventListener('keydown', aoEscape);
     return () => window.removeEventListener('keydown', aoEscape);
   }, [estado.aberto, fechar]);
-  const porCimaAgora = !encostado;
-  // `overflow: clip`, e não `hidden`: um `hidden` ainda se deixa deslizar por
-  // código, e foi isso que empurrou a janela toda para a esquerda.
-  return <div style={{ display: 'flex', flexDirection: 'row', flex: '1 1 0%', minWidth: 0, minHeight: 0, position: 'relative', overflow: 'clip' }}>
-    <div style={{
-      display: 'flex', flexDirection: 'column', flex: '1 1 0%', minWidth: 0, minHeight: 0,
-      opacity: assentar ? 0.7 : 1, transition: assentar ? 'none' : 'opacity 220ms var(--dt-curva)',
-    }}>{children}</div>
-    {/* Encostado (a página reserva o lugar) ou por cima dela. Na janela
-        estreita fica sempre por cima. */}
+  // Encostado: a página reserva o lugar dele. Por cima (janela estreita), não.
+  const encostado = noSitio && !porCima;
+  const porCimaAgora = porCima;
+  // O fundo da página estica por trás do lugar do painel desde que ele começa a abrir até
+  // acabar de fechar (o conteúdo montado): fixo durante a animação, para nada recalcular o
+  // estilo a cada fotograma. A página e o lugar juntos têm sempre a largura toda, por isso o
+  // fundo chega sempre à borda da janela, cresça ou encolha o lugar.
+  const fundoPorTras = !porCima && conteudoMontado;
+  // O fundo da página passa por trás do painel encostado (23/11, o João: "a barra lateral
+  // não está a absorver a cor do resto da página"): o painel é transparente, e as camadas
+  // `fundo-da-pagina` (a cor do artista, a lavagem da playlist e a das Liked Songs) esticam
+  // para a direita esta largura (casca.web.tsx). Por cima da página não: aí leva fundo.
+  return <div style={{ display: 'flex', flexDirection: 'row', flex: '1 1 0%', minWidth: 0, minHeight: 0, position: 'relative', overflowX: 'clip', overflowY: 'visible',
+    ['--dt-painel-encostado' as any]: fundoPorTras ? 'var(--dt-painel, 340px)' : '0px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0%', minWidth: 0, minHeight: 0 }}>{children}</div>
+    {/* Encostado (a página reserva o lugar, que cresce com ela) ou por cima dela.
+        Na janela estreita fica sempre por cima. */}
     <div id="painel-do-leitor" role="complementary" aria-label="Queue and lyrics" data-dt="painel-do-leitor"
+      data-encostado={porCimaAgora ? undefined : ''} data-aberto={noSitio ? '' : undefined}
       inert={!estado.aberto} aria-hidden={!estado.aberto} style={{
       display: 'flex', flexDirection: 'column', flexShrink: 0, minHeight: 0, overflow: 'hidden', zIndex: 30,
       position: porCimaAgora ? 'absolute' : 'relative', right: porCimaAgora ? 0 : undefined,
       top: porCimaAgora ? 0 : undefined, bottom: porCimaAgora ? 0 : undefined,
-      // A largura é a variável da raiz (31/10, `estadoDasBarras.web.ts`): o painel é ajustável e
-      // arrastar não passa pelo React.
-      width: 'var(--dt-painel, 340px)', maxWidth: '100%',
-      transform: `translateX(${noSitio ? 0 : 100}%)`,
+      // Encostado, a largura é a do lugar, que a casca anima de 0 até à do painel; por cima,
+      // a do painel (31/10, `estadoDasBarras.web.ts`: ajustável, e arrastar não passa pelo React).
+      width: porCimaAgora || encostado ? 'var(--dt-painel, 340px)' : '0px', maxWidth: '100%',
+      transform: porCimaAgora ? `translateX(${noSitio ? 0 : 100}%)` : undefined,
       pointerEvents: estado.aberto ? 'auto' : 'none',
       boxShadow: porCimaAgora && noSitio ? '-16px 0 44px rgba(0,0,0,0.3)' : undefined,
+      // Encostado, o painel é a mesma superfície da página (9/11): sem fundo nem
+      // linha, separa-o o espaço. Por cima da página leva fundo.
+      backgroundColor: porCimaAgora ? FUNDO_POR_CIMA : 'transparent',
+      // As transições estão TODAS no CSS da casca (`painel-do-leitor`, `painel-dentro`).
+      // Um `transition` aqui substituía as de lá por inteiro: de
+      // 9/11 a 22/11 o painel abria e fechava aos saltos. O "menos movimento" desliga-as lá.
     }}>
+    {/* O conteúdo, com a largura do painel e encostado à direita: o lugar abre-se por
+        cima dele. Entra depois do lugar, e apaga-se com o Now Playing por cima. */}
+    <div data-dt="painel-dentro" data-visivel={noSitio ? '' : undefined} data-escondido={escondido ? '' : undefined}>
     {(estado.aberto || conteudoMontado) && <SeparadorDoPainel />}
     {(estado.aberto || conteudoMontado) && <View style={[s.painel, porCima && { maxWidth: '100%' }]}>
       <View style={s.cabeca}>
@@ -189,8 +193,9 @@ export function PainelDoLeitor({ children, more, notify }: Pick<CommonPageProps,
             accessibilityState={{ selected: estado.aba === aba }}
             {...({ 'aria-controls': 'conteudo-do-painel', 'aria-selected': estado.aba === aba, tabIndex: estado.aba === aba ? 0 : -1 } as any)}
             onPress={() => setEstado((antes) => ({ ...antes, aba }))}
-            style={({ hovered, focused }: any) => [s.aba, estado.aba === aba ? ESTADO.escolhido : (hovered || focused) && { backgroundColor: ESTADO.hover }]}>
-            <Text style={[s.abaTexto, estado.aba === aba && { color: COR.texto }]}>{ROTULO_DA_ABA[aba]}</Text>
+            style={[s.aba, estado.aba === aba && ESTADO.linhaEscolhida]}>
+            {/* Texto com a linha de aço por baixo da aberta (25/11): o João não quer pílulas como seletores. */}
+            {({ hovered, focused }: any) => <Text style={[s.abaTexto, (estado.aba === aba || hovered || focused) && { color: COR.texto }]}>{ROTULO_DA_ABA[aba]}</Text>}
           </Pressable>)}
         </View>
         <Pressable ref={fecharRef} accessibilityRole="button" accessibilityLabel="Close queue and lyrics panel" onPress={fechar}
@@ -206,6 +211,8 @@ export function PainelDoLeitor({ children, more, notify }: Pick<CommonPageProps,
       </View>
     </View>}
     </div>
+    </div>
+    {sobre}
   </div>;
 }
 
@@ -218,18 +225,17 @@ function focarSemDeslizar(el: any) {
   try { el?.focus?.({ preventScroll: true }); } catch { /* sem foco, continua */ }
 }
 
+/** O fundo do painel quando flutua por cima da página. */
+const FUNDO_POR_CIMA = 'rgba(12,12,16,0.96)';
+
 const s = StyleSheet.create({
-  painel: { flex: 1, width: '100%', flexShrink: 0, minHeight: 0, borderLeftWidth: 1, borderLeftColor: COR.linhaSuave,
-    backgroundColor: 'rgba(12,12,16,0.96)' },
-  cabeca: { height: 58, paddingHorizontal: ESP.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  abas: { flexDirection: 'row', gap: ESP.xs },
-  aba: { borderRadius: 999, paddingHorizontal: ESP.md, paddingVertical: ESP.sm },
-  abaTexto: { fontFamily: FONT.body, color: COR.textoMedio, fontSize: 13, fontWeight: '600' },
-  seta: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  painel: { flex: 1, width: '100%', flexShrink: 0, minHeight: 0 },
+  // As abas assentam num fio, como as do cartão do Now Playing (25/11).
+  cabeca: { height: 52, marginHorizontal: ESP.md, flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between',
+    boxShadow: 'inset 0 -1px 0 rgba(233,234,238,.07)' } as any,
+  abas: { flexDirection: 'row', gap: 20 },
+  aba: { justifyContent: 'flex-end', paddingBottom: 14 },
+  abaTexto: { fontFamily: FONT.display, color: COR.textoMedio, fontSize: 14, fontWeight: '650' as any },
+  seta: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
   setaDaBarra: { width: 46, height: 37, alignItems: 'center', justifyContent: 'center', WebkitAppRegion: 'no-drag' } as any,
-  atual: { paddingHorizontal: ESP.md, paddingBottom: ESP.md },
-  rotulo: { fontFamily: FONT.body, color: COR.textoFraco, fontSize: 11, marginVertical: ESP.sm },
-  faixaAtual: { flexDirection: 'row', gap: ESP.sm, alignItems: 'center', padding: ESP.sm, borderRadius: 8, backgroundColor: COR.elevado },
-  titulo: { fontFamily: FONT.body, color: COR.texto, fontSize: 13, fontWeight: '600' },
-  artista: { ...TIPO.legenda, color: COR.textoFraco, marginTop: 2 },
 });

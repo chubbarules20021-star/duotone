@@ -4,12 +4,14 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-na
 import { BottomSheet, BottomSheetFlatList } from './BottomSheet';
 import { Input } from './Input';
 import { TrackActionsSheet } from './TrackActionsSheet';
+import { SeletorDeTexto } from './SeletorDeTexto';
 import { TrackRow } from './TrackRow';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { correspondeAPesquisa } from '../lib/searchText';
 import type { OrdemDoArtista } from '../lib/prefs';
 import { colors, ESCALA_MAXIMA, radii, spacing } from '../theme';
 import type { Track } from '../types';
+import type { OrigemDaFila } from '../lib/origemDaFila';
 import { FRASES_DOS_ESTADOS } from '../lib/frasesDosEstados';
 
 type Item = { tipo: 'grupo'; rotulo: string } | { tipo: 'faixa'; faixa: Track };
@@ -18,18 +20,17 @@ const chave = (t: Track) => `${t.source}:${t.sourceId}`;
 /**
  * Todas as músicas de um artista (23/10, `docs/artista-ios-maquete.html`): o
  * "›" das Top Songs abre-as numa folha, por cima da página. Têm pesquisa, Most
- * played / Newest, Play e Shuffle, e as tuas separadas das dele. São as que a
- * página já tem em memória: abrir, procurar e ordenar não fazem pedidos.
+ * played / Newest, Play e Shuffle, numa lista só (16/11: as tuas com o coração,
+ * e já não à parte das dele). São as que a página já tem em memória: abrir,
+ * procurar e ordenar não fazem pedidos.
  */
 export function MusicasDoArtistaSheet({
-  visible, onClose, nome, musicas, chavesTuas, ordem, mostrarOrdem, aoMudarOrdem, detalhe, aoTocar, aoTocarTudo, aoMudarBiblioteca,
+  visible, onClose, musicas, ordem, mostrarOrdem, aoMudarOrdem, detalhe, aoTocar, aoTocarTudo, aoMudarBiblioteca, origem,
 }: {
   visible: boolean;
   onClose: () => void;
-  nome: string;
-  /** Na ordem da página: as tuas primeiro, depois as dele. */
+  /** Na ordem da página. */
   musicas: readonly Track[];
-  chavesTuas: ReadonlySet<string>;
   ordem: OrdemDoArtista;
   mostrarOrdem: boolean;
   aoMudarOrdem: (o: OrdemDoArtista) => void;
@@ -38,6 +39,8 @@ export function MusicasDoArtistaSheet({
   aoTocar: (t: Track) => void;
   aoTocarTudo: (baralhar: boolean) => void;
   aoMudarBiblioteca?: () => void;
+  /** De onde são (o artista), para o "Play now" do menu o dizer no topo do leitor (25/11). */
+  origem?: OrigemDaFila | null;
 }) {
   const { height } = useWindowDimensions();
   const [pesquisa, setPesquisa] = React.useState('');
@@ -47,13 +50,9 @@ export function MusicasDoArtistaSheet({
   const itens = React.useMemo<Item[]>(() => {
     const q = pesquisa.trim();
     const passa = (t: Track) => !q || correspondeAPesquisa(q, tituloDaFaixa(t), displayArtist(t), t.album);
-    const tuas = musicas.filter((t) => chavesTuas.has(chave(t)) && passa(t));
-    const dele = musicas.filter((t) => !chavesTuas.has(chave(t)) && passa(t));
-    const fora: Item[] = [];
-    if (tuas.length) fora.push({ tipo: 'grupo', rotulo: `In your library · ${tuas.length}` }, ...tuas.map((faixa) => ({ tipo: 'faixa' as const, faixa })));
-    if (dele.length) fora.push({ tipo: 'grupo', rotulo: `More from ${nome} · ${dele.length}` }, ...dele.map((faixa) => ({ tipo: 'faixa' as const, faixa })));
-    return fora;
-  }, [musicas, chavesTuas, pesquisa, nome]);
+    // Uma lista só (16/11), pela ordem da página: as tuas levam o coração da linha.
+    return musicas.filter(passa).map((faixa) => ({ tipo: 'faixa' as const, faixa }));
+  }, [musicas, pesquisa]);
 
   return (
     <BottomSheet visible={visible} onClose={onClose} titulo="Songs">
@@ -61,14 +60,10 @@ export function MusicasDoArtistaSheet({
         <Input icon="search" placeholder={`Search ${musicas.length} songs`} value={pesquisa} onChangeText={setPesquisa}
           onClear={() => setPesquisa('')} autoCorrect={false} returnKeyType="search" />
         {mostrarOrdem ? (
-          <View style={styles.ordem} accessibilityRole="radiogroup">
-            {([['ouvidas', 'Most played'], ['recentes', 'Newest']] as const).map(([o, rotulo]) => (
-              <Pressable key={o} accessibilityRole="radio" accessibilityState={{ selected: ordem === o }} hitSlop={4}
-                style={[styles.ordemOpcao, ordem === o && styles.ordemOpcaoAtiva]} onPress={() => aoMudarOrdem(o)}>
-                <Text maxFontSizeMultiplier={ESCALA_MAXIMA.fixa} style={[styles.ordemTexto, ordem === o && { color: colors.text }]}>{rotulo}</Text>
-              </Pressable>
-            ))}
-          </View>
+          // A ordem: texto com a linha de luz (28/11, E6 da análise do iPhone).
+          <SeletorDeTexto tamanho="pequeno" fio rotulo="Sort"
+            opcoes={[{ id: 'ouvidas', label: 'Most played' }, { id: 'recentes', label: 'Newest' }] as const}
+            valor={ordem} aoEscolher={aoMudarOrdem} />
         ) : null}
         <View style={styles.tocarTudo}>
           {([['play', 'Play', false], ['shuffle', 'Shuffle', true]] as const).map(([icone, rotulo, baralhar]) => (
@@ -96,17 +91,13 @@ export function MusicasDoArtistaSheet({
               onPress={() => aoTocar(item.faixa)} onAction={() => setAcao(item.faixa)} />}
       />
       {/* O menu de uma música abre-se DENTRO da folha: uma folha ao lado desta não aparecia por cima dela. */}
-      <TrackActionsSheet visible={!!acao} track={acao} onClose={() => setAcao(null)} aoMudarBiblioteca={aoMudarBiblioteca} />
+      <TrackActionsSheet visible={!!acao} track={acao} origem={origem} onClose={() => setAcao(null)} aoMudarBiblioteca={aoMudarBiblioteca} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
   cima: { paddingHorizontal: spacing.xl, gap: spacing.md, paddingBottom: spacing.sm },
-  ordem: { flexDirection: 'row', padding: 2, borderRadius: radii.pill, backgroundColor: colors.surface },
-  ordemOpcao: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: radii.pill },
-  ordemOpcaoAtiva: { backgroundColor: colors.surfaceHigh },
-  ordemTexto: { fontSize: 13, fontWeight: '600', color: colors.textSecondary },
   tocarTudo: { flexDirection: 'row', gap: spacing.md },
   botao: {
     flex: 1, height: 42, borderRadius: radii.md, borderCurve: 'continuous', backgroundColor: colors.surface,

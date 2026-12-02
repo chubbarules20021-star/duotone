@@ -5,7 +5,7 @@
  * `withInternet` desmontava os ecrãs. Agora abrem com a última cópia (a lista
  * das playlists e as faixas de cada uma, em disco) e toca-se o que está no
  * iPhone. Aqui ficam as contas e as frases, sem imports: testado em Node puro
- * (`scripts/test-playlists-sem-rede.ts`).
+ * (`scripts/test-auditoria-faria-ja.ts`).
  */
 
 export type NaCopia = { total: number; aqui: number };

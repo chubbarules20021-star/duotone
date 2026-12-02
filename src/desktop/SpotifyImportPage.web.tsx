@@ -4,6 +4,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { addTracksToPlaylist, createPlaylist, deletePlaylist } from '../api/playlists';
 import { usePlaylists } from '../state/playlists';
 import { searchYouTubeFreeWithChannel } from '../api/ytSearchFree';
+import { cancoesParaImportar } from '../api/ytMusic';
 import { parseSpotifyCsv, type SpotifyCsvRow } from '../lib/spotifyCsv';
 import {
   confidentTracks,
@@ -15,8 +16,9 @@ import {
 } from '../lib/spotifyImport';
 import type { Playlist, Track } from '../types';
 import { SpotifyReview } from './SpotifyReview.web';
+import { ContaDoSpotifyPc } from './ContaDoSpotifyPc.web';
 import { BotaoVoltar, Button, ContentScroll, Field, Page } from './ui.web';
-import { COR, RAIO } from './tokens.web';
+import { COR, ESTADO, RAIO } from './tokens.web';
 
 import { avisarErro, avisarInfo } from '../lib/avisoDeRemocao';
 import { mensagemDeErro } from '../lib/mensagemDeErro';
@@ -32,6 +34,9 @@ import { mensagemDeErro } from '../lib/mensagemDeErro';
  * faixas demoram minutos de pesquisa — o sítio para isso é o computador,
  * não o telemóvel a gastar bateria. A biblioteca vive no Supabase, portanto
  * o resultado aparece no iPhone sozinho.
+ *
+ * Por cima, desde 10/11, a conta do Spotify (`ContaDoSpotifyPc`): entrar no
+ * Spotify e trazer as Liked Songs e as playlists sem passar pelo Exportify.
  */
 
 type Phase = 'idle' | 'parsed' | 'running' | 'done';
@@ -194,6 +199,8 @@ export function SpotifyImportPage({ back, notify }: { back: () => void; notify: 
         signal: abort.current.signal,
         resumeFrom: resolved.current,
         search: searchYouTubeFreeWithChannel,
+        // Primeiro as canções do YouTube Music (10/11), como na fila de importações.
+        searchSongs: (q) => cancoesParaImportar(q),
         onProgress: setProgress,
       });
     } catch (e: any) {
@@ -260,12 +267,13 @@ export function SpotifyImportPage({ back, notify }: { back: () => void; notify: 
   return (
     <Page
       title="Import from Spotify"
-      subtitle="Export your playlists with Exportify and bring them into Duotone."
+      subtitle="Connect your account, or bring an Exportify CSV."
       action={
         <BotaoVoltar onPress={back} />
       }
     >
       <ContentScroll>
+        <ContaDoSpotifyPc aoComecar={back} />
         <View style={s.panel}>
           {/* Como obter o ficheiro */}
           <View style={s.hint}>
@@ -405,7 +413,10 @@ export function SpotifyImportPage({ back, notify }: { back: () => void; notify: 
                     <Pressable
                       key={p.id}
                       onPress={() => setTarget(p.id)}
-                      style={[s.choice, s.indent, target === p.id && { borderColor: COR.metalClaro }]}
+                      accessibilityRole={'radio' as any}
+                      accessibilityState={{ checked: target === p.id }}
+                      // O hover das linhas das Definições (24/11, a lista "Refinar o PC"): só mudavam depois do clique.
+                      style={({ hovered }: any) => [s.choice, s.indent, target === p.id && { borderColor: COR.metalClaro }, hovered && target !== p.id && { backgroundColor: ESTADO.hover }]}
                     >
                       <Ionicons
                         name={target === p.id ? 'checkmark-circle' : 'ellipse-outline'}
@@ -490,7 +501,9 @@ function Choice({
   return (
     <Pressable
       onPress={onPress}
-      style={[s.choice, selected && { backgroundColor: COR.metalSuave, borderColor: COR.metalClaro }]}
+      accessibilityRole={'radio' as any}
+      accessibilityState={{ checked: selected }}
+      style={({ hovered }: any) => [s.choice, selected && { backgroundColor: COR.metalSuave, borderColor: COR.metalClaro }, hovered && !selected && { backgroundColor: ESTADO.hover }]}
     >
       <Ionicons
         name={selected ? 'radio-button-on' : 'radio-button-off'}

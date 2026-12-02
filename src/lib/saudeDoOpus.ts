@@ -16,7 +16,7 @@
  * Só conta o MOTOR: uma conversão que falhou (`OPUS_INVALIDO`) é um defeito do
  * conversor com aquele ficheiro, e a rede é da rede.
  *
- * Sem imports: `scripts/test-saude-do-opus.ts` corre isto em Node.
+ * Sem imports: `scripts/test-escolha-codec.ts` corre isto em Node.
  */
 
 /** O interruptor interno. `false` = a app só pede AAC, como antes da entrega 3. */

@@ -1,7 +1,7 @@
 /**
  * Os atalhos fixados na lateral do PC (26/9, ideia do João): o espaço livre
  * por baixo dos amigos passa a ser dele, para pôr o que quiser à mão --
- * playlists, músicas, artistas, amigos, a Daily mix.
+ * playlists, músicas, artistas, amigos, a Daily mix, e os álbuns (1/12).
  *
  * Cada atalho leva o que precisa para se DESENHAR sem ir à rede (nome, capa):
  * a lateral está sempre à vista e não pode esperar por uma leitura para mostrar
@@ -27,6 +27,8 @@ export type Atalho =
   | { tipo: 'faixa'; faixa: FaixaDoAtalho }
   | { tipo: 'artista'; nome: string; capa?: string | null }
   | { tipo: 'amigo'; id: string; nome: string; avatar?: string | null }
+  /** Um álbum do YouTube Music (1/12): abre a página dele. */
+  | { tipo: 'album'; id: string; nome: string; capa?: string | null; artista?: string | null }
   | { tipo: 'mistura-do-dia' };
 
 /** Mais do que isto e a lateral deixa de ser um atalho para ser outra lista. */
@@ -38,6 +40,7 @@ export function chaveDoAtalho(a: Atalho): string {
     case 'faixa': return `faixa:${a.faixa.source}:${a.faixa.sourceId}`;
     case 'artista': return `artista:${a.nome.trim().toLocaleLowerCase()}`;
     case 'amigo': return `amigo:${a.id}`;
+    case 'album': return `album:${a.id}`;
     case 'mistura-do-dia': return 'mistura-do-dia';
   }
 }
@@ -76,6 +79,8 @@ function umAtalho(v: unknown): Atalho | null {
       return texto(o.nome) ? { tipo: 'artista', nome: o.nome, capa: talvez(o.capa) } : null;
     case 'amigo':
       return texto(o.id) && texto(o.nome) ? { tipo: 'amigo', id: o.id, nome: o.nome, avatar: talvez(o.avatar) } : null;
+    case 'album':
+      return texto(o.id) && texto(o.nome) ? { tipo: 'album', id: o.id, nome: o.nome, capa: talvez(o.capa), artista: talvez(o.artista) } : null;
     case 'mistura-do-dia':
       return { tipo: 'mistura-do-dia' };
     case 'faixa': {

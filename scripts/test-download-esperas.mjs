@@ -79,9 +79,10 @@ function harness(fetchImpl) {
     get name() { return this.uri.split('/').at(-1); }
     get exists() { return disk.has(this.uri); }
     get size() { return disk.get(this.uri)?.length ?? 0; }
+    get modificationTime() { return disk.get(this.uri)?.modificadoEm ?? 0; }
     create() { disk.set(this.uri, new Uint8Array()); }
     write(data) { disk.set(this.uri, Uint8Array.from(data)); }
-    delete() { disk.delete(this.uri); }
+    delete() { if (disk.get(this.uri)?.naoApagar) throw new Error('Ficheiro em uso'); disk.delete(this.uri); }
     moveSync(dest) { disk.set(dest.uri, disk.get(this.uri)); disk.delete(this.uri); this.uri = dest.uri; }
   }
   const dir = (uri) => ({ uri, list: () => [...disk.keys()].filter((key) => key.startsWith(`${uri}/`)).map((key) => new File({ uri }, key.slice(uri.length + 1))) });
@@ -669,6 +670,175 @@ for (const redeMelhora of [true, false]) {
       // que não responde: nunca os ~113 s de antes.
       assert.ok(esperas.at(-1) <= 90, `a pior espera foi ${esperas.at(-1)} s`);
     }
+  });
+}
+
+const MB = 1024 * 1024;
+const audioEmDisco = (h, id, mb, modificadoEm, extra = {}) => {
+  h.disk.set(`file:///document/yt-audio-${id}.m4a`, { length: mb * MB, modificadoEm, ...extra });
+};
+
+await check('600 MB passam a 300 MB: apaga só as duas faixas mais antigas', async () => {
+  const h = harness(() => response());
+  for (const [id, dia] of [['nova', 4], ['velha', 1], ['recente', 3], ['antiga', 2]]) audioEmDisco(h, id, 150, dia);
+  h.disk.set('file:///document/outro-documento', { length: 100 * MB });
+  h.cache.loadCachedAudioIndex();
+  assert.equal(h.cache.MAX_CACHE_BYTES, 300 * MB);
+  const ids = h.cache.pruneAudioCacheLRU();
+  assert.deepEqual([...ids], ['velha', 'antiga']);
+  assert.equal(h.cache.getAudioCacheBytes(), 300 * MB);
+  assert.equal(h.cache.isAudioCached('velha'), false);
+  assert.equal(h.cache.isAudioCached('nova'), true);
+  assert.equal(h.disk.has('file:///document/outro-documento'), true);
+});
+
+await check('a limpeza soma AAC e Opus e retira as duas versões da faixa antiga', async () => {
+  const h = harness(() => response());
+  audioEmDisco(h, 'velha', 100, 1);
+  h.disk.set('file:///document/yt-opus-v1-velha.m4a', { length: 100 * MB, modificadoEm: 1 });
+  audioEmDisco(h, 'nova', 150, 2);
+  h.cache.loadCachedAudioIndex();
+  assert.deepEqual([...h.cache.pruneAudioCacheLRU()], ['velha']);
+  assert.equal(h.cache.getAudioCacheBytes(), 150 * MB);
+  assert.equal(h.cache.isAudioCached('velha'), false);
+});
+
+await check('um ficheiro bloqueado não impede limpar o próximo, e mantém o índice', async () => {
+  const h = harness(() => response());
+  audioEmDisco(h, 'bloqueada', 150, 1, { naoApagar: true });
+  audioEmDisco(h, 'antiga', 150, 2);
+  audioEmDisco(h, 'nova', 150, 3);
+  h.cache.loadCachedAudioIndex();
+  assert.deepEqual([...h.cache.pruneAudioCacheLRU()], ['antiga']);
+  assert.equal(h.cache.getAudioCacheBytes(), 300 * MB);
+  assert.equal(h.cache.isAudioCached('bloqueada'), true);
+});
+
+await check('áudio em uso e a transição ficam protegidos até os motores largarem', async () => {
+  const h = harness(() => response());
+  audioEmDisco(h, 'a-tocar', 200, 1);
+  audioEmDisco(h, 'seguinte', 200, 2);
+  const largarUm = h.cache.protegerAudioEmUso('a-tocar');
+  const largarDois = h.cache.protegerAudioEmUso('a-tocar');
+  const removidas = [];
+  const parar = h.cache.iniciarLimpezaAutomaticaDoAudio({ protegidos: () => ['seguinte'], aoRemover: ids => removidas.push(...ids) });
+  await h.time.advance(0);
+  assert.equal(h.cache.getAudioCacheBytes(), 400 * MB, 'não interrompe nenhum dos motores para cumprir o teto');
+  largarUm();
+  await h.time.advance(31_000);
+  assert.equal(h.cache.getAudioCacheBytes(), 400 * MB, 'o segundo motor ainda usa a faixa');
+  largarDois();
+  largarDois();
+  await h.time.advance(29_999);
+  assert.equal(h.cache.getAudioCacheBytes(), 400 * MB, 'espera que a troca nativa acabe');
+  await h.time.advance(1);
+  assert.equal(h.cache.getAudioCacheBytes(), 200 * MB);
+  assert.deepEqual(removidas, ['a-tocar']);
+  parar();
+  assert.equal(h.time.pending(), 0, 'não deixa um relógio a acordar permanentemente');
+});
+
+await check('o teto das Definições: baixá-lo limpa logo, e sem limite nada sai (11/11)', async () => {
+  const h = harness(() => response());
+  for (const [id, dia] of [['nova', 4], ['velha', 1], ['recente', 3], ['antiga', 2]]) audioEmDisco(h, id, 150, dia);
+  h.cache.loadCachedAudioIndex();
+  const removidas = [];
+  h.cache.definirLimiteDoAudioGuardado(Infinity);
+  const parar = h.cache.iniciarLimpezaAutomaticaDoAudio({ protegidos: () => [], aoRemover: ids => removidas.push(...ids) });
+  await h.time.advance(0);
+  assert.equal(h.cache.getAudioCacheBytes(), 600 * MB, 'sem limite, os 600 MB ficam');
+  assert.deepEqual([...h.cache.pruneAudioCacheLRU()], [], 'nem uma limpeza pedida apaga');
+  h.cache.definirLimiteDoAudioGuardado(450 * MB);
+  await h.time.advance(0);
+  assert.deepEqual(removidas, ['velha'], 'baixar aplica-se sem esperar por um download');
+  assert.equal(h.cache.getAudioCacheBytes(), 450 * MB);
+  h.cache.definirLimiteDoAudioGuardado(2048 * MB);
+  await h.time.advance(0);
+  assert.equal(h.cache.getAudioCacheBytes(), 450 * MB, 'subir não apaga nada');
+  for (const mau of [0, -1, NaN]) h.cache.definirLimiteDoAudioGuardado(mau);
+  assert.equal(h.cache.limiteDoAudioGuardado(), 2048 * MB, 'um valor estragado nunca passa a ser o teto');
+  parar();
+});
+
+await check('um novo download volta a aplicar o teto sem reiniciar a app', async () => {
+  const h = harness(() => response());
+  h.disk.set('file:///document/yt-audio-antiga.m4a', { length: 300 * MB - 8, modificadoEm: -1 });
+  h.cache.loadCachedAudioIndex();
+  const removidas = [];
+  const parar = h.cache.iniciarLimpezaAutomaticaDoAudio({ protegidos: () => [], aoRemover: ids => removidas.push(...ids) });
+  await h.time.advance(0);
+  await h.download('nova');
+  assert.ok(h.cache.getAudioCacheBytes() > 300 * MB);
+  await h.time.advance(1000);
+  assert.equal(h.cache.getAudioCacheBytes(), audio.length);
+  assert.equal(h.cache.isAudioCached('nova'), true);
+  assert.deepEqual(removidas, ['antiga']);
+  parar();
+});
+
+// Os bocados 3 a 3 (26/11, o Reddit: "sometimes when I skip, it takes 5+ seconds").
+// Um ficheiro de 3,5 MB (uma box mdat inteira, que passa pelo fixer sem mexer),
+// servido aos bocados pelo Range, cada resposta 100 ms depois (relógio virtual).
+{
+  const TOTAL = 3_500_000;
+  const grande = new Uint8Array(TOTAL);
+  new DataView(grande.buffer).setUint32(0, TOTAL);
+  grande.set([109, 100, 97, 116], 4);
+  for (let i = 8; i < TOTAL; i++) grande[i] = i % 251;
+  const servidor = ({ recusarUmaVez = null } = {}) => {
+    const s = { pedidos: [], aMeio: 0, maximo: 0, recusou: false, h: null };
+    s.fetch = (_url, opts) => {
+      const [, a, b] = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range);
+      const inicio = Number(a), fim = Number(b);
+      s.pedidos.push(inicio);
+      s.aMeio++;
+      s.maximo = Math.max(s.maximo, s.aMeio);
+      return new Promise((resolver) => s.h.time.setTimeout(() => {
+        s.aMeio--;
+        if (recusarUmaVez === inicio && !s.recusou) {
+          s.recusou = true;
+          resolver(response({ status: 403, start: inicio, end: fim, total: TOTAL }));
+          return;
+        }
+        resolver(response({ body: async () => grande.slice(inicio, fim + 1).buffer, start: inicio, end: fim, total: TOTAL }));
+      }, 100));
+    };
+    return s;
+  };
+  const descarregar = async (s, id, prioridade) => {
+    const h = harness((...args) => s.fetch(...args));
+    s.h = h;
+    const r = observe(h.cache.downloadProgressiveAudio(id, `https://audio.test/${id}`, TOTAL, null, { prioridade }));
+    for (let i = 0; i < 200 && r.state === 'pending'; i++) await h.time.advance(50);
+    assert.equal(r.state, 'fulfilled', `o download não acabou: ${r.error?.message}`);
+    const ficheiro = [...h.disk.entries()].find(([uri, bytes]) => uri.includes(id) && !uri.endsWith('.part') && bytes.length === TOTAL);
+    assert.ok(ficheiro, 'o ficheiro publicado tem o tamanho todo');
+    assert.ok(ficheiro[1].every((byte, i) => byte === grande[i]), 'os bocados ficaram no sítio certo');
+    return h;
+  };
+
+  await check('a música que se espera pede os bocados 3 a 3 depois do primeiro', async () => {
+    const s = servidor();
+    await descarregar(s, 'paralelo', 'reproducao');
+    assert.equal(s.maximo, 3);
+    assert.equal(s.pedidos[0], 0, 'o primeiro vai sozinho');
+    assert.equal(s.pedidos.length, 4, 'nenhum bocado pedido duas vezes');
+  });
+
+  await check('a seguinte também; um adiantamento continua um de cada vez', async () => {
+    const seguinte = servidor();
+    await descarregar(seguinte, 'seguinte', 'seguinte');
+    assert.equal(seguinte.maximo, 3);
+    const adiantar = servidor();
+    await descarregar(adiantar, 'adiantar', 'adiantar');
+    assert.equal(adiantar.maximo, 1);
+  });
+
+  await check('um 403 num bocado do lote: o resto segue um a um a partir dele, e o ficheiro sai certo', async () => {
+    const s = servidor({ recusarUmaVez: 2_000_000 });
+    await descarregar(s, 'recusado', 'reproducao');
+    assert.equal(s.recusou, true);
+    assert.equal(s.pedidos.filter((p) => p === 2_000_000).length, 2, 'o recusado pede-se outra vez');
   });
 }
 

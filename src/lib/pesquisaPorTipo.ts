@@ -29,7 +29,7 @@ export type ArtistaEncontrado = {
   nome: string;
   /** O canal no YouTube Music (`UC...`): é por ele que a página do artista abre. */
   canal: string;
-  /** "1.6K subscribers" / "1.49M monthly audience". */
+  /** "1.6K fans" / "1.49M monthly listeners" (as palavras da app; o YouTube Music diz "subscribers" e "monthly audience"). */
   legenda: string;
   foto: string | null;
 };
@@ -43,6 +43,12 @@ export type AlbumEncontrado = {
   artista: string;
   ano: string | null;
   capa: string | null;
+  /**
+   * Os canais (`UC...`) dos artistas do álbum, pela ligação de cada nome
+   * (11/11). É o que distingue dois artistas com o mesmo nome: a página do
+   * artista só fica com os álbuns do canal dela.
+   */
+  canais: string[];
 };
 
 export type PlaylistEncontrada = {
@@ -76,6 +82,41 @@ function miniatura(it: any): string | null {
   return typeof ultima === 'string' ? ultima : null;
 }
 
+/** "1.6K subscribers" → 1600; "247M monthly audience" → 247 000 000. */
+export function audienciaDaLegenda(legenda: string): number | null {
+  const m = /([\d.,]+)\s*([KMB])?\s+(subscribers?|monthly audience|fans|monthly listeners)/i.exec(legenda);
+  if (!m) return null;
+  const n = Number(m[1]!.replace(/,/g, ''));
+  if (!Number.isFinite(n)) return null;
+  const vezes = { K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? '').toUpperCase() as 'K' | 'M' | 'B'] ?? 1;
+  return n * vezes;
+}
+
+/** As palavras da app: "subscribers" são fãs (como na página do artista) e a audiência do mês são ouvintes. */
+function legendaNaLinguaDaApp(legenda: string): string {
+  return legenda.replace(/\bsubscribers?\b/i, 'fans').replace(/\bmonthly audience\b/i, 'monthly listeners');
+}
+
+const palavrasDoNome = (nome: string) => nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z0-9]+/).filter(Boolean);
+
+/**
+ * Os canais de fãs saem (28/11, E10 da análise do iPhone): na pesquisa "The Weeknd"
+ * apareciam "The Weeknd · 19 subscribers" e "The Retro Weeknd · 17 subscribers"
+ * entre os artistas a sério. Sai um canal com menos de 10 mil quando o nome dele
+ * traz todas as palavras do de um artista com cem vezes mais e pelo menos um
+ * milhão. Um artista pequeno com nome próprio fica.
+ */
+export function semCanaisDeFas(artistas: ArtistaEncontrado[]): ArtistaEncontrado[] {
+  const com = artistas.map((a) => ({ a, n: audienciaDaLegenda(a.legenda), palavras: palavrasDoNome(a.nome) }));
+  const grandes = com.filter((x) => (x.n ?? 0) >= 1e6);
+  return com.filter((x) => {
+    if (x.n === null || x.n >= 1e4) return true;
+    return !grandes.some((g) => g.n! >= x.n! * 100 && g.palavras.length > 0
+      && g.palavras.every((p) => x.palavras.includes(p)));
+  }).map((x) => x.a);
+}
+
 /** Os artistas de uma pesquisa com o filtro `artistas`, pela ordem do YouTube Music. */
 export function lerArtistasDaPesquisa(resposta: unknown): ArtistaEncontrado[] {
   const fora: ArtistaEncontrado[] = [];
@@ -88,9 +129,9 @@ export function lerArtistasDaPesquisa(resposta: unknown): ArtistaEncontrado[] {
     // "Artist • 1.6K subscribers": o tipo sai, fica a audiência.
     const resto = partes(coluna(it, 1)).filter((p) => p.toLowerCase() !== 'artist');
     vistos.add(canal);
-    fora.push({ nome, canal, legenda: resto.join(' · '), foto: miniatura(it) });
+    fora.push({ nome, canal, legenda: legendaNaLinguaDaApp(resto.join(' · ')), foto: miniatura(it) });
   }
-  return fora;
+  return semCanaisDeFas(fora);
 }
 
 /** Os álbuns, EPs e singles de uma pesquisa com o filtro `albuns`. */
@@ -109,8 +150,12 @@ export function lerAlbunsDaPesquisa(resposta: unknown): AlbumEncontrado[] {
     const semAno = p.filter((x) => x !== ano);
     const tipo = semAno.length > 1 ? semAno[0]! : 'Album';
     const artista = semAno.length > 1 ? semAno.slice(1).join(' • ') : semAno[0] ?? '';
+    const runs = it?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
+    const canais = (Array.isArray(runs) ? runs : [])
+      .map((r: any) => r?.navigationEndpoint?.browseEndpoint?.browseId)
+      .filter((c: unknown): c is string => typeof c === 'string' && /^UC[\w-]{22}$/.test(c));
     vistos.add(id);
-    fora.push({ id, titulo, tipo, artista, ano, capa: miniatura(it) });
+    fora.push({ id, titulo, tipo, artista, ano, capa: miniatura(it), canais });
   }
   return fora;
 }

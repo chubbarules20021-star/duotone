@@ -1,12 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { BlurView } from 'expo-blur';
-import React, { useMemo, useRef, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, ViewStyle, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FUNDO_APARECE_EM, geometriaDoTitulo } from '../lib/tituloQueEncolhe';
-import { colors, spacing, type } from '../theme';
+import { colors, ESCALA_MAXIMA, spacing, type } from '../theme';
 import { fonteDosTitulos } from '../lib/aparencia';
 import { useAparencia } from '../state/aparencia';
+import { FundoDasPaginas } from './FundoDasPaginas';
 
 /**
  * O título que encolhe ao rolar (3/10, variante B). O ecrã cria-o com
@@ -24,13 +25,33 @@ export type CabecalhoQueEncolhe = {
   definirEspaco: (altura: number) => void;
   /** Volta ao cabeçalho aberto (uma lista trocada por outra que começa no topo). */
   repor: () => void;
+  /**
+   * Quanto se rola até o cabeçalho ficar compacto (o título na barra pequena e o
+   * `fixo` logo por baixo dela). 0 até o cabeçalho se medir. A pesquisa da Home
+   * leva a `rolagem` até aqui ao abrir (26/11, item 16 do plano).
+   */
+  distancia: number;
+  definirDistancia: (d: number) => void;
 };
 
-export function useCabecalhoQueEncolhe(): CabecalhoQueEncolhe {
+/**
+ * A barra de cima de uma página herói (`ScreenHeroi`): o `paddingTop` dela, uma
+ * linha de botões de 40 pt (o voltar, a lupa e o ⋯ da playlist) e o `paddingBottom`.
+ */
+export const ESPACO_DO_HEROI = spacing.sm + 40 + spacing.xs;
+
+/**
+ * `heroi`: a página com a capa grande e sem título (`tituloCompacto`). A estimativa
+ * do título grande (96) punha a lista 44 pt mais abaixo no primeiro desenho, e ela
+ * subia quando a barra se media (27/11, o vídeo do João: a capa que voa pousava
+ * abaixo e saltava para cima, porque a da página se mediu nesse primeiro desenho).
+ */
+export function useCabecalhoQueEncolhe(heroi = false): CabecalhoQueEncolhe {
   const insets = useSafeAreaInsets();
   const rolagem = useRef(new Animated.Value(0)).current;
   // Uma estimativa até o cabeçalho se medir: a lista não salta no arranque.
-  const [espaco, setEspaco] = useState(insets.top + 96);
+  const [espaco, setEspaco] = useState(insets.top + (heroi ? ESPACO_DO_HEROI : 96));
+  const [distancia, setDistancia] = useState(0);
   const onScroll = useMemo(
     () => Animated.event([{ nativeEvent: { contentOffset: { y: rolagem } } }], { useNativeDriver: true }),
     [rolagem],
@@ -42,7 +63,9 @@ export function useCabecalhoQueEncolhe(): CabecalhoQueEncolhe {
     espaco,
     definirEspaco: (a: number) => setEspaco((antes) => (Math.abs(antes - a) > 0.5 ? a : antes)),
     repor: () => rolagem.setValue(0),
-  }), [rolagem, onScroll, espaco]);
+    distancia,
+    definirDistancia: (d: number) => setDistancia((antes) => (Math.abs(antes - d) > 0.5 ? d : antes)),
+  }), [rolagem, onScroll, espaco, distancia]);
 }
 
 interface Props {
@@ -52,6 +75,8 @@ interface Props {
   /** Fila pequena acima do título (ex.: botão de Definições) — canto superior esquerdo. */
   topLeft?: React.ReactNode;
   onBack?: () => void;
+  /** Um botão à esquerda do título (o da gaveta da Home, 6.0.4), no sítio do voltar e com a mesma animação. */
+  antes?: React.ReactNode;
   children: React.ReactNode;
   style?: ViewStyle;
   /** O título encolhe ao rolar a lista (ver `useCabecalhoQueEncolhe`). */
@@ -68,6 +93,11 @@ interface Props {
   tituloCompacto?: { texto: string; aparecerEm: number };
   /** Modo herói: a barra fica sempre com fundo (a editar, por cima da lista). */
   fundoSempre?: boolean;
+  /**
+   * Modo herói: a cor da página (a do artista), por baixo do nome na barra,
+   * com o degradê da barra do álbum. Sem ela, a barra tem só o fundo da app.
+   */
+  corDaBarra?: string | null;
 }
 
 /** Wrapper de ecrã: fundo, safe area e cabeçalho com título grande. */
@@ -81,9 +111,16 @@ export function Screen(props: Props) {
  * A página com a capa grande (ver `tituloCompacto`): a barra de cima flutua
  * por cima da lista, transparente; o fundo e o nome pequeno chegam quando o
  * nome grande sai por baixo dela.
+ *
+ * O fundo da barra é opaco (29/11, o João, como nas páginas com o título que
+ * encolhe a 28/11 e na barra do álbum): o fundo da app do tamanho do ecrã e
+ * preso a ele, com a cor da página por cima quando a há. Era um desfocado com
+ * 72 % de tinta a desvanecer por opacidade, e um desfocado debaixo de uma
+ * opacidade a mexer pisca ou some (A4 da análise do iPhone de 28/11).
  */
-function ScreenHeroi({ topLeft, children, style, fixo, cab, tituloCompacto, fundoSempre }: Props & { cab: CabecalhoQueEncolhe }) {
+function ScreenHeroi({ topLeft, children, style, fixo, cab, tituloCompacto, fundoSempre, corDaBarra }: Props & { cab: CabecalhoQueEncolhe }) {
   const insets = useSafeAreaInsets();
+  const { height: alturaDoEcra } = useWindowDimensions();
   const [linha, setLinha] = useState<Caixa | null>(null);
   const anim = useMemo(() => {
     const r = cab.rolagem;
@@ -98,9 +135,13 @@ function ScreenHeroi({ topLeft, children, style, fixo, cab, tituloCompacto, fund
     <View style={styles.root}>
       <View style={[{ flex: 1 }, style]}>{children}</View>
       <View pointerEvents="box-none" style={styles.sobre} onLayout={(e) => cab.definirEspaco(e.nativeEvent.layout.height)}>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: anim.fundo }]}>
-          <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} />
-          <View style={[StyleSheet.absoluteFill, styles.tinta]} />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.fundoOpaco, { opacity: anim.fundo }]}>
+          <View style={[styles.fundoDoEcra, { height: alturaDoEcra }]}>
+            <FundoDasPaginas imediato />
+            {corDaBarra ? (
+              <LinearGradient colors={[corDaBarra, colors.bg]} locations={[0, 0.55]} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />
+            ) : null}
+          </View>
           <View style={styles.fio} />
         </Animated.View>
         <View pointerEvents="box-none" style={{ paddingTop: insets.top + spacing.sm }}>
@@ -174,10 +215,10 @@ type Caixa = { x: number; y: number; width: number; height: number };
  * para o centro, o subtítulo desvanece, os botões e o `fixo` sobem, e o fundo
  * desfocado aparece mal haja conteúdo por baixo.
  */
-function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, children, style, fixo, cab }: Props & { cab: CabecalhoQueEncolhe }) {
+function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, antes, children, style, fixo, cab }: Props & { cab: CabecalhoQueEncolhe }) {
   const insets = useSafeAreaInsets();
   const fonte = fonteDosTitulos(useAparencia((s) => s.titulos));
-  const { width } = useWindowDimensions();
+  const { width, height: alturaDoEcra } = useWindowDimensions();
   const [linha, setLinha] = useState<Caixa | null>(null);
   const [coluna, setColuna] = useState<Caixa | null>(null);
   const [titulo, setTitulo] = useState<Caixa | null>(null);
@@ -207,6 +248,10 @@ function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, children, s
     });
   }, [linha, coluna, titulo, direita, voltar, width, insets.top, tamanho]);
 
+  // Quem precisa de compactar o cabeçalho sem rolar (a pesquisa da Home) fica a saber quanto.
+  const definirDistancia = cab.definirDistancia;
+  useEffect(() => { if (g) definirDistancia(g.distancia); }, [g, definirDistancia]);
+
   const anim = useMemo(() => {
     const r = cab.rolagem;
     // Antes de medir não se mexe nada: o cabeçalho fica aberto, como sempre.
@@ -217,6 +262,8 @@ function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, children, s
       : 1;
     return {
       sobe: p.interpolate({ inputRange: [0, 1], outputRange: [0, -(g?.distancia ?? 0)] }),
+      // O fundo da barra fica preso ao ecrã enquanto ela sobe (o contrário do `sobe`).
+      preso: p.interpolate({ inputRange: [0, 1], outputRange: [0, g?.distancia ?? 0] }),
       dx: p.interpolate({ inputRange: [0, 1], outputRange: [0, g?.dx ?? 0] }),
       dy: p.interpolate({ inputRange: [0, 1], outputRange: [0, g?.dy ?? 0] }),
       escala,
@@ -233,12 +280,16 @@ function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, children, s
       <View style={[{ flex: 1 }, style]}>{children}</View>
 
       <View pointerEvents="box-none" style={styles.sobre} onLayout={(e) => cab.definirEspaco(e.nativeEvent.layout.height)}>
-        {/* O fundo da barra: transparente parado no topo (como hoje), e desfocado
-            mal haja conteúdo por baixo. Sobe com o resto. */}
+        {/* O fundo da barra: transparente parado no topo (como hoje), e OPACO mal
+            haja conteúdo por baixo (28/11, João: "deve estar opaco"; o desfoque
+            com 72% de tinta deixava ler a lista por baixo). É o fundo das páginas
+            (`FundoDasPaginas`), do tamanho do ecrã e preso a ele enquanto a barra
+            sobe: tapa o que rola e não se distingue do fundo à volta. */}
         <Animated.View pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { opacity: anim.fundo, transform: [{ translateY: anim.sobe }] }]}>
-          <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} />
-          <View style={[StyleSheet.absoluteFill, styles.tinta]} />
+          style={[StyleSheet.absoluteFill, styles.fundoOpaco, { opacity: anim.fundo, transform: [{ translateY: anim.sobe }] }]}>
+          <Animated.View style={[styles.fundoDoEcra, { height: alturaDoEcra, transform: [{ translateY: anim.preso }] }]}>
+            <FundoDasPaginas imediato />
+          </Animated.View>
           <Animated.View style={[styles.fio, { opacity: anim.fio }]} />
         </Animated.View>
 
@@ -253,10 +304,17 @@ function ScreenQueEncolhe({ title, subtitle, right, topLeft, onBack, children, s
                   <Ionicons name="chevron-back" size={26} color={colors.text} />
                 </Pressable>
               </Animated.View>
+            ) : antes ? (
+              <Animated.View onLayout={caixa(setVoltar)} style={{ marginRight: 12, transform: [{ translateY: anim.voltar }] }}>
+                {antes}
+              </Animated.View>
             ) : null}
             <View pointerEvents="none" style={{ flex: 1 }} onLayout={caixa(setColuna)}>
               <Animated.Text
                 numberOfLines={1}
+                // Com a letra do sistema grande, "Liked Songs" ficava "Liked Son…"
+                // (28/11, E4 da análise do iPhone): cresce até à escala das listas.
+                maxFontSizeMultiplier={ESCALA_MAXIMA.lista}
                 accessibilityRole="header"
                 onLayout={caixa(setTitulo)}
                 style={[
@@ -314,7 +372,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sobre: { position: 'absolute', top: 0, left: 0, right: 0 },
-  tinta: { backgroundColor: 'rgba(6,6,8,0.72)' },
+  // O preto por baixo do fundo das páginas, como no `RootNavigator`.
+  fundoOpaco: { backgroundColor: '#000', overflow: 'hidden' },
+  fundoDoEcra: { position: 'absolute', top: 0, left: 0, right: 0 },
   fio: {
     position: 'absolute', left: 0, right: 0, bottom: 0,
     height: StyleSheet.hairlineWidth, backgroundColor: colors.border,

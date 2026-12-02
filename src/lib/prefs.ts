@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { GostoDoSpotify } from './gostoDoSpotify';
 import { DURACOES_DO_CROSSFADE, type DuracaoDoCrossfade } from './crossfade';
+import { lerDisposicaoEscolhida, lerFundoDoLeitor, type DisposicaoEscolhida, type FundoDoLeitor } from './leitorDoPc';
 import { arredondar as arredondarRate, daPreferenciaAntiga } from './playbackRate';
+import { escreverLimite, LIMITE_DE_ORIGEM, lerLimite } from './limiteDoAudio';
 import {
   daPersistencia, ganhosPorOmissao, normalizar as normalizarGanhos,
   type MemoriaDeAjustes,
@@ -20,6 +22,12 @@ const KEY_SEARCH_HISTORY = 'pref:searchHistory';
 const MAX_SEARCH_HISTORY = 10;
 const KEY_POT_SERVER_URL = 'pref:potServerUrl';
 const KEY_AUTOPLAY_RADIO = 'pref:autoplayRadio';
+/** O "Auto pre-amp" (2/12). Ver `getPreAmpAutomatico`. */
+const KEY_PRE_AMP_AUTOMATICO = 'pref:preAmpAutomatico';
+/** "Allow explicit content" (1/12). Ver `getPermitirExplicitas`. */
+const KEY_PERMITIR_EXPLICITAS = 'pref:permitirExplicitas';
+const KEY_ATUALIZAR_IMPORTADAS = 'pref:atualizarImportadas';
+const KEY_CAPA_DO_ECRA_BLOQUEADO = 'pref:capaDoEcraBloqueado';
 const KEY_JAM_AUTO_FILA = 'pref:jamAutoFila';
 const KEY_VOLUME_NORMALIZATION = 'pref:volumeNormalization';
 const KEY_SOUND_PRESET = 'pref:soundPreset';
@@ -45,6 +53,10 @@ const KEY_DISCORD_ON = 'pref:discordRichPresence';
 const KEY_DISCORD_APP = 'pref:discordAppId';
 /** A escuta privada. Ver `getEscutaPrivada`. */
 const KEY_ESCUTA_PRIVADA = 'pref:escutaPrivada';
+/** Mostrar o outro aparelho a tocar. Ver `getMostrarOutroAparelho`. */
+export const KEY_MOSTRAR_OUTRO_APARELHO = 'pref:mostrarOutroAparelho';
+/** As Liked Songs descarregadas no iPhone. Ver `getDescarregarGostadas`. */
+export const KEY_DESCARREGAR_GOSTADAS = 'pref:descarregarGostadas';
 /** Os artistas escolhidos no primeiro dia. Ver `getArtistasSemente`. */
 const KEY_SEMENTES = 'pref:artistasSemente';
 /** Os artistas favoritos, pela chave canonica. Ver `getArtistasFavoritos`. */
@@ -52,8 +64,16 @@ const KEY_ARTISTAS_FAVORITOS = 'pref:artistasFavoritos';
 /** A cor da capa do Now Playing do PC: na janela toda ou só na página. */
 const KEY_COR_NA_JANELA = 'pref:corNaJanela';
 const KEY_DOIS_TONS = 'pref:doisTons';
+/** A capa de metal em 3D do Now Playing do PC (`desktop/CapaMetal3D.web.tsx`). */
+const KEY_CAPA_METAL_3D = 'pref:capaMetal3D';
+const KEY_ECRA_AMBIENTE = 'pref:ecraAmbiente';
+/** O layout e o fundo do Now Playing do PC (`lib/leitorDoPc.ts`). */
+const KEY_DISPOSICAO_DO_LEITOR = 'pref:disposicaoDoLeitor';
+const KEY_FUNDO_DO_LEITOR = 'pref:fundoDoLeitor';
 /** Os atalhos fixados na lateral do PC (`lib/atalhosDaLateral.ts`). */
 const KEY_ATALHOS_DA_LATERAL = 'pref:atalhosDaLateral';
+/** A gaveta da Home do iPhone (`lib/gaveta.ts`): viaja na conta, para reinstalar e ficar igual. */
+const KEY_GAVETA = 'pref:gaveta';
 /** O gosto lido do Spotify. Ver `getGostoDoSpotify`. */
 const KEY_GOSTO_SPOTIFY = 'pref:gostoDoSpotify';
 
@@ -127,6 +147,55 @@ export async function getAutoplayRadio(): Promise<boolean> {
 }
 export async function setAutoplayRadio(v: boolean): Promise<void> {
   await setBool(KEY_AUTOPLAY_RADIO, v);
+}
+
+/**
+ * "Allow explicit content" (1/12, `lib/explicitas.ts`). Ligada de origem.
+ * Desligada, a clean onde se conhecem as duas versões, e o Radio e as misturas
+ * saltam as explícitas que se sabem. Da conta (viaja pelo prefsSync): quem a
+ * desliga no iPhone quer o mesmo no PC. Quem a aplica é o `state/explicitas.ts`,
+ * lido no arranque (App.tsx).
+ */
+export async function getPreAmpAutomaticoGuardado(): Promise<boolean> {
+  return getBool(KEY_PRE_AMP_AUTOMATICO, false);
+}
+/**
+ * O "Auto pre-amp" (2/12, `lib/equalizer.ts`): desligado de origem. Do aparelho,
+ * como o EQ padrão (`prefsFusao`): os auscultadores de um não são os do outro.
+ */
+export async function setPreAmpAutomatico(v: boolean): Promise<void> {
+  await setBool(KEY_PRE_AMP_AUTOMATICO, v);
+}
+
+export async function getPermitirExplicitas(): Promise<boolean> {
+  return getBool(KEY_PERMITIR_EXPLICITAS, true);
+}
+export async function setPermitirExplicitas(v: boolean): Promise<void> {
+  await setBool(KEY_PERMITIR_EXPLICITAS, v);
+}
+
+/**
+ * As playlists importadas de um link juntam sozinhas as músicas novas ao abrir,
+ * uma vez por dia (9/11, `state/origemDasPlaylists.ts`). Ligada de origem; o
+ * João pediu o interruptor nas Definições a 10/11.
+ */
+export async function getAtualizarImportadas(): Promise<boolean> {
+  return getBool(KEY_ATUALIZAR_IMPORTADAS, true);
+}
+export async function setAtualizarImportadas(v: boolean): Promise<void> {
+  await setBool(KEY_ATUALIZAR_IMPORTADAS, v);
+}
+
+/**
+ * A capa do ecrã bloqueado do iPhone a dois tons, como as capas do PC (10/11,
+ * o João: "personalizar mais o locked screen"). Desligada de origem. Quem a
+ * aplica no arranque é o App.tsx; o desenho é do módulo nativo.
+ */
+export async function getCapaDoEcraBloqueadoADoisTons(): Promise<boolean> {
+  return getBool(KEY_CAPA_DO_ECRA_BLOQUEADO, false);
+}
+export async function setCapaDoEcraBloqueadoADoisTons(v: boolean): Promise<void> {
+  await setBool(KEY_CAPA_DO_ECRA_BLOQUEADO, v);
 }
 
 
@@ -224,8 +293,18 @@ export async function getEqGanhos(): Promise<number[]> {
  */
 export async function getEqPadrao(): Promise<number[]> {
   try {
-    // O da plataforma primeiro; sem ele (ainda nao se escolheu aqui) o de antes, que era um so.
-    const guardado = (await AsyncStorage.getItem(chaveDoEqPadrao())) ?? (await AsyncStorage.getItem(KEY_EQ_PADRAO));
+    let guardado = await AsyncStorage.getItem(chaveDoEqPadrao());
+    if (guardado === null) {
+      // O de antes, que era um só (até 31/10), passa a ser desta plataforma UMA vez
+      // e sai (15/11): ler o partilhado sempre era o EQ de uma plataforma a chegar à
+      // outra. Fica de fora do prefsSync (prefsFusao), para não voltar da conta.
+      const antigo = await AsyncStorage.getItem(KEY_EQ_PADRAO);
+      if (antigo !== null) {
+        guardado = antigo;
+        await AsyncStorage.setItem(chaveDoEqPadrao(), antigo);
+        await AsyncStorage.removeItem(KEY_EQ_PADRAO);
+      }
+    }
     if (!guardado) return ganhosPorOmissao();
     const lido = JSON.parse(guardado);
     return Array.isArray(lido) ? normalizarGanhos(lido) : ganhosPorOmissao();
@@ -561,6 +640,32 @@ export async function setEscutaPrivada(v: boolean): Promise<void> {
 }
 
 /**
+ * Mostrar o que o outro aparelho da conta está a tocar (15/11): o aviso de
+ * chegada, o botão da barra do PC, a lingueta e o mini do iPhone. Ligada de
+ * origem. Do aparelho e não da conta (fica de fora do prefsSync): esconder o
+ * iPhone no PC não esconde o PC no iPhone. Quem a lê é o `useHandoffSession`.
+ */
+export async function getMostrarOutroAparelho(): Promise<boolean> {
+  return getBool(KEY_MOSTRAR_OUTRO_APARELHO, true);
+}
+export async function setMostrarOutroAparelho(v: boolean): Promise<void> {
+  await setBool(KEY_MOSTRAR_OUTRO_APARELHO, v);
+}
+
+/**
+ * "Download Liked Songs" no iPhone (15/11): todas as gostadas, e as que vierem,
+ * ficam descarregadas. Desligada de origem. Do aparelho (fica de fora do
+ * prefsSync): um iPhone novo na conta não começa a descarregar gigas sozinho.
+ * Quem a lê é o `state/gostadasNoAparelho.ts`, chamado no arranque (App.tsx).
+ */
+export async function getDescarregarGostadas(): Promise<boolean> {
+  return getBool(KEY_DESCARREGAR_GOSTADAS, false);
+}
+export async function setDescarregarGostadas(v: boolean): Promise<void> {
+  await setBool(KEY_DESCARREGAR_GOSTADAS, v);
+}
+
+/**
  * Os artistas que alguém escolheu quando abriu a app pela primeira vez.
  *
  * Vive num `pref:` e por isso viaja para a conta pelo `lib/prefsSync` -- quem
@@ -730,6 +835,19 @@ export async function setCarroMantemEcra(v: boolean): Promise<void> {
 }
 
 /**
+ * O teto do áudio guardado no iPhone (11/11, `lib/limiteDoAudio.ts`). Nunca
+ * atira: o arranque espera por isto antes da primeira limpeza, e uma falha a
+ * ler fica nos 300 MB de sempre em vez de parar a cadeia.
+ */
+export async function getLimiteDoAudio(): Promise<number> {
+  try { return lerLimite(await AsyncStorage.getItem('pref:limiteDoAudio')); }
+  catch { return LIMITE_DE_ORIGEM; }
+}
+export async function setLimiteDoAudio(bytes: number): Promise<void> {
+  await AsyncStorage.setItem('pref:limiteDoAudio', escreverLimite(bytes));
+}
+
+/**
  * A cor da capa no Now Playing do PC (26/9, pedido do João): `janela` enche a
  * janela inteira -- lateral, barra de título e leitor --, `pagina` fica só na
  * página, como era. A janela é o de origem.
@@ -754,6 +872,48 @@ export async function setDoisTons(v: boolean): Promise<void> {
   await AsyncStorage.setItem(KEY_DOIS_TONS, v ? '1' : '0');
 }
 
+/**
+ * A capa de metal em 3D do Now Playing do PC (5/11): **desligada de origem**, a
+ * pedido do João. Ligada, a capa fica numa caixa de metal que afunda onde está
+ * o rato e roda a arrastar (`desktop/CapaMetal3D.web.tsx`).
+ */
+export async function getCapaMetal3D(): Promise<boolean> {
+  try { return (await AsyncStorage.getItem(KEY_CAPA_METAL_3D)) === '1'; } catch { return false; }
+}
+export async function setCapaMetal3D(v: boolean): Promise<void> {
+  await AsyncStorage.setItem(KEY_CAPA_METAL_3D, v ? '1' : '0');
+}
+
+/**
+ * O ecrã ambiente do PC (25/11): com a música a tocar e a app sozinha um minuto,
+ * ela passa ao modo limpo em ecrã inteiro (`lib/ecraAmbiente.ts`). **Ligado de
+ * origem**, a pedido do João; só existe na casca em Tauri.
+ */
+export async function getEcraAmbiente(): Promise<boolean> {
+  try { return (await AsyncStorage.getItem(KEY_ECRA_AMBIENTE)) !== '0'; } catch { return true; }
+}
+export async function setEcraAmbiente(v: boolean): Promise<void> {
+  await AsyncStorage.setItem(KEY_ECRA_AMBIENTE, v ? '1' : '0');
+}
+
+/**
+ * O layout do Now Playing do PC (5/11): "classico" (o de origem) ou "cinema".
+ * E o fundo: "capa" (a capa desfocada, o de origem) ou "artista" (a foto do
+ * artista, com a capa quando não há foto). Ver `lib/leitorDoPc.ts`.
+ */
+export async function getDisposicaoDoLeitor(): Promise<DisposicaoEscolhida> {
+  try { return lerDisposicaoEscolhida(await AsyncStorage.getItem(KEY_DISPOSICAO_DO_LEITOR)); } catch { return 'classico'; }
+}
+export async function setDisposicaoDoLeitor(v: DisposicaoEscolhida): Promise<void> {
+  await AsyncStorage.setItem(KEY_DISPOSICAO_DO_LEITOR, v);
+}
+export async function getFundoDoLeitor(): Promise<FundoDoLeitor> {
+  try { return lerFundoDoLeitor(await AsyncStorage.getItem(KEY_FUNDO_DO_LEITOR)); } catch { return 'capa'; }
+}
+export async function setFundoDoLeitor(v: FundoDoLeitor): Promise<void> {
+  await AsyncStorage.setItem(KEY_FUNDO_DO_LEITOR, v);
+}
+
 /** Os atalhos da lateral do PC, crus: quem os valida é `lerAtalhos`. */
 export async function getAtalhosDaLateral(): Promise<unknown> {
   try {
@@ -763,6 +923,17 @@ export async function getAtalhosDaLateral(): Promise<unknown> {
 }
 export async function setAtalhosDaLateral(lista: readonly unknown[]): Promise<void> {
   await AsyncStorage.setItem(KEY_ATALHOS_DA_LATERAL, JSON.stringify(lista));
+}
+
+/** A gaveta da Home, crua: quem a valida é `lerGaveta`. `null` quando ainda não há. */
+export async function getGaveta(): Promise<unknown> {
+  try {
+    const bruto = await AsyncStorage.getItem(KEY_GAVETA);
+    return bruto ? JSON.parse(bruto) : null;
+  } catch { return null; }
+}
+export async function setGaveta(gaveta: unknown): Promise<void> {
+  await AsyncStorage.setItem(KEY_GAVETA, JSON.stringify(gaveta));
 }
 
 /**

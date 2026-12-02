@@ -1,9 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useContext, useEffect, useRef } from 'react';
+import { ActivityIndicator, Animated, Easing, LayoutAnimation, StyleSheet, Switch, Text, View } from 'react-native';
+import { pedirFluidez } from '../state/fluidez';
 import { colors, radii, spacing, type } from '../theme';
 import type { Ancora } from './MenuFlutuante';
 import { Toque } from './Toque';
+import { RealceDaLinha } from './RealceDaLinha';
 
 /**
  * A lista agrupada dos Ajustes do iPhone (auditoria 1.6, variante B de
@@ -16,7 +18,121 @@ import { Toque } from './Toque';
  */
 
 const ICONE = 28;
+const ABRIR_MS = 280;
+/** O resto de um grupo a abrir: a altura cresce, e as linhas novas aparecem a desvanecer. */
+const ABRIR_O_RESTO = {
+  duration: ABRIR_MS,
+  create: { type: LayoutAnimation.Types.easeOut, property: LayoutAnimation.Properties.opacity },
+  update: { type: LayoutAnimation.Types.easeOut },
+  delete: { type: LayoutAnimation.Types.easeOut, property: LayoutAnimation.Properties.opacity },
+};
 const ESQUERDA_DO_TRACO = spacing.lg + ICONE + spacing.md;
+
+export { RealceDaLinha };
+const useAcesa = (rotulo: string) => useContext(RealceDaLinha) === rotulo;
+
+/**
+ * Um grupo que mostra as principais e abre o resto ali mesmo (27/11, as Definições
+ * por secções, `docs/definicoes-por-seccoes-maquete.html`): por baixo, "More · N
+ * more" abre e "Less" fecha, com a altura a crescer. O rodapé do resto só se lê aberto.
+ */
+/** As linhas, com os fragmentos desdobrados (`resto={<>...</>}`) e sem as vazias. */
+function linhasDe(no: React.ReactNode): React.ReactNode[] {
+  return React.Children.toArray(no).flatMap((c) => (React.isValidElement(c) && c.type === React.Fragment
+    ? linhasDe((c.props as { children?: React.ReactNode }).children) : [c]));
+}
+
+/**
+ * Uma frase do rodapé: solta, ou com o nome da opção a que pertence (28/11, E8 da
+ * análise do iPhone). O rodapé junta as frases de todas as linhas do grupo, e sem
+ * o nome não se sabia de qual era cada uma ("On the beat when tempos match…" é o
+ * AutoMix). O nome vai em negrito à frente; as duas partes traduzem-se à parte.
+ */
+export type FraseDoRodape = string | { rotulo: string; frase: string | null | undefined | false } | null | undefined | false;
+type Rodape = FraseDoRodape | FraseDoRodape[];
+type FraseComTexto = string | { rotulo: string; frase: string };
+
+const comFrase = (f: FraseDoRodape): f is FraseComTexto => !!f && (typeof f === 'string' || !!f.frase);
+const chaveDaFrase = (f: FraseComTexto) => (typeof f === 'string' ? f : `${f.rotulo}:${f.frase}`);
+function FrasesDoRodape({ frases }: { frases: FraseComTexto[] }) {
+  return (
+    <View style={styles.rodape}>
+      {frases.map((f) => (typeof f === 'string'
+        ? <Text key={f} style={styles.textoDoRodape}>{f}</Text>
+        : (
+          <Text key={chaveDaFrase(f)} style={styles.textoDoRodape}>
+            <Text style={styles.rotuloDoRodape}>{f.rotulo}</Text>{'  '}{f.frase}
+          </Text>
+        )))}
+    </View>
+  );
+}
+
+export function GrupoQueAbre({ titulo, rodape, rodapeDoResto, children, resto, aberto, aoAlternar, aoMedir }: {
+  titulo: string;
+  rodape?: Rodape;
+  rodapeDoResto?: Rodape;
+  children: React.ReactNode;
+  resto?: React.ReactNode;
+  aberto: boolean;
+  aoAlternar: () => void;
+  /** Onde o grupo está no conteúdo (para a procura lá rolar). */
+  aoMedir?: (y: number) => void;
+}) {
+  const principais = linhasDe(children);
+  const outras = linhasDe(resto);
+  // Só a seta roda com este valor, no motor nativo. A altura abre por uma
+  // animação de layout (C2 da análise do iPhone de 28/11): era um `height` em
+  // JavaScript, um relayout da página por fotograma durante 280 ms.
+  const abertura = useRef(new Animated.Value(aberto ? 1 : 0)).current;
+  const primeira = useRef(true);
+  useEffect(() => {
+    if (primeira.current) { primeira.current = false; abertura.setValue(aberto ? 1 : 0); return undefined; }
+    const a = Animated.timing(abertura, { toValue: aberto ? 1 : 0, duration: ABRIR_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    a.start();
+    return () => a.stop();
+  }, [aberto, abertura]);
+  const alternar = () => {
+    // Antes do commit que muda a altura: o iOS anima o layout novo sozinho, e
+    // o que está por baixo do grupo desce ou sobe com ele.
+    pedirFluidez(ABRIR_MS + 100);
+    LayoutAnimation.configureNext(ABRIR_O_RESTO);
+    aoAlternar();
+  };
+  const listas = (Array.isArray(rodape) ? rodape : [rodape]);
+  const doResto = aberto ? (Array.isArray(rodapeDoResto) ? rodapeDoResto : [rodapeDoResto]) : [];
+  const frases = [...listas, ...doResto].filter(comFrase);
+  const comTraco = (linha: React.ReactNode, i: number) => (
+    <View key={i}>
+      {i > 0 && <View style={styles.traco} />}
+      {linha}
+    </View>
+  );
+  return (
+    <View style={styles.bloco} onLayout={aoMedir ? (e) => aoMedir(e.nativeEvent.layout.y) : undefined}>
+      <Text accessibilityRole="header" style={styles.titulo}>{titulo}</Text>
+      <View style={styles.grupo}>
+        {principais.map(comTraco)}
+        {outras.length ? (
+          <>
+            {aberto ? outras.map((linha, i) => comTraco(linha, i + 1)) : null}
+            <View style={styles.traco} />
+            <Toque acende accessibilityRole="button" accessibilityState={{ expanded: aberto }}
+              accessibilityLabel={aberto ? `Show fewer ${titulo} settings` : `Show all ${titulo} settings`}
+              onPress={alternar} style={styles.linha}>
+              <Text style={[styles.rotulo, styles.mais]}>{aberto ? 'Less' : 'More'}</Text>
+              {aberto ? null : <Text style={styles.valor}>{`${outras.length} more`}</Text>}
+              <Animated.View style={{ transform: [{ rotate: abertura.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
+                <Ionicons name="chevron-down" size={17} color="rgba(233,234,238,0.45)" />
+              </Animated.View>
+            </Toque>
+          </>
+        ) : null}
+      </View>
+      {frases.length > 0 && <FrasesDoRodape frases={frases} />}
+    </View>
+  );
+}
 
 export function Grupo({ titulo, rodape, children }: {
   titulo?: string;
@@ -71,6 +187,7 @@ export function Linha({
   accessibilityHint?: string;
 }) {
   const ref = useRef<View>(null);
+  const acesa = useAcesa(rotulo);
   const corpo = (
     <>
       <QuadradoDoIcone icone={icone} perigo={perigo} desativada={desativada} />
@@ -88,13 +205,13 @@ export function Linha({
   );
   if (!aoTocar) {
     return (
-      <View style={styles.linha} accessible accessibilityLabel={valor ? `${rotulo}, ${valor}` : rotulo}>
+      <View style={[styles.linha, acesa && styles.acesa]} accessible accessibilityLabel={valor ? `${rotulo}, ${valor}` : rotulo}>
         {corpo}
       </View>
     );
   }
   return (
-    <View ref={ref} collapsable={false}>
+    <View ref={ref} collapsable={false} style={acesa ? styles.acesa : undefined}>
       <Toque
         acende
         // A carregar continua a poder tocar-se: "Identify library" pára assim.
@@ -121,8 +238,9 @@ export function LinhaInterruptor({ icone, rotulo, valor, aoMudar, desativada }: 
   valor: boolean;
   aoMudar: (v: boolean) => void;
 }) {
+  const acesa = useAcesa(rotulo);
   return (
-    <View style={styles.linha}>
+    <View style={[styles.linha, acesa && styles.acesa]}>
       <QuadradoDoIcone icone={icone} desativada={desativada} />
       <Text numberOfLines={1} style={[styles.rotulo, desativada && styles.apagada]}>{rotulo}</Text>
       <Switch
@@ -139,8 +257,9 @@ export function LinhaInterruptor({ icone, rotulo, valor, aoMudar, desativada }: 
 
 /** Uma linha mais alta: o rótulo em cima e um controlo por baixo (a velocidade). */
 export function LinhaAlta({ icone, rotulo, children }: Comum & { children: React.ReactNode }) {
+  const acesa = useAcesa(rotulo);
   return (
-    <View style={styles.alta}>
+    <View style={[styles.alta, acesa && styles.acesa]}>
       <View style={styles.cimaDaAlta}>
         <QuadradoDoIcone icone={icone} />
         <Text numberOfLines={1} style={styles.rotulo}>{rotulo}</Text>
@@ -198,6 +317,10 @@ const styles = StyleSheet.create({
   acao: { fontWeight: '500' },
   valor: { ...type.body, fontSize: 16, color: colors.textSecondary, flexShrink: 1, maxWidth: '55%' },
   apagada: { opacity: 0.4 },
+  // A linha que a procura encontrou (27/11).
+  acesa: { backgroundColor: 'rgba(255,255,255,0.12)' },
+  mais: { color: colors.textSecondary },
   rodape: { paddingHorizontal: spacing.xl, gap: 2 },
   textoDoRodape: { ...type.caption, fontWeight: '400', lineHeight: 18 },
+  rotuloDoRodape: { fontWeight: '600', color: colors.textSecondary },
 });

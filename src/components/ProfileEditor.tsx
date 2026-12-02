@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import { ActivityIndicator,Image,Platform,Pressable,ScrollView,StyleSheet,Switch,Text,TextInput,View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
-import { appearanceOf,saveProfileEdits,type SocialProfile,type ProfileHighlights } from '../api/profiles';
+import { appearanceOf,definirEstatisticasPublicas,saveProfileEdits,type SocialProfile,type ProfileHighlights } from '../api/profiles';
 import { setPlaylistVisibility } from '../api/playlists';
 import { getLibrary } from '../api/library';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
@@ -20,6 +20,7 @@ import type { PlayerAction } from './PlayerActionsSheet';
 import { useSocial } from '../state/social';
 import { useTheme } from '../state/theme';
 import { SocialModal,socialStyles as s } from './socialUI';
+import { BotoesDoDialogo,DialogoDoSocial } from './SocialPc';
 import type { Playlist,Track } from '../types';
 import { colors,radii } from './socialTokens';
 
@@ -140,6 +141,13 @@ export function ProfileEditor({profile,highlights,playlists,onClose,onSaved}:{pr
   const destacadas=(featured?.playlistIds??[]).filter(id=>porId.has(id)&&visiveis[id]);
   const candidatas=playlists.filter(p=>visiveis[p.id]&&!destacadas.includes(p.id));
   const mudarDestaques=(ids:string[])=>{if(featured){setFeatured({...featured,playlistIds:ids});marcar();}};
+  // Os números do perfil para quem não é amigo (10/11). Gravava-se logo, como um
+  // interruptor das Definições, e por isso o Save não acendia e o Cancel não o
+  // desfazia (1/12, o feedback de um amigo: "não dá para dar save"). Agora é um
+  // campo do formulário como os outros: acende o Save e grava com ele.
+  // Sem a migração (perfil-limitado.sql) o servidor não diz nada e a linha não aparece.
+  const [numerosPublicos,setNumerosPublicos]=useState<boolean|null>(profile.statsPublic??null);
+  const alternarNumeros=(v:boolean)=>{setNumerosPublicos(v);marcar();};
   const alternarVisivel=(id:string,v:boolean)=>{
     setVisiveis(x=>({...x,[id]:v}));
     // Uma que deixa de aparecer deixa também de estar em destaque.
@@ -180,6 +188,11 @@ export function ProfileEditor({profile,highlights,playlists,onClose,onSaved}:{pr
       // Destaques desconhecidos (não carregaram) não se substituem por uma
       // lista vazia: a RPC antiga altera só a aparência.
       await saveProfileEdits(next,name,username,featured?{...featured,playlistIds:destacadas}:null);
+      // Quem vê os números (o interruptor da privacidade), só se mudou.
+      if(numerosPublicos!==null&&numerosPublicos!==(profile.statsPublic??null)){
+        try{await definirEstatisticasPublicas(numerosPublicos);}
+        catch{throw new Error("Couldn't change who sees your stats. Please try again.");}
+      }
       useSocial.setState(st=>({profileVersion:st.profileVersion+1}));
       const previous=appearanceOf(profile);
       // Só se apagam os ficheiros antigos depois de a referência nova estar gravada.
@@ -209,12 +222,13 @@ export function ProfileEditor({profile,highlights,playlists,onClose,onSaved}:{pr
   const linhaDePlaylist=(p:Playlist,direita:React.ReactNode,esquerda?:React.ReactNode)=><View key={p.id} style={e.linha}>
     {esquerda}
     <View style={{borderRadius:radii.sm,overflow:'hidden'}}><ArtworkCollage artworks={p.artworks} size={40}/></View>
-    <View style={{flex:1,minWidth:0}}><Text numberOfLines={1} style={e.nome}>{p.name}</Text><Text style={e.sub}>{p.trackCount} {p.trackCount===1?'track':'tracks'}</Text></View>
+    <View style={{flex:1,minWidth:0}}><Text numberOfLines={1} style={e.nome}>{p.name}</Text><Text style={e.sub}>{p.trackCount} {p.trackCount===1?'song':'songs'}</Text></View>
     {direita}
   </View>;
 
-  return <SocialModal visible wide title="Edit profile" header={cabecalho} onClose={()=>{if(!stage)onClose();}}>
-    <ScrollView style={{flexShrink:1}} scrollEnabled={!adjustingImage} keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:40,paddingTop:12}}>
+  const fecharSePuder=()=>{if(!stage)onClose();};
+  const conteudo=<>
+    <ScrollView style={{flexShrink:1}} scrollEnabled={!adjustingImage} keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:Platform.OS==='web'?8:40,paddingTop:12}}>
       {/* A capa e a foto como no perfil: a foto sobreposta à capa. Tocar numa
           abre o menu; uma imagem acabada de escolher arrasta-se e aproxima-se
           ali mesmo. */}
@@ -321,11 +335,30 @@ export function ProfileEditor({profile,highlights,playlists,onClose,onSaved}:{pr
           trackColor={{false:colors.surfacePressed,true:colors.text}} thumbColor="#fff"/>))}
       </Grupo>}
 
+      {numerosPublicos!==null&&<Grupo cabecalho="Privacy" rodape="People who aren't your friends see how many songs you've played, when you joined and when you last listened. Never what you listen to.">
+        <View style={e.linha}>
+          <Text style={[e.nome,{flex:1}]}>Show my stats to everyone</Text>
+          <Switch value={numerosPublicos} disabled={!!stage} onValueChange={alternarNumeros}
+            trackColor={{false:colors.surfacePressed,true:colors.text}} thumbColor="#fff" accessibilityLabel="Show my stats to everyone"/>
+        </View>
+      </Grupo>}
+
       {!!error && <Text accessibilityRole="alert" style={[s.error,{paddingHorizontal:20,marginTop:16}]}>{error}</Text>}
     </ScrollView>
     <MenuFlutuante visivel={!!menu} ancora={menu?.ancora??null} accoes={accoesDoMenu}
       aoFechar={()=>setMenu(null)} aoFechado={()=>{const fn=depois.current;depois.current=null;fn?.();}}/>
-  </SocialModal>;
+  </>;
+
+  // No PC (24/11, a lista "Refinar o PC"): o diálogo do PC, com o Cancel e o Save no fundo,
+  // como os outros. Era a folha do iPhone, com a barra Cancel | título | Save por cima.
+  if (Platform.OS==='web') return <DialogoDoSocial visible title="Edit profile" largura={680} onClose={fecharSePuder}>
+    {conteudo}
+    <BotoesDoDialogo botoes={[
+      {rotulo:'Cancel',aoCarregar:onClose,desligado:!!stage},
+      {rotulo:'Save',principal:true,aoCarregar:()=>void save(),desligado:!podeGuardar&&!stage,ocupado:!!stage},
+    ]}/>
+  </DialogoDoSocial>;
+  return <SocialModal visible wide title="Edit profile" header={cabecalho} onClose={fecharSePuder}>{conteudo}</SocialModal>;
 }
 
 const e=StyleSheet.create({

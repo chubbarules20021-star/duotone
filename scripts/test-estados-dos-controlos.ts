@@ -40,9 +40,18 @@ caso('a regra vive nos tokens', () => {
   assert.match(tokens, /escolhido: \{ backgroundColor: COR\.metalSuave, boxShadow: 'inset 0 0 0 1px rgba\(233,234,238,0\.28\)' \}/);
   assert.match(tokens, /aresta: 'rgba\(233,234,238,0\.28\)',/);
 });
-caso('o botão de ícone e os separadores usam-na', () => {
-  assert.match(ui, /iconButtonHover: \{ backgroundColor: ESTADO\.hover \},/);
-  assert.match(ui, /active: ESTADO\.escolhido,/);
+caso('o botão de ícone não tem quadrado: o hover e o ligado acendem o ícone (8/11)', () => {
+  // O João: "remove estas bordas à volta dos botões, só o png".
+  assert.doesNotMatch(ui, /iconButtonHover|ui\.active\b|^\s*active: ESTADO/m);
+  assert.match(ui, /style=\{\(\{ pressed \}: any\) => \[\n\s+ui\.iconButton, pressed && ui\.pressed,\n\s+\]\}>/);
+  assert.match(ui, /const corDoIcone = \(aceso: boolean\) => danger \? COR\.erro : active \|\| aceso \? COR\.metalClaro : COR\.textoMedio;/);
+  assert.match(ui, /const cor = corDoIcone\(hovered \|\| focused\);/);
+  const olho = ler('src/desktop/IndicadorDeVisibilidade.web.tsx');
+  assert.match(olho, /style=\{\(\{ pressed \}: any\) => \[ui\.iconButton, pressed && ui\.pressed\]\}/);
+  assert.match(olho, /stroke: fechado \|\| hovered \|\| focused \? COR\.metalClaro : COR\.textoMedio/);
+  assert.doesNotMatch(ler('src/desktop/OutroAparelho.web.tsx'), /\(hovered \|\| aberto\) && \{ backgroundColor/);
+});
+caso('os separadores usam-na', () => {
   assert.match(ui, /separadorHover: \{ backgroundColor: ESTADO\.hover \},/);
   assert.match(ui, /separadorPilula: \{[^}]*\.\.\.ESTADO\.escolhido \}/);
   assert.match(ui, /buttonMarcado: \{ backgroundColor: COR\.metalSuave, borderColor: ESTADO\.aresta \},/);
@@ -50,7 +59,10 @@ caso('o botão de ícone e os separadores usam-na', () => {
 caso('o hover nunca pinta por cima do escolhido', () => {
   const painel = ler('src/desktop/PainelDoLeitor.web.tsx');
   assert.doesNotMatch(painel, /hovered \|\| focused \|\| estado\.aba === aba/, 'as abas Queue/Lyrics: hover e escolhida eram o mesmo cinzento');
-  assert.match(painel, /estado\.aba === aba \? ESTADO\.escolhido : \(hovered \|\| focused\) && \{ backgroundColor: ESTADO\.hover \}/);
+  // 25/11 (a proposta A do cartão do Now Playing): as abas são texto com a linha de aço por baixo da
+  // aberta; o rato acende só o texto, nunca põe um fundo por cima da escolhida.
+  assert.match(painel, /style=\{\[s\.aba, estado\.aba === aba && ESTADO\.linhaEscolhida\]\}/);
+  assert.match(painel, /\(estado\.aba === aba \|\| hovered \|\| focused\) && \{ color: COR\.texto \}/);
   const biblioteca = ler('src/desktop/paginas/BibliotecaPages.web.tsx');
   assert.match(biblioteca, /hovered && ordem !== o && artistStyles\.ordemHover/);
   for (const f of ['src/desktop/paginas/ProfilePage.web.tsx', 'src/desktop/paginas/RetrospetivaPage.web.tsx']) {

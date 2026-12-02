@@ -15,6 +15,7 @@ import { useAlturaDosSeparadores } from '../state/doca';
 import { usePlayer } from '../state/player';
 import { useTheme } from '../state/theme';
 import { colors, MINI_PLAYER_HEIGHT, radii } from '../theme';
+import { pedirFluidez } from '../state/fluidez';
 import { ComandoRemoto, fmtRelogio, PontoAoVivo } from './OutroAparelho';
 
 /**
@@ -47,6 +48,7 @@ export function HandoffBanner() {
   const fechar = () => {
     hapticSelection();
     if (reduzido) { dismiss(); return; }
+    pedirFluidez(500); // 28/11, A3 da análise do iPhone
     Animated.timing(saida, { toValue: 1, duration: 380, useNativeDriver: true }).start(() => dismiss());
   };
 

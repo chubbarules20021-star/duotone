@@ -80,6 +80,18 @@ contextBridge.exposeInMainWorld('duotoneDesktop', Object.freeze({
   /** A pagina de embed de uma playlist publica do Spotify, pelo processo
    * principal (sem CORS). Leva so o id; o endereco vive do outro lado. */
   lerEmbedDoSpotify: (id) => ipcRenderer.invoke('spotify:embed', id),
+  /** A conta do Spotify pelo leitor web (10/11, electron/contaDoSpotify.cjs).
+   * O login e o token vivem no processo principal; daqui so se pede se ha
+   * conta, entrar, sair, e uma consulta da lista de la. */
+  spotifyLigado: () => ipcRenderer.invoke('spotify:conta:ligada'),
+  entrarNoSpotify: () => ipcRenderer.invoke('spotify:conta:entrar'),
+  sairDoSpotify: () => ipcRenderer.invoke('spotify:conta:sair'),
+  consultarOSpotify: (nome, variaveis) => ipcRenderer.invoke('spotify:conta:consultar', nome, variaveis),
+  /** A pagina publica de uma playlist do Apple Music (5/11). Leva o link da
+   * partilha, que o processo principal confere antes de o pedir. */
+  lerPlaylistDaApple: (url) => ipcRenderer.invoke('apple:playlist', url),
+  /** O link curto da partilha do Deezer, seguido ate ao fim (5/11). */
+  resolverLinkDoDeezer: (url) => ipcRenderer.invoke('deezer:link', url),
   /** Larga as caches de memória do Blink (imagens descodificadas e afins) que
    * já não estão a ser usadas. Chamado com a janela escondida há algum tempo. */
   aliviarMemoria: () => { try { webFrame.clearCache(); } catch {} },
@@ -166,19 +178,8 @@ contextBridge.exposeInMainWorld('duotoneDesktop', Object.freeze({
     return () => ipcRenderer.removeListener('mini:comando', handler);
   },
   miniLeitorNoModoLimpo: (ligado) => ipcRenderer.send('mini:modo-limpo', ligado),
-  onMediaKeyPlayPause: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on('media:play-pause', handler);
-    return () => ipcRenderer.removeListener('media:play-pause', handler);
-  },
-  onMediaKeyNext: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on('media:next', handler);
-    return () => ipcRenderer.removeListener('media:next', handler);
-  },
-  onMediaKeyPrev: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on('media:prev', handler);
-    return () => ipcRenderer.removeListener('media:prev', handler);
-  },
+  /** A sessão de média da música que toca (issue #10): o main.cjs põe-na dentro
+   * do frame do YouTube, que é de onde o Windows a lê. As teclas de média deixaram
+   * de vir por aqui (`media:play-pause`, ...): chegam pela sessão. */
+  definirSessaoDeMedia: (sessao) => ipcRenderer.invoke('media:sessao', sessao),
 }));

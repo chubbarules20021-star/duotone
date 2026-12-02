@@ -64,7 +64,10 @@ const TEXTO: [RegExp, TipoFalha][] = [
   // contem "load failed", e um 403 do CDN aparecia como "no connection" --
   // sem ir ao embed nem contar para o aviso do bloqueio (22/9).
   [/offline|sem liga|network request failed|\bload failed|fetch failed|err_internet/i, 'sem-rede'],
-  [/idade|age.?restrict|confirm your age|sign in to confirm/i, 'restrito-idade'],
+  // Sem `sign in to confirm` sozinho: o bloqueio de bot diz "Sign in to
+  // confirm you're not a bot", e caía aqui como idade (saltava em vez de ir
+  // ao embed).
+  [/idade|age.?restrict|confirm your age|inappropriate for some|inadequad/i, 'restrito-idade'],
   [/pa[ií]s|regi[aã]o|region|not available in your country|geo/i, 'restrito-regiao'],
   [/bot|login_required|inicia sess[aã]o|sign in|403/i, 'bloqueio-bot'],
   [/privado|private|removido|removed|apagado|deleted|indispon[ií]vel|unavailable|not playable|copyright|terminated/i, 'indisponivel'],
@@ -98,8 +101,14 @@ export function classificar(sinal: Sinal): TipoFalha {
     if (st === 'AGE_VERIFICATION_REQUIRED' || st === 'CONTENT_CHECK_REQUIRED') return 'restrito-idade';
     // LOGIN_REQUIRED é ambíguo: tanto aparece em vídeos com idade como no
     // bloqueio de bot sem PO Token. O `reason` desempata quando existe.
+    // O cliente IOS dá "This video may be inappropriate for some users." num
+    // vídeo com idade (2/12): sem o "inappropriate" era bloqueio, a faixa ia
+    // ao embed (que também não a toca) e a fila ficou parada 10 minutos com o
+    // ecrã bloqueado. E o "confirm" sozinho apanhava o "confirm you're not a
+    // bot" -- por isso o bot desempata primeiro.
     if (st === 'LOGIN_REQUIRED') {
-      if (mensagem && /idade|age|confirm/i.test(mensagem)) return 'restrito-idade';
+      if (mensagem && !/\bbot\b/i.test(mensagem)
+        && /idade|\bage\b|age.?restrict|inappropriate|inadequad/i.test(mensagem)) return 'restrito-idade';
       return 'bloqueio-bot';
     }
     if (st === 'UNPLAYABLE' || st === 'ERROR' || st === 'LIVE_STREAM_OFFLINE') {
@@ -216,9 +225,11 @@ export function recuperacao(tipo: TipoFalha): Recuperacao {
     case 'sem-formato':
     case 'cdn-recusou':
       return { saltar: false, embed: true, alternativa: false };
-    // Nem outra cópia resolve: a conta é que não tem idade confirmada.
+    // A idade é do VÍDEO (2/12): a canção do YouTube Music ao lado quase
+    // nunca a tem, por isso vale procurar outra cópia (`api/copiaDaFaixa.ts`).
+    // O embed não serve: também pede a conta com idade confirmada.
     case 'restrito-idade':
-      return { saltar: true, embed: false, alternativa: false };
+      return { saltar: true, embed: false, alternativa: true };
     case 'tempo-esgotado':
     case 'desconhecido':
       return { saltar: false, embed: true, alternativa: false };
@@ -240,7 +251,7 @@ export function mensagem(tipo: TipoFalha): string {
     case 'embed-bloqueado':
       return 'This upload cannot be played here. Looking for another copy…';
     case 'restrito-idade':
-      return 'This track is age-restricted. Skipping.';
+      return 'This track is age-restricted. Looking for another copy…';
     case 'restrito-regiao':
       return 'Not available in your country. Looking for another copy…';
     case 'bloqueio-bot':
@@ -312,6 +323,7 @@ export function limparHistorico(): void {
   doStream.length = 0;
   daSaude.length = 0;
   daFila.length = 0;
+  daAbertura.length = 0;
 }
 
 /**
@@ -404,6 +416,24 @@ export function historicoDaSaudeDaApp(): readonly EventoDaSessaoDeAudio[] {
   return daSaude;
 }
 
+/**
+ * A abertura do leitor do iPhone, medida (30/11, state/medicaoDaAbertura.ts):
+ * quando arrancaram as molas depois do toque, e os fotogramas da thread que
+ * desenha. Foi de dois vídeos que se soube que abria tarde e presa; isto diz
+ * onde, no telemóvel de quem manda o relatório.
+ */
+const MAX_DA_ABERTURA = 12;
+const daAbertura: EventoDaSessaoDeAudio[] = [];
+
+export function registarNaAbertura(texto: string, quando: number = Date.now()): void {
+  daAbertura.push({ quando, texto });
+  if (daAbertura.length > MAX_DA_ABERTURA) daAbertura.splice(0, daAbertura.length - MAX_DA_ABERTURA);
+}
+
+export function historicoDaAbertura(): readonly EventoDaSessaoDeAudio[] {
+  return daAbertura;
+}
+
 /** Quantas vezes cada tipo apareceu. É o que torna um padrão visível: seis
  * `bloqueio-bot` seguidos são um problema diferente de seis `indisponivel`. */
 export function resumo(lista: readonly Evento[] = eventos): Record<string, number> {
@@ -436,6 +466,7 @@ export function relatorio(
   saude: readonly EventoDaSessaoDeAudio[] = daSaude,
   fila: readonly EventoDaSessaoDeAudio[] = daFila,
   velocidade: readonly EventoDaSessaoDeAudio[] = daVelocidade,
+  abertura: readonly EventoDaSessaoDeAudio[] = daAbertura,
 ): string {
   const linhas: string[] = [];
   // Em ingles como o resto da UI do desktop — o botao que o gera diz "Export
@@ -460,6 +491,7 @@ export function relatorio(
     if (ctx.stream !== undefined || stream.length) secao(`play while downloading: ${ctx.stream ?? 'unknown'}`, stream);
     if (fila.length) secao('queue decisions (track ended, skipped)', fila);
     if (velocidade.length) secao('speed (asked, synced, applied, what the player really had)', velocidade);
+    if (abertura.length) secao('player opening (from the tap: springs, song, frames)', abertura);
     // A hora diz quando aconteceu, e um crash da abertura anterior é de antes.
     if (saude.length) secao('app health (errors, crashes, hangs)', [...saude].sort((a, b) => a.quando - b.quando));
   };

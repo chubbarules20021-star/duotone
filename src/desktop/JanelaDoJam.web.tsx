@@ -1,13 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { presentes } from '../lib/sessaoViva';
 import { useOuvirJuntos } from '../state/ouvirJuntos';
+import { usePlayer } from '../state/player';
 import { useSocial } from '../state/social';
 import { usePessoasDaSessao } from '../hooks/usePessoasDaSessao';
 import { FriendAvatar } from '../components/FriendAvatar';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
-import { Button, Dialog, Artwork } from './ui.web';
+import { Button, Dialog, Artwork, Interruptor } from './ui.web';
 import { COR, ESP, FONT, RAIO, TIPO } from './tokens.web';
 import { efeitoDaAutoFila } from '../lib/jam';
 import { useMenuDoAmigoNoPc } from '../components/MenuDoAmigoNoPc';
@@ -33,9 +34,14 @@ export function JanelaDoJam({ open, onClose, notify }: {
   const euId = useOuvirJuntos((s) => s.euId);
   const souAnfitriao = useOuvirJuntos((s) => s.souAnfitriao);
   const darControlo = useOuvirJuntos((s) => s.darControlo);
+  const partilharEq = useOuvirJuntos((s) => s.partilharEq);
+  const eqAAlterar = useOuvirJuntos((s) => s.eqAAlterar);
+  const eqRemoto = usePlayer(s => s.eqDaJamAtivo);
   const rodarAux = useOuvirJuntos((s) => s.rodarAux);
   const convidarMais = useOuvirJuntos((s) => s.convidarMais);
   const retirarSugestao = useOuvirJuntos((s) => s.retirarSugestao);
+  const podeLimparFila = useOuvirJuntos((s) => !!s.euId && s.possoControlar());
+  const limparFila = useOuvirJuntos((s) => s.limparFila);
   const abandonar = useOuvirJuntos((s) => s.abandonar);
   const amigos = useSocial((s) => s.friends);
   // O botão direito num participante que é teu amigo (24/10): o menu dele, sem
@@ -106,18 +112,37 @@ export function JanelaDoJam({ open, onClose, notify }: {
           <Text style={styles.title}>Queue the whole list</Text>
           <Text style={styles.meta}>{efeitoDaAutoFila(autoFila, anfitriao)}</Text>
         </View>
-        <Switch value={autoFila} onValueChange={definirAutoFila} />
+        <Interruptor value={autoFila} onValueChange={definirAutoFila} accessibilityLabel="Queue the whole list" />
       </View>
+
+      {sessao?.eqPartilhado != null ? <>
+        <Text style={styles.section}>SOUND</Text>
+        <View style={styles.setting}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>{anfitriao ? 'Share my equalizer' : 'Equalizer'}</Text>
+            <Text style={styles.meta}>{sessao.eqPartilhado
+              ? anfitriao && eqRemoto ? 'Your other device is sharing its EQ.' : 'Everyone hears the host’s live EQ.'
+              : 'Everyone keeps their own EQ.'}</Text>
+          </View>
+          {anfitriao ? <Interruptor value={sessao.eqPartilhado} disabled={eqAAlterar}
+            accessibilityLabel="Share my equalizer with the Jam"
+            onValueChange={v => void partilharEq(v).catch(() => avisarErro("Couldn't change the Jam EQ."))} /> : null}
+        </View>
+        {anfitriao && sessao.eqPartilhado && eqRemoto ? <Button disabled={eqAAlterar}
+          onPress={() => void partilharEq(true).catch(() => avisarErro("Couldn't share this device's EQ."))}>Share this device’s EQ</Button> : null}
+      </> : null}
 
       {anfitriao ? <>
         <Text style={styles.section}>CONTROL</Text>
         <View style={styles.setting}>
           <View style={{ flex: 1 }}><Text style={styles.title}>Guests can control</Text><Text style={styles.meta}>Play, pause and skip. Everyone can always add songs.</Text></View>
-          <Switch value={!!sessao?.convidadosControlam} onValueChange={(value) => void darControlo(value).catch(() => avisarErro("Couldn't change Jam control."))} />
+          <Interruptor value={!!sessao?.convidadosControlam} accessibilityLabel="Guests can control"
+            onValueChange={(value) => void darControlo(value).catch(() => avisarErro("Couldn't change Jam control."))} />
         </View>
         <View style={[styles.setting, !podeAlternarAux && { opacity: .55 }]}>
           <View style={{ flex: 1 }}><Text style={styles.title}>Pass the aux</Text><Text style={styles.meta}>{podeAlternarAux ? 'One song each, in turn.' : 'Another person needs to join first.'}</Text></View>
-          <Switch value={!!sessao?.auxDe} disabled={!podeAlternarAux} onValueChange={(value) => void rodarAux(value).catch(() => avisarErro("Couldn't pass the aux."))} />
+          <Interruptor value={!!sessao?.auxDe} disabled={!podeAlternarAux} accessibilityLabel="Pass the aux"
+            onValueChange={(value) => void rodarAux(value).catch(() => avisarErro("Couldn't pass the aux."))} />
         </View>
       </> : null}
 
@@ -141,7 +166,12 @@ export function JanelaDoJam({ open, onClose, notify }: {
         </View>
       </> : null}
 
-      <Text style={styles.section}>UP NEXT</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: ESP.md, marginBottom: ESP.sm }}>
+        <Text style={[styles.section, { marginTop: 0, marginBottom: 0 }]}>UP NEXT</Text>
+        {podeLimparFila && fila.length > 0 ? <Button secondary onPress={() => {
+          void limparFila(sessao?.id).catch(() => avisarErro("Couldn't clear the Jam queue."));
+        }}>Clear</Button> : null}
+      </View>
       {fila.length ? <View style={styles.list}>{fila.map((item) => <View key={item.id} style={styles.row}>
         <Artwork track={item.track} size={38} />
         <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={styles.title}>{tituloDaFaixa(item.track)}</Text><Text numberOfLines={1} style={styles.meta}>{displayArtist(item.track)} · {nomeDe(item.postoPor)}</Text></View>

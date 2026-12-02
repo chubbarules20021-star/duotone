@@ -247,6 +247,9 @@ final class EstadoDoTap {
   private var ganhosPendentes: [Float]
   private var margemPendente: Float
   private var haNovidade = true
+  /** Só a thread de áudio lhe toca. Um novo prepare tem de repor o perfil,
+   * mesmo sem ganhos novos; o AVFoundation pode preparar o mesmo tap de novo. */
+  private var preparacaoPendente = true
 
   /** Para onde os coeficientes caminham, e onde estao agora. Sempre DEZ,
    *  mesmo os que estao a zero -- ver a identidade no `recolherNovidade`. */
@@ -268,12 +271,10 @@ final class EstadoDoTap {
   private var z2: [Float] = []
   private var canais = 0
   private var taxa: Float = 48000
-  /** Peak limiter estereo ligado depois do EQ. A margem e unidade nas versoes
-   * atuais; o limiter so impede que conteudo reforcado ultrapasse a saida
-   * digital. */
-  private let teto: Float = powf(10, -0.1 / 20)
-  private var ganhoDoLimitador: Float = 1
-  private var coeficienteDeRelease: Float = 0
+  /** O limiter estereo depois do EQ (`Puro/LimitadorDoEq.swift`, 2/12): so
+   * impede que conteudo reforcado passe de -1 dBFS, a antecipar dentro do bloco
+   * em vez de entortar a onda no pico. */
+  private var limitador = LimitadorDoEq()
 
   init(ganhos: [Float], margem: Float) {
     self.ganhosPendentes = ganhos
@@ -296,13 +297,14 @@ final class EstadoDoTap {
     os_unfair_lock_unlock(cadeado)
   }
 
-  func preparar(taxa: Float, canais: Int) {
+  /// `maxFrames` tem valor por omissão para o `scripts/test-velocidade-nativa.mjs`
+  /// (o CI do iPhone compila este ficheiro à parte e chama o `preparar` sem ele).
+  func preparar(taxa: Float, canais: Int, maxFrames: Int = 4096) {
     self.canais = max(1, canais)
     self.taxa = max(1, taxa)
-    // 150 ms: abaixo disto a recuperacao comeca a modular a propria onda dos
-    // graves e ouve-se como distorcao. Ataque instantaneo para nunca cortar.
-    coeficienteDeRelease = expf(-1 / (0.15 * max(1, taxa)))
-    ganhoDoLimitador = 1
+    // A memoria do limiter para o maior bloco que o tap pode receber: aqui, e
+    // nao dentro do callback de audio.
+    limitador.preparar(taxa: self.taxa, maxFrames: max(1, maxFrames))
     // Espaco para as DEZ bandas, de uma vez. O tamanho nunca mais muda, e e
     // isso que permite trocar ganhos sem alocar dentro do callback.
     let total = self.canais * DuotoneEq.numeroDeBandas
@@ -317,6 +319,7 @@ final class EstadoDoTap {
     // troca; daqui para a frente copia-se elemento a elemento.
     destino = Array(repeating: Coeficientes(), count: DuotoneEq.numeroDeBandas)
     atual = Array(repeating: Coeficientes(), count: DuotoneEq.numeroDeBandas)
+    preparacaoPendente = true
     // A primeira vez nao leva rampa: a faixa comeca ja com o perfil dela.
     recolherNovidade(comRampa: false)
   }
@@ -331,8 +334,10 @@ final class EstadoDoTap {
   func recolherNovidade(comRampa: Bool = true) {
     guard os_unfair_lock_trylock(cadeado) else { return }
     defer { os_unfair_lock_unlock(cadeado) }
-    guard haNovidade, !destino.isEmpty else { return }
+    guard haNovidade || preparacaoPendente, !destino.isEmpty else { return }
+    let semRampa = !comRampa || preparacaoPendente
     haNovidade = false
+    preparacaoPendente = false
 
     for i in 0..<DuotoneEq.numeroDeBandas {
       let db = i < ganhosPendentes.count ? ganhosPendentes[i] : 0
@@ -347,7 +352,7 @@ final class EstadoDoTap {
           )
     }
     margemDestino = margemPendente
-    if !comRampa {
+    if semRampa {
       // Elemento a elemento, pela mesma razao do `preparar`: uma atribuicao de
       // array inteiro punha os dois a partilhar memoria e a rampa seguinte
       // alocava dentro do callback.
@@ -452,16 +457,10 @@ final class EstadoDoTap {
     }
   }
 
-  /** Ganho comum aos canais: baixar L/R de forma diferente deslocaria a imagem
-   * estereo. A descida e instantanea; a recuperacao demora 150 ms. */
-  private func ganhoParaOPico(_ pico: Float) -> Float {
-    let desejado = pico > teto ? teto / pico : 1
-    let recuperado = 1 + coeficienteDeRelease * (ganhoDoLimitador - 1)
-    ganhoDoLimitador = min(desejado, recuperado)
-    return margemAtual * ganhoDoLimitador
-  }
-
-  /** Saida planar: um AudioBuffer por canal (o caso normal do AVPlayer). */
+  /** Saida planar: um AudioBuffer por canal (o caso normal do AVPlayer).
+   * Ganho comum aos canais: baixar L/R de forma diferente deslocaria a imagem
+   * estereo. Aos bocados do tamanho da reserva do limiter (o bloco cabe quase
+   * sempre num so: a reserva e o `maxFrames` do `prepare`). */
   func finalizarNaoEntrelacado(_ lista: UnsafeMutableAudioBufferListPointer) {
     guard !lista.isEmpty, !inerte else { return }
     var frames = Int.max
@@ -471,18 +470,27 @@ final class EstadoDoTap {
     }
     guard frames != Int.max, frames > 0 else { return }
 
-    for frame in 0..<frames {
-      var pico: Float = 0
-      for buffer in lista {
-        guard let dados = buffer.mData else { continue }
-        let x = dados.assumingMemoryBound(to: Float.self)[frame] * margemAtual
-        pico = max(pico, abs(x))
+    var inicio = 0
+    while inicio < frames {
+      let quantas = min(limitador.capacidade, frames - inicio)
+      for i in 0..<quantas {
+        var pico: Float = 0
+        for buffer in lista {
+          guard let dados = buffer.mData else { continue }
+          let x = dados.assumingMemoryBound(to: Float.self)[inicio + i] * margemAtual
+          pico = max(pico, abs(x))
+        }
+        limitador.definirPico(pico, em: i)
       }
-      let g = ganhoParaOPico(pico)
-      for buffer in lista {
-        guard let dados = buffer.mData else { continue }
-        dados.assumingMemoryBound(to: Float.self)[frame] *= g
+      limitador.calcularGanhos(frames: quantas)
+      for i in 0..<quantas {
+        let g = margemAtual * limitador.ganho(em: i)
+        for buffer in lista {
+          guard let dados = buffer.mData else { continue }
+          dados.assumingMemoryBound(to: Float.self)[inicio + i] *= g
+        }
       }
+      inicio += quantas
     }
   }
 
@@ -493,14 +501,24 @@ final class EstadoDoTap {
     canais: Int
   ) {
     guard frames > 0, canais > 0, !inerte else { return }
-    for frame in 0..<frames {
-      let inicio = frame * canais
-      var pico: Float = 0
-      for canal in 0..<canais {
-        pico = max(pico, abs(amostras[inicio + canal] * margemAtual))
+    var inicio = 0
+    while inicio < frames {
+      let quantas = min(limitador.capacidade, frames - inicio)
+      for i in 0..<quantas {
+        let base = (inicio + i) * canais
+        var pico: Float = 0
+        for canal in 0..<canais {
+          pico = max(pico, abs(amostras[base + canal] * margemAtual))
+        }
+        limitador.definirPico(pico, em: i)
       }
-      let g = ganhoParaOPico(pico)
-      for canal in 0..<canais { amostras[inicio + canal] *= g }
+      limitador.calcularGanhos(frames: quantas)
+      for i in 0..<quantas {
+        let base = (inicio + i) * canais
+        let g = margemAtual * limitador.ganho(em: i)
+        for canal in 0..<canais { amostras[base + canal] *= g }
+      }
+      inicio += quantas
     }
   }
 }
@@ -533,13 +551,14 @@ private let tapFinalize: MTAudioProcessingTapFinalizeCallback = { tap in
   Unmanaged<EstadoDoTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
 }
 
-private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, formato in
+private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, maxFrames, formato in
   let estado = Unmanaged<EstadoDoTap>
     .fromOpaque(MTAudioProcessingTapGetStorage(tap))
     .takeUnretainedValue()
   estado.preparar(
     taxa: Float(formato.pointee.mSampleRate),
-    canais: Int(formato.pointee.mChannelsPerFrame)
+    canais: Int(formato.pointee.mChannelsPerFrame),
+    maxFrames: Int(maxFrames)
   )
 }
 

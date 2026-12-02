@@ -48,16 +48,37 @@ function lembrar(key: string, valor: NaMemoria): void {
 export function esquecerCacheEmMemoria(): void {
   memoria.clear();
   aCaminho.clear();
+  aLerDoServidor.clear();
 }
 
-async function lerDoServidor<T>(key: string, maxAgeMs: number, guardar: boolean): Promise<T | null> {
-  try {
-    contarCache('servidor', guardar);
+/**
+ * A mesma chave lida ao mesmo tempo é UM pedido (16/11). A mistura do dia e as
+ * descobertas eram lidas duas vezes no mesmo segundo ao abrir a app (a vista
+ * Logs de 16/11). Só se partilha o pedido que está a meio: uma leitura a
+ * seguir volta ao servidor, porque o que é da conta pode ter mudado noutro
+ * aparelho. Cada um aplica a sua validade ao que veio.
+ */
+const aLerDoServidor = new Map<string, Promise<{ payload: unknown; fetched_at: string } | null>>();
+
+function buscarNoServidor(key: string, guardar: boolean): Promise<{ payload: unknown; fetched_at: string } | null> {
+  const pendente = aLerDoServidor.get(key);
+  if (pendente) return pendente;
+  contarCache('servidor', guardar);
+  const pedido = (async () => {
     const { data } = await supabase
       .from('yt_cache')
       .select('payload, fetched_at')
       .eq('cache_key', key)
       .maybeSingle();
+    return (data as { payload: unknown; fetched_at: string } | null) ?? null;
+  })().finally(() => { if (aLerDoServidor.get(key) === pedido) aLerDoServidor.delete(key); });
+  aLerDoServidor.set(key, pedido);
+  return pedido;
+}
+
+async function lerDoServidor<T>(key: string, maxAgeMs: number, guardar: boolean): Promise<T | null> {
+  try {
+    const data = await buscarNoServidor(key, guardar);
     const em = data ? new Date(data.fetched_at as string).getTime() : 0;
     if (!data || Date.now() - em > maxAgeMs) {
       if (guardar) lembrar(key, { payload: FALTA, em: Date.now() });
@@ -71,8 +92,27 @@ async function lerDoServidor<T>(key: string, maxAgeMs: number, guardar: boolean)
   }
 }
 
+/**
+ * Os metadados públicos do Deezer vivem só no aparelho (11/11): na memória e no
+ * disco (`cacheExternaLocal`), nunca no `yt_cache`. Com a app pública eram o
+ * caminho mais pedido da API (~1 000 linhas de log numa hora): cada música
+ * tocada lia e escrevia a vizinhança, o nome e o género de um artista.
+ * Partilhá-los entre pessoas poupava pouco, porque o Deezer responde a cada
+ * aparelho, e custava uma linha de log por leitura e outra por escrita.
+ *
+ * As playlists importadas também (15/11): uma importação lê a lista uma vez, e
+ * a resposta valia um dia mas ficava no servidor três meses (701 linhas e 3 MB
+ * a 13/11). Na memória chega para repetir a importação na mesma sessão. A
+ * pesquisa da Data API (`search:`, `playlists_search:`) fica no servidor: custa
+ * 100 unidades da chave de todos, e o servidor poupa-as entre os aparelhos da
+ * mesma conta.
+ */
+export function soNoAparelho(key: string): boolean {
+  return key.startsWith('deezer:') || key.startsWith('playlist:');
+}
+
 export async function cacheGet<T>(key: string, maxAgeMs: number, opcoes?: { memoria?: boolean }): Promise<T | null> {
-  if (!opcoes?.memoria) return lerDoServidor<T>(key, maxAgeMs, false);
+  if (!opcoes?.memoria && !soNoAparelho(key)) return lerDoServidor<T>(key, maxAgeMs, false);
   const m = memoria.get(key);
   if (m) {
     if (m.payload === FALTA) {
@@ -88,6 +128,7 @@ export async function cacheGet<T>(key: string, maxAgeMs: number, opcoes?: { memo
   const pedido = (async () => {
     const local = await lerCacheExternaLocal(key, maxAgeMs);
     if (local) { contarCache('disco'); lembrar(key, local); return local.payload as T; }
+    if (soNoAparelho(key)) return null;
     return lerDoServidor<T>(key, maxAgeMs, true);
   })().finally(() => { if (aCaminho.get(key) === pedido) aCaminho.delete(key); });
   aCaminho.set(key, pedido);
@@ -96,8 +137,9 @@ export async function cacheGet<T>(key: string, maxAgeMs: number, opcoes?: { memo
 
 export async function cacheSet(key: string, payload: unknown): Promise<void> {
   // Quem leu com memória passa a ter o valor novo sem voltar ao servidor.
-  if (memoria.has(key)) lembrar(key, { payload, em: Date.now() });
+  if (memoria.has(key) || soNoAparelho(key)) lembrar(key, { payload, em: Date.now() });
   void guardarCacheExternaLocal(key, { payload, em: Date.now() });
+  if (soNoAparelho(key)) return;
   try {
     await supabase.from('yt_cache').upsert({
       cache_key: key,

@@ -1,3 +1,4 @@
+import { Saida } from './Saida.web';
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { checkIsSaved, removeFromLibrary, saveToLibrary } from '../api/library';
@@ -8,6 +9,7 @@ import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { estaFixado } from '../lib/atalhosDaLateral';
 import { contextoDaPrateleira } from '../lib/contextoDaDescoberta';
 import { faixaDoAmigo, opcoesDoMenuDoAmigo, type AcaoDoAmigo } from '../lib/menuDoAmigo';
+import { musicaDoAmigo } from '../lib/amigosNaLateral';
 import { MenuDeContexto } from './MenuDeContexto.web';
 import { useAtalhosDaLateral } from '../state/atalhosDaLateral';
 import { useAuth } from '../state/auth';
@@ -20,6 +22,7 @@ import { useDestinos } from '../navigation/destinos';
 import { COR, FONT } from './tokens.web';
 import { Button, Dialog } from './ui.web';
 import { novaEscolha } from '../lib/ultimaEscolha';
+import { origemDoPerfil } from '../lib/origemDaFila';
 
 import { avisarErro, avisarInfo } from '../lib/avisoDeRemocao';
 import { mensagemDeErro } from '../lib/mensagemDeErro';
@@ -54,7 +57,8 @@ export function MenuDoAmigo({ amigo, sessaoDele, rato, aoFechar, aoPedirRemover,
 }) {
   const { irPara } = useDestinos();
   const nome = amigo.name || amigo.username || 'your friend';
-  const faixa = useMemo(() => faixaDoAmigo(amigo.currentlyPlaying), [amigo.currentlyPlaying]);
+  // A música dele com a app à frente ou a tocar no bolso (8/11, `musicaDoAmigo`).
+  const faixa = useMemo(() => faixaDoAmigo(musicaDoAmigo(amigo)), [amigo]);
   const guardadas = useSaved((s) => s.keys);
   const estouNumJam = useOuvirJuntos((s) => !!s.sessao);
   const tenhoFaixa = usePlayer((s) => !!s.current);
@@ -71,7 +75,8 @@ export function MenuDoAmigo({ amigo, sessaoDele, rato, aoFechar, aoPedirRemover,
           await ouvirComAmigo(amigo, sessaoDele);
           break;
         case 'tocar':
-          if (faixa) await usePlayer.getState().tocarMusica(faixa, [faixa], false, undefined, null);
+          // O topo do leitor diz de onde vem (25/11): "What Ana’s playing", como no perfil.
+          if (faixa) await usePlayer.getState().tocarMusica(faixa, [faixa], false, undefined, origemDoPerfil('a-ouvir', { proprio: false, userId: amigo.friendId, nome: amigo.name, username: amigo.username }));
           break;
         case 'fila':
           if (faixa) { usePlayer.getState().addToQueue(faixa); notify(fraseDaOrbita('fila', tituloDaFaixa(faixa))); }
@@ -105,7 +110,7 @@ export function MenuDoAmigo({ amigo, sessaoDele, rato, aoFechar, aoPedirRemover,
           const mistura = await lerMisturaDosDois(eu, amigo.friendId);
           if (!aindaVale()) break;
           if (!mistura.length) { avisarInfo(`Not enough listening yet for a mix with ${nome}.`); break; }
-          await usePlayer.getState().playTrack(mistura[0], mistura, false, false, contextoDaPrateleira('amigos'), null);
+          await usePlayer.getState().playTrack(mistura[0], mistura, false, false, contextoDaPrateleira('amigos'), { tipo: 'prateleira', nome: `You and ${nome.split(' ')[0] || nome}` });
           notify(`Playing a mix of you and ${nome}.`);
           break;
         }
@@ -168,6 +173,8 @@ export function ConfirmarRemoverAmigo({ amigo, aoFechar, notify }: {
   notify: (texto: string) => void;
 }) {
   const [aRemover, setARemover] = useState(false);
+  // Fechada, sai como os outros diálogos (22/11): o conteúdo só se escreve com o amigo.
+  return <Saida aberto={!!amigo}>{() => {
   if (!amigo) return null;
   const nome = amigo.name || amigo.username || 'this friend';
   const remover = async () => {
@@ -200,4 +207,5 @@ export function ConfirmarRemoverAmigo({ amigo, aoFechar, notify }: {
     </View>,
     document.body,
   );
+  }}</Saida>;
 }

@@ -1,3 +1,6 @@
+import { Saida, useASair } from '../desktop/Saida.web';
+import { SeloDoPerfil } from './SeloDoPerfil';
+import { seloDoPerfil } from '../lib/seloDoPerfil';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -107,6 +110,8 @@ export function ProfileHeroPc({ profile, own, cover, unread, status, altura, lar
 
   const e = enquadrarCapa(largura, H);
   const nome = profile?.profile.name ?? '';
+  // O selo (30/11): uma moeda no canto da foto.
+  const selo = seloDoPerfil(profile);
   const tamanho = tamanhoDoNome(nome, largura);
   const bio = profile?.appearance?.bio?.trim();
   return <>
@@ -129,9 +134,16 @@ export function ProfileHeroPc({ profile, own, cover, unread, status, altura, lar
         <BotaoDeVidro label="Refresh profile" icon="refresh-outline" onPress={onRefresh} />
       </View>
       {profile ? <View style={{ alignItems: 'flex-start' }}>
-        <View style={estilos.anel}><FriendAvatar avatarUrl={profile.profile.avatar_url} name={profile.profile.name} size={112} /></View>
-        <Text numberOfLines={1} accessibilityRole="header"
-          style={[estilos.nome, { fontSize: tamanho, lineHeight: Math.round(tamanho * 0.95), letterSpacing: -tamanho * 0.04 }]}>{nome}</Text>
+        <View style={estilos.caraComSelo}>
+          <View style={estilos.anel}><FriendAvatar avatarUrl={profile.profile.avatar_url} name={profile.profile.name} size={112} /></View>
+          {selo ? <View style={estilos.seloNaFoto}><SeloDoPerfil selo={selo} forma="moeda" tamanho={13} /></View> : null}
+        </View>
+        {/* Sem `numberOfLines` (22/11, o João: "esta sombra feia"): no react-native-web é um
+            `overflow: hidden` na caixa do nome, que cortava a sombra de 40 px num retângulo escuro
+            de cantos vivos, e a cauda do "y" (a linha é 0,95 do tamanho). O tamanho já cabe na
+            largura (`tamanhoDoNome`), por isso basta não partir a linha. */}
+        <Text accessibilityRole="header"
+          style={[estilos.nome, { fontSize: tamanho, lineHeight: Math.round(tamanho * 0.95), letterSpacing: -tamanho * 0.04, whiteSpace: 'nowrap' } as any]}>{nome}</Text>
         <Text numberOfLines={1} style={estilos.arroba}>
           @{profile.profile.username}{status ? <Text style={{ color: status.startsWith('●') ? colors.online : 'rgba(255,255,255,0.7)' }}>{`  ·  ${status}`}</Text> : null}
         </Text>
@@ -153,23 +165,33 @@ export function ProfileHeroPc({ profile, own, cover, unread, status, altura, lar
         <Ionicons name="chevron-down" size={14} color="rgba(255,255,255,0.7)" />
       </View>
     </View>
-    {aberta && cover ? createPortal(
-      <div ref={caixaRef} role="dialog" aria-modal="true" aria-label="Full cover photo" tabIndex={-1} data-dt="veu" onClick={() => setAberta(false)}
-        style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 320, background: 'rgba(0,0,0,0.94)', display: 'flex',
-          flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, cursor: 'zoom-out', outline: 'none' }}>
-        <img data-dt="dialogo" src={cover} alt="Cover photo" draggable={false}
-          style={{ maxWidth: '92%', maxHeight: '84%', objectFit: 'contain', borderRadius: 8, boxShadow: '0 30px 100px #000' }} />
-        <span style={{ fontFamily: FONT.mono, fontSize: 11, letterSpacing: 1.4, color: '#fff', textTransform: 'uppercase' }}>Full cover · click or press Esc to close</span>
-      </div>,
+    <Saida aberto={aberta && !!cover}>{() => createPortal(
+      <CapaInteira caixaRef={caixaRef} cover={cover!} aoFechar={() => setAberta(false)} />,
       document.body,
-    ) : null}
+    )}</Saida>
   </>;
+}
+
+/** A capa inteira por cima de tudo. Fechada, sai como os diálogos (22/11). */
+function CapaInteira({ caixaRef, cover, aoFechar }: { caixaRef: React.RefObject<any>; cover: string; aoFechar: () => void }) {
+  const aSair = useASair();
+  return <div ref={caixaRef} role="dialog" aria-modal="true" aria-label="Full cover photo" tabIndex={-1} data-dt={aSair ? 'veu a-sair' : 'veu'} onClick={aoFechar}
+    style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 320, background: 'rgba(0,0,0,0.94)', display: 'flex',
+      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, cursor: 'zoom-out', outline: 'none' }}>
+    <img data-dt={aSair ? 'dialogo a-sair' : 'dialogo'} src={cover} alt="Cover photo" draggable={false}
+      style={{ maxWidth: '92%', maxHeight: '84%', objectFit: 'contain', borderRadius: 8, boxShadow: '0 30px 100px #000' }} />
+    <span style={{ fontFamily: FONT.mono, fontSize: 11, letterSpacing: 1.4, color: '#fff', textTransform: 'uppercase' }}>Full cover · click or press Esc to close</span>
+  </div>;
 }
 
 const estilos = StyleSheet.create({
   botoes: { position: 'absolute', top: 16, left: 24, right: 24, flexDirection: 'row', gap: 10, zIndex: 3 },
   anel: { width: 118, height: 118, borderRadius: 59, borderWidth: 3, borderColor: 'rgba(255,255,255,0.92)', overflow: 'hidden', marginBottom: 18,
     boxShadow: '0 16px 40px rgba(0,0,0,0.5)' } as any,
+  // O anel tem `overflow: hidden` (a foto redonda): a moeda fica numa caixa à volta dele.
+  caraComSelo: { position: 'relative' },
+  // No canto de baixo à direita do círculo (a 45°), por cima do anel.
+  seloNaFoto: { position: 'absolute', right: 1, bottom: 18 + 1 },
   nome: { fontFamily: FONT.display, fontWeight: '900', color: '#fff', textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 8 }, textShadowRadius: 40 },
   arroba: { fontFamily: FONT.mono, fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 8 },
   bio: { fontFamily: FONT.body, fontSize: 16, lineHeight: 23, color: '#fff', marginTop: 10, maxWidth: 520 },

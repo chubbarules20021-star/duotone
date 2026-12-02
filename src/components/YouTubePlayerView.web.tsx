@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { pesquisarFaixas } from '../api/search';
-import { pickBest } from '../lib/trackMatch';
+import { procurarCopia } from '../api/copiaDaFaixa';
 import { rememberPlaybackAlternative } from '../lib/playbackAlternatives';
 import {
   classificar, deveAvisarArranquePreso, mensagem as mensagemDaFalha,
@@ -12,7 +11,8 @@ import { velocidadeNaSessao } from '../lib/jam';
 import { ritmoDeQuemSigo, useSeguirAmigo } from '../state/seguirAmigo';
 import { aoTocar, chaveDaFaixa } from '../lib/equalizer';
 import { arredondar as arredondarRate } from '../lib/playbackRate';
-import { usePlayer } from '../state/player';
+import { corteAoTocar, usePlayer } from '../state/player';
+import { chegouAoFim, pertoDoFim } from '../lib/corteDaFaixa';
 import { useOuvirJuntos } from '../state/ouvirJuntos';
 import { registar as registarEvento } from '../lib/eventos';
 import { primeiraNota } from '../lib/tocarEnquantoDescarrega';
@@ -24,7 +24,7 @@ import { acertoNoPrimeiroSom, posicaoDaSalaParaFaixa } from '../lib/arranqueDaSa
 import { TOLERANCIA_MS } from '../lib/sincronizacao';
 import { registarNaFila } from '../lib/playbackDiagnostics';
 import {
-  ANTECEDENCIA_DO_PC_S, decorridoDaPassagem, deveComecarCrossfade, devePrepararSeguinte, podeCrossfade, seguemNoMesmoDisco,
+  ANTECEDENCIA_DO_PC_S, decorridoDaPassagem, deveComecarCrossfade, devePrepararSeguinte, fimEfectivo, podeCrossfade, seguemNoMesmoDisco,
   volumesDoCrossfade, type ContextoDoCrossfade,
 } from '../lib/crossfade';
 import { anunciarPassagem, desfazerPassagem } from '../state/passagemAVista';
@@ -114,29 +114,12 @@ async function recoverUnavailableVideo(track: Track, tipo: TipoFalha) {
   state._setBuffering(true);
 
   try {
-    // O título original é a consulta mais restrita possível. A escolha não é
-    // simplesmente o primeiro resultado: reutiliza a pontuação do importador,
-    // que penaliza live, remix, slowed, karaoke, instrumental, etc.
-    const candidates = (await pesquisarFaixas(run.original.title))
-      .filter((candidate) => !run.failedIds.has(candidate.sourceId));
-    const match = pickBest(
-      candidates.map((candidate) => ({
-        id: candidate.sourceId,
-        title: candidate.title,
-        channel: candidate.artist ?? '',
-        durationSec: candidate.durationSeconds,
-      })),
-      {
-        title: run.original.title,
-        artist: run.original.artist ?? '',
-        durationSec: run.original.durationSeconds,
-      }
-    );
-    const alternative = match.best
-      ? candidates.find((candidate) => candidate.sourceId === match.best?.id)
-      : null;
+    // A mesma procura do iPhone (`api/copiaDaFaixa.ts`): as canções do YouTube
+    // Music primeiro, os vídeos depois, e a pontuação do importador, que
+    // penaliza live, remix, slowed, karaoke, instrumental, etc.
+    const alternative = await procurarCopia(run.original, run.failedIds);
 
-    if (match.confident && alternative) {
+    if (alternative) {
       run.replacements += 1;
       recoveryByVideoId.set(alternative.sourceId, run);
       if (usePlayer.getState().replaceUnavailableTrack(track.sourceId, alternative)) {
@@ -235,9 +218,29 @@ function abafado(volume: number): number {
   return volume > 0 ? Math.max(1, Math.round(volume * abafoDoRefrao())) : 0;
 }
 
+/**
+ * Onde o `YT.Player` se instala (28/11): uma `<div>` criada aqui, DENTRO da caixa
+ * que o React desenhou. O `YT.Player` troca o alvo pelo iframe dele, e o alvo era a
+ * `<div>` do próprio React: quando este leitor saía de cena (no Tauri ele é o
+ * recurso de uma música que o motor só de áudio não tocou, e a seguinte volta ao
+ * motor), o React tentava tirar uma `<div>` que já lá não estava -- o "NotFoundError:
+ * The node to be removed is not a child of this node" do painel de saúde, apanhado
+ * pela barreira do leitor. A caixa é sempre filha de quem o React pensa que é.
+ */
+function alvoNaCaixa(caixa: HTMLDivElement | null, id: string): HTMLElement | string {
+  if (!caixa) return id;
+  const alvo = document.createElement('div');
+  alvo.id = id;
+  caixa.appendChild(alvo);
+  return alvo;
+}
+
 export function YouTubePlayerView({ track }: { track: Track }) {
   const hostA = useRef(`duotone-player-${Math.random().toString(36).slice(2)}`);
   const hostB = useRef(`duotone-player-${Math.random().toString(36).slice(2)}`);
+  /** As caixas do React onde os dois players se instalam (`alvoNaCaixa`). */
+  const caixaA = useRef<HTMLDivElement | null>(null);
+  const caixaB = useRef<HTMLDivElement | null>(null);
   /** O player que representa a faixa da loja. */
   const ativoRef = useRef<any>(null);
   /** O outro: nasce com o primeiro crossfade e prepara a seguinte. */
@@ -249,6 +252,8 @@ export function YouTubePlayerView({ track }: { track: Track }) {
   const passagemRef = useRef<{ fade: number; vigiada?: boolean } | null>(null);
   /** A passagem acabou e pediu o `ended`; à espera que a loja mude de faixa. */
   const entregaRef = useRef<{ deQual: string; quando: number } | null>(null);
+  /** Já se saltou para o fim do vídeo por causa do fim marcado à mão (1/12): uma vez por chegada. */
+  const saltouDoFimMarcadoRef = useRef<string | null>(null);
   const estrangularRef = useRef(true);
 
   // A faixa actual, lida por referência: agora as callbacks do player
@@ -402,7 +407,13 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     if (passagemRef.current) desfazerPassagem();
     passagemRef.current = null;
     try { espera?.pauseVideo?.(); espera?.mute?.(); espera?.setVolume?.(0); } catch {}
-    if (rebobinar) { try { espera?.seekTo?.(0, true); } catch {} }
+    if (rebobinar) {
+      // De volta ao início dela: o marcado à mão, se tiver (1/12).
+      const prep = seguinteRef.current;
+      const dela = usePlayer.getState().proximaFaixaParaOMotor();
+      const inicio = prep && dela?.sourceId === prep.sourceId ? corteAoTocar(dela)?.inicioS ?? 0 : 0;
+      try { espera?.seekTo?.(inicio, true); } catch {}
+    }
     try { ativoRef.current?.setVolume?.(volumeParaOMotor(usePlayer.getState().volume)); } catch {}
   }, []);
 
@@ -440,7 +451,7 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     if (esperaRef.current || aCriarEsperaRef.current || !window.YT?.Player) return;
     aCriarEsperaRef.current = true;
     // eslint-disable-next-line no-new
-    new window.YT.Player(hostB.current, {
+    new window.YT.Player(alvoNaCaixa(caixaB.current, hostB.current), {
       host: 'https://www.youtube-nocookie.com',
       height: '1',
       width: '1',
@@ -492,6 +503,8 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     const prep = seguinteRef.current;
     // A seguinte mudou (fila mexida, shuffle, repeat): a preparada já não serve.
     if (prep && !passagemRef.current && prep.sourceId !== seguinte?.sourceId) largarSeguinte();
+    // O início e o fim marcados à mão (1/12, lib/corteDaFaixa.ts); null na Jam.
+    const corte = corteAoTocar(faixaRef.current, duracao > 0 ? duracao : null);
     const c: ContextoDoCrossfade = {
       duracaoDoFade: emJam ? 0 : st.crossfadeSegundos,
       duracaoSegundos: duracao > 0 ? duracao : null,
@@ -501,6 +514,8 @@ export function YouTubePlayerView({ track }: { track: Track }) {
       backendNativo: true,
       seguinteCarregada: !!seguinteRef.current?.pronta,
       aDecorrer: !!passagemRef.current,
+      // O fim marcado à mão é onde a passagem acaba (o PC não analisa a cauda).
+      fimMusicalSegundos: corte?.fimS ?? null,
       // Duas faixas do mesmo disco entram uma na outra sem fade (24/10).
       mesmoDisco: seguemNoMesmoDisco(faixaRef.current, seguinte),
     };
@@ -526,6 +541,20 @@ export function YouTubePlayerView({ track }: { track: Track }) {
       }
       if (decorrido >= passagem.fade) { terminarPassagem(); return null; }
       return 100;
+    }
+    // O fim marcado à mão, sem passagem (1/12): salta-se para o fim do vídeo, e
+    // o "ended" de sempre faz o resto (a fila, o repeat, o fim da fila). Só a
+    // tocar: um salto em pausa para depois do fim não arranca a seguinte.
+    if (!chegouAoFim(posicao, corte)) saltouDoFimMarcadoRef.current = null;
+    else if (!entregaRef.current && st.isPlaying) {
+      const id = faixaRef.current.sourceId;
+      if (saltouDoFimMarcadoRef.current !== id) {
+        saltouDoFimMarcadoRef.current = id;
+        registarNaFila(`${id}: end set by hand at ${posicao.toFixed(1)}s, skipping to the end (PC)`);
+        if (duracao > 0) { try { ativoRef.current?.seekTo?.(duracao, true); } catch {} }
+        else st._onYtStateChange('ended');
+      }
+      return null;
     }
     if (entregaRef.current || !st.isPlaying) return null;
 
@@ -558,9 +587,12 @@ export function YouTubePlayerView({ track }: { track: Track }) {
       }
       return 100;
     }
-    const perto = podeCrossfade(c) && duracao - posicao <= c.duracaoDoFade + ANTECEDENCIA_DO_PC_S;
-    estrangular(!perto);
-    return perto ? 250 : null;
+    // Do fim que conta: o marcado à mão, se houver (1/12).
+    const perto = podeCrossfade(c) && fimEfectivo(c) - posicao <= c.duracaoDoFade + ANTECEDENCIA_DO_PC_S;
+    // Perto do fim marcado lê-se a posição mais vezes, também com a janela escondida.
+    const pertoDoCorte = pertoDoFim(posicao, corte);
+    estrangular(!(perto || pertoDoCorte));
+    return perto || pertoDoCorte ? 250 : null;
   }, [abortarPassagem, carregarNaEspera, estrangular, garantirEspera, largarSeguinte, terminarPassagem]);
   const cuidarDaPassagemRef = useRef(cuidarDaPassagem);
   cuidarDaPassagemRef.current = cuidarDaPassagem;
@@ -592,7 +624,10 @@ export function YouTubePlayerView({ track }: { track: Track }) {
         if (tinhaSom && prep) registarNaFila(`${prep.sourceId}: crossfade prep was audible on load (PC), muted again`);
       }
       if (prep && !prep.pronta && s === 1 && estaNoVideo(event.target, prep.sourceId)) {
-        try { event.target.pauseVideo(); event.target.seekTo(0, true); } catch {}
+        // Parada no início dela: o marcado à mão, se tiver (1/12), que é de onde a passagem a faz entrar.
+        const dela = usePlayer.getState().proximaFaixaParaOMotor();
+        const inicio = dela?.sourceId === prep.sourceId ? corteAoTocar(dela)?.inicioS ?? 0 : 0;
+        try { event.target.pauseVideo(); event.target.seekTo(inicio, true); } catch {}
         prep.pronta = true;
         // O tom acompanha a velocidade também na que entra (o processo
         // principal trata dos dois frames). Sem isto, com velocidade própria,
@@ -721,7 +756,7 @@ export function YouTubePlayerView({ track }: { track: Track }) {
 
     const mount = () => {
       if (disposed || !window.YT?.Player) return;
-      player = new window.YT.Player(hostA.current, {
+      player = new window.YT.Player(alvoNaCaixa(caixaA.current, hostA.current), {
         // O mesmo player, servido do dominio sem cookies de publicidade. A app
         // do PC fica horas aberta, e o embed normal ia deixando esse rasto
         // dentro dela. O `main.cjs` ja procura os frames por
@@ -759,6 +794,10 @@ export function YouTubePlayerView({ track }: { track: Track }) {
               event.target.seekTo(naSala / 1000, true);
             } else if (initialPos > 1500) {
               event.target.seekTo(initialPos / 1000, true);
+            } else {
+              // Do zero: do início marcado à mão, se houver (1/12).
+              const inicio = corteAoTocar(faixaRef.current)?.inicioS ?? 0;
+              if (inicio > 0) event.target.seekTo(inicio, true);
             }
             if (usePlayer.getState().isPlaying) {
               event.target.playVideo();
@@ -807,6 +846,16 @@ export function YouTubePlayerView({ track }: { track: Track }) {
               const duration = Number(ativo.getDuration?.() || 0);
               const position = Number(ativo.getCurrentTime?.() || 0);
               usePlayer.getState()._setProgress(position * 1000, duration * 1000);
+              // O motor a andar confirma o som (22/11), como no iPhone
+              // (`YouTubePlayerView.tsx`). Numa Jam, cada confirmação da sala é
+              // um "tocar" forçado (`_forcarReproducao`), que apaga o
+              // `playbackConfirmed`; com o IFrame já a tocar não vem outro
+              // "playing", e a confirmação não voltava. Sem ela a presença
+              // deixava de anunciar a música (os amigos viam só "Online") e a
+              // correção do desvio da Jam parava.
+              const confirmada = usePlayer.getState().playbackConfirmed;
+              if (!confirmada && position > 0 && ativo.getPlayerState?.() === 1
+                && estaNoVideo(ativo, faixaRef.current.sourceId)) usePlayer.getState()._onYtStateChange('playing');
               // O batimento da sessão de handoff anda com o relógio do
               // player e não com um temporizador à parte -- com a janela
               // escondida o Chromium estrangula os temporizadores, e a
@@ -957,6 +1006,12 @@ export function YouTubePlayerView({ track }: { track: Track }) {
       try { p.loadVideoById({ videoId: track.sourceId, startSeconds: retoma / 1000 }); } catch {}
       return;
     }
+    // Do zero: do início marcado à mão, se houver (1/12, lib/corteDaFaixa.ts).
+    const inicio = corteAoTocar(track)?.inicioS ?? 0;
+    if (inicio > 0) {
+      try { p.loadVideoById({ videoId: track.sourceId, startSeconds: inicio }); } catch {}
+      return;
+    }
     try { p.loadVideoById(track.sourceId); } catch {}
   }, [track.sourceId, estrangular, largarSeguinte, soltarAlinhamento, comecarAlinhamento]);
 
@@ -990,8 +1045,10 @@ export function YouTubePlayerView({ track }: { track: Track }) {
 
   return (
     <>
-      <div id={hostA.current} style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} />
-      <div id={hostB.current} style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} />
+      {/* Sem opacidade 0 na caixa: o iframe que trocava a <div> antiga ficava à vista
+          (1x1), e escondido o navegador e o YouTube podem travá-lo. */}
+      <div ref={caixaA} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }} />
+      <div ref={caixaB} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }} />
     </>
   );
 }

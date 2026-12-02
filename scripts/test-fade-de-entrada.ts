@@ -21,11 +21,12 @@ assert.equal(entraSemFade({ de: 'a', em: agora - JANELA_DO_FIM_NATURAL_MS + 1 },
   'dá tempo para descarregar a seguinte');
 assert.equal(entraSemFade({ de: 'a', em: agora + 5000 }, 'b', agora, null), false, 'um relógio que andou para trás não conta');
 
-// O motor marca o fim natural nos DOIS sítios onde a faixa acaba sozinha, e
-// consome-o no arranque.
+// O motor marca o fim natural nos TRÊS sítios onde a faixa acaba sozinha, e
+// consome-o no arranque. O terceiro (1/12) é o fim marcado à mão numa faixa sem
+// duração conhecida, que não pode saltar para o fim do ficheiro e acaba ali.
 const motor = readFileSync(new URL('../src/components/YouTubePlayerView.tsx', import.meta.url), 'utf8');
-assert.equal(motor.match(/fimNaturalRef\.current = \{ de: track\.sourceId/g)?.length, 2,
-  'fim do motor (playToEnd) e fim silencioso');
+assert.equal(motor.match(/fimNaturalRef\.current = \{ de: track\.sourceId/g)?.length, 3,
+  'fim do motor (playToEnd), fim silencioso e fim marcado sem duração');
 assert.match(motor, /entraSemFade\(fimNaturalRef\.current/, 'o arranque pergunta à regra');
 assert.match(motor, /fimNaturalRef\.current = null;/, 'e consome o fim, para não decidir pela seguinte');
 

@@ -12,9 +12,16 @@
 
 export type IdDaAcaoDaPlaylist =
   | 'tocar' | 'baralhar' | 'fila'
-  | 'partilhar' | 'partilhar-link' | 'fixar'
-  | 'editar' | 'juntar' | 'apagar'
-  | 'colaboradores' | 'sair';
+  | 'partilhar' | 'fixar'
+  | 'editar' | 'capa' | 'tirar-capa' | 'juntar' | 'apagar' | 'pasta'
+  | 'colaboradores' | 'sair'
+  | 'descarregar' | 'cancelar-download' | 'tirar-downloads';
+
+/**
+ * O download da playlist inteira (15/11, só no iPhone e só dentro dela, onde
+ * as músicas já estão carregadas). Ver lib/downloadDaLista.ts.
+ */
+export type DownloadDaPlaylist = 'nenhum' | 'parcial' | 'completo' | 'a-descarregar';
 
 export type AcaoDaPlaylist = {
   id: IdDaAcaoDaPlaylist;
@@ -40,7 +47,26 @@ export type SituacaoDaPlaylist = {
   colaboro?: boolean;
   /** Só no PC: está nos atalhos da lateral. */
   fixada?: boolean;
+  /** Só no iPhone, dentro da playlist: o que dela está descarregado. Sem isto, não há ação de download. */
+  download?: DownloadDaPlaylist;
+  /**
+   * A capa à escolha (26/11, lib/capasDasPlaylists.ts): `false` sem a migração
+   * (não se oferece); `'tem'` quando já tem uma (muda-se ou tira-se).
+   */
+  capa?: false | 'sem' | 'tem';
 };
+
+function acoesDoDownload(d: DownloadDaPlaylist): AcaoDaPlaylist[] {
+  if (d === 'a-descarregar') return [{ id: 'cancelar-download', rotulo: 'Cancel download', icone: 'close-circle-outline' }];
+  if (d === 'completo') return [{ id: 'tirar-downloads', rotulo: 'Remove download', icone: 'remove-circle-outline' }];
+  if (d === 'parcial') {
+    return [
+      { id: 'descarregar', rotulo: 'Download the rest', icone: 'arrow-down-circle-outline' },
+      { id: 'tirar-downloads', rotulo: 'Remove download', icone: 'remove-circle-outline' },
+    ];
+  }
+  return [{ id: 'descarregar', rotulo: 'Download', icone: 'arrow-down-circle-outline' }];
+}
 
 export function menuDaPlaylist(s: SituacaoDaPlaylist): AcaoDaPlaylist[] {
   const acoes: AcaoDaPlaylist[] = [];
@@ -52,9 +78,14 @@ export function menuDaPlaylist(s: SituacaoDaPlaylist): AcaoDaPlaylist[] {
       { id: 'fila', rotulo: 'Add to queue', icone: 'list-outline' },
     );
   }
-  acoes.push({ id: 'partilhar', rotulo: 'Share with a friend…', icone: 'people-outline', inicioDeGrupo: acoes.length > 0 });
-  // O QR e o link vivem na folha de partilha do iPhone; no PC não há.
-  if (s.plataforma === 'ios') acoes.push({ id: 'partilhar-link', rotulo: 'QR code / Copy link', icone: 'share-social-outline' });
+  // O download da lista inteira: primeiro, porque é a ação que se vem procurar
+  // ao "⋯" de uma playlist que se quer levar sem rede.
+  if (s.plataforma === 'ios' && s.onde === 'pagina' && s.temFaixas && s.download) {
+    acoes.push(...acoesDoDownload(s.download));
+  }
+  // O QR e o link passaram para dentro desta (24/11, o botão no cartão do que vai):
+  // a opção "QR code / Copy link" e a folha dela saíram.
+  acoes.push({ id: 'partilhar', rotulo: 'Share with friends or groups…', icone: 'people-outline', inicioDeGrupo: acoes.length > 0 });
   // Os atalhos da lateral só existem no PC.
   if (s.plataforma === 'pc') acoes.push({ id: 'fixar', rotulo: s.fixada ? 'Unpin from sidebar' : 'Pin to sidebar', icone: 'pin-outline' });
   const colaboro = !s.minha && !!s.colaboro;
@@ -65,7 +96,14 @@ export function menuDaPlaylist(s: SituacaoDaPlaylist): AcaoDaPlaylist[] {
     if (s.minha || s.plataforma === 'ios') {
       grupo.push({ id: 'editar', rotulo: s.plataforma === 'ios' ? 'Edit playlist' : 'Rename…', icone: 'pencil-outline' });
     }
+    // A capa é do dono, como o nome.
+    if (s.minha && s.capa) {
+      grupo.push({ id: 'capa', rotulo: s.capa === 'tem' ? 'Change cover…' : 'Choose cover…', icone: 'image-outline' });
+      if (s.capa === 'tem') grupo.push({ id: 'tirar-capa', rotulo: 'Remove cover', icone: 'close-circle-outline' });
+    }
     if (s.onde === 'pagina') grupo.push({ id: 'juntar', rotulo: 'Merge another playlist…', icone: 'git-merge-outline' });
+    // As pastas (16/11, lib/pastasDePlaylists.ts): só as minhas mudam de pasta.
+    if (s.minha && s.onde === 'cartao') grupo.push({ id: 'pasta', rotulo: 'Move to folder…', icone: 'folder-outline' });
     grupo.push({ id: 'colaboradores', rotulo: s.minha ? 'Collaborators…' : 'People in this playlist', icone: 'person-add-outline' });
     if (s.minha) grupo.push({ id: 'apagar', rotulo: 'Delete playlist', icone: 'trash-outline', destrutiva: true });
     else grupo.push({ id: 'sair', rotulo: 'Leave playlist', icone: 'exit-outline', destrutiva: true });

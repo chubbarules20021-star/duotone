@@ -8,7 +8,7 @@
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { garantirCatalogo } from '../../state/catalogoDeFaixas';
 import { getLibrary } from '../../api/library';
 import type { ProfilePlayEntry } from '../../api/plays';
@@ -16,6 +16,9 @@ import type { Track } from '../../types';
 import { COR } from '../tokens.web';
 import { styles } from '../estilos.web';
 import { faixasEmCache, lerFaixas, ouvirFaixas } from '../../lib/cacheDaBiblioteca';
+import { capaParaLista } from '../../lib/capaDoEcraBloqueado';
+import { capaComBarras, molduraSemBarras } from '../../lib/modoLimpo';
+import { marcar } from '../ui.web';
 
 import { mensagemDeErro } from '../../lib/mensagemDeErro';
 /**
@@ -109,8 +112,40 @@ export function useLibraryData(loader: () => Promise<Track[]> = getLibrary) {
   return { tracks, loading, aReler, error, semLista: !!error && !lida, refresh };
 }
 
-export function PlaylistArtwork({ artworks, lado = 200 }: { artworks: string[]; lado?: number }) {
-  const capas = Array.from(new Set(artworks.filter(Boolean))).slice(0, 4);
+/**
+ * Uma capa SEM Referer (1/12), um `<img>` a sério: o `Image` do react-native-web
+ * não deixa mudar a política, e as capas dos álbuns e das playlists do YouTube
+ * Music vêm do `yt3/lh3.googleusercontent.com`, que responde 429 aos pedidos com o
+ * Referer da app (medido a 29/9; ver `CapaSemReferer` nas Biblioteca). No Tauri
+ * quem o devia tirar é o filtro do `webview.rs`, que nunca se provou (a P12 do
+ * PLANO-TAURI): a grelha dos Artists, que a ia provar, já não usava o `Image`.
+ *
+ * Era o que o amigo do João viu (feedback de 1/12): a capa do álbum "aparece um
+ * segundo e desaparece" pelos fixados, e pelas Playlists carregava 50-60% das
+ * vezes. No `Image` do RNW um pedido novo que falhe põe a imagem em ERRORED e
+ * tira-a, mesmo que estivesse à vista a partir da cache (a dos fixados, que
+ * pedem o mesmo endereço). Um `<img>` não volta a pedir a cada desenho, e um
+ * `onError` novo não o faz recarregar.
+ */
+function ImagemSemReferer({ uri, estilo, aoFalhar }: {
+  uri: string; estilo: React.CSSProperties; aoFalhar?: () => void;
+}) {
+  return <img src={uri} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false}
+    onError={aoFalhar} style={{ display: 'block', objectFit: 'cover', ...estilo }} />;
+}
+const ENCHER: React.CSSProperties = { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' };
+
+/**
+ * `aoFalhar` (1/12): a capa única não carregou. Quem tem outra para tentar (a
+ * página do álbum: a da primeira música) passa-lhe a seguinte. Só na capa única:
+ * num mosaico, um quadro vazio não esconde a lista.
+ */
+export function PlaylistArtwork({ artworks, lado = 200, aoFalhar }: { artworks: string[]; lado?: number; aoFalhar?: (uri: string) => void }) {
+  // As capas do YouTube vêm como `hqdefault`: 4:3, com as barras pretas DENTRO da
+  // imagem, e cortar para quadrado não as tira (cada quarto do mosaico tinha uma
+  // faixa preta). O mesmo `capaParaLista` da colagem do iPhone (28/9) troca-as
+  // pela 16:9, que não as tem (8/11).
+  const capas = Array.from(new Set(artworks.map(capaParaLista).filter((u): u is string => !!u))).slice(0, 4);
   const moldura = [styles.playlistArt, { width: lado, height: lado }];
 
   if (!capas.length) {
@@ -118,28 +153,66 @@ export function PlaylistArtwork({ artworks, lado = 200 }: { artworks: string[]; 
   }
 
   if (capas.length === 1) {
-    return <View style={moldura}><Image source={{ uri: capas[0] }} style={StyleSheet.absoluteFill} resizeMode="cover" /></View>;
+    // Uma capa só ocupa o quadrado todo: aí a 16:9 (180 px de altura) ficava
+    // esborratada. Fica a original, ampliada até as barras saírem pelos cantos,
+    // a mesma conta da `Artwork` das tabelas.
+    const original = artworks.find(Boolean)!;
+    if (capaComBarras(original)) {
+      const m = molduraSemBarras(lado);
+      return <View style={moldura}><View {...marcar('mosaico-img')} style={StyleSheet.absoluteFill}><ImagemSemReferer uri={original} aoFalhar={aoFalhar ? () => aoFalhar(original) : undefined} estilo={{ position: 'absolute', width: m.largura, height: m.altura, left: m.esquerda, top: m.topo }} /></View></View>;
+    }
+    return <View style={moldura}><View {...marcar('mosaico-img')} style={StyleSheet.absoluteFill}><ImagemSemReferer uri={capas[0]} aoFalhar={aoFalhar ? () => aoFalhar(original) : undefined} estilo={ENCHER} /></View></View>;
   }
 
+  // Duas ou mais: quadros com uma linha escura de 2 px entre eles, como na maquete
+  // de 30/10. Num cartão, com o rato em cima, soltam-se (CSS `mosaico-*` na casca).
+  const mosaico = [moldura, styles.playlistArtMosaico];
   if (capas.length === 2) {
     return (
-      <View style={moldura}>
-        <View style={styles.playlistArtRow}>
-          {capas.map((capa) => <Image key={capa} source={{ uri: capa }} style={styles.playlistArtCell} resizeMode="cover" />)}
+      <View {...marcar('mosaico')} style={mosaico}>
+        <View style={styles.playlistArtRowMosaico}>
+          <QuadroDoMosaico uri={capas[0]} onde="e" />
+          <QuadroDoMosaico uri={capas[1]} onde="d" />
         </View>
       </View>
     );
   }
 
   return (
-    <View style={moldura}>
-      <View style={styles.playlistArtRow}>
-        {capas.slice(0, 2).map((capa) => <Image key={capa} source={{ uri: capa }} style={styles.playlistArtCell} resizeMode="cover" />)}
+    <View {...marcar('mosaico')} style={mosaico}>
+      <View style={styles.playlistArtRowMosaico}>
+        <QuadroDoMosaico uri={capas[0]} onde="te" />
+        <QuadroDoMosaico uri={capas[1]} onde="td" />
       </View>
-      <View style={styles.playlistArtRow}>
-        {capas.slice(2, 4).map((capa) => <Image key={capa} source={{ uri: capa }} style={styles.playlistArtCell} resizeMode="cover" />)}
-        {capas.length === 3 ? <View style={styles.playlistArtCell}><Ionicons name="musical-note" size={26} color={COR.textoFraco} /></View> : null}
+      <View style={styles.playlistArtRowMosaico}>
+        <QuadroDoMosaico uri={capas[2]} onde="be" />
+        <QuadroDoMosaico uri={capas[3] ?? null} onde="bd" />
       </View>
+    </View>
+  );
+}
+
+/** As marcas de cada quadro, por extenso (o `test-animacoes-do-pc` lê-as dentro do `marcar`). */
+const MARCAS_DOS_QUADROS = {
+  te: marcar('mosaico-quadro', 'mq-te'), td: marcar('mosaico-quadro', 'mq-td'),
+  be: marcar('mosaico-quadro', 'mq-be'), bd: marcar('mosaico-quadro', 'mq-bd'),
+  e: marcar('mosaico-quadro', 'mq-e'), d: marcar('mosaico-quadro', 'mq-d'),
+};
+
+/**
+ * Um quadro do mosaico (8/11, a maquete das Playlists de 30/10): com o rato no
+ * cartão, o quadro afasta-se 2,5 px do centro (a linha passa de 2 a 7 px) e a
+ * imagem cresce 7 % dentro dele. Só `transform`: nada se volta a desenhar.
+ * `onde` diz para onde sai: topo/baixo e esquerda/direita.
+ */
+function QuadroDoMosaico({ uri, onde }: { uri: string | null; onde: keyof typeof MARCAS_DOS_QUADROS }) {
+  return (
+    <View {...MARCAS_DOS_QUADROS[onde]} style={styles.playlistArtCell}>
+      {uri ? (
+        <View {...marcar('mosaico-img')} style={StyleSheet.absoluteFill}>
+          <ImagemSemReferer uri={uri} estilo={ENCHER} />
+        </View>
+      ) : <Ionicons name="musical-note" size={26} color={COR.textoFraco} />}
     </View>
   );
 }

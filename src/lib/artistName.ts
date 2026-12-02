@@ -109,7 +109,10 @@ function pareceTitulo(nome: string): boolean {
  * Era uma regex que apanhava o primeiro traço onde quer que estivesse, e em
  * `Rich The Kid "Plug" Feat. Kodak Black (WSHH Exclusive - Official Music Video)`
  * o artista saía `Rich The Kid "Plug"` e o título `Official Music Video)` (9/10).
- * O lado esquerdo tem 2 a 60 caracteres, como na regex de antes.
+ * O lado esquerdo tem 2 a 60 caracteres, como na regex de antes, ou até 150
+ * numa LISTA (com vírgulas): "Young Stoner Life, Young Thug, iyrus, Lito The
+ * Plug, Biggs money, Yung Kayo, Lil Unky - Bvlgari" não se separava, e o título
+ * ficava com os sete artistas à frente (1/12).
  */
 function separarNoTraco(texto: string): [string, string] | null {
   let fundo = 0;
@@ -121,7 +124,7 @@ function separarNoTraco(texto: string): [string, string] | null {
       && /\s/.test(texto[i - 1] ?? '') && /\s/.test(texto[i + 1] ?? '')) {
       const esquerda = texto.slice(0, i).trim();
       const direita = texto.slice(i + 1).trim();
-      if (esquerda.length > 60) return null;
+      if (esquerda.length > (esquerda.includes(',') ? 150 : 60)) return null;
       if (esquerda.length >= 2 && direita) return [esquerda, direita];
     }
   }
@@ -184,6 +187,29 @@ function semSufixoDeVersao(s: string): string {
   return saida || s.trim();
 }
 
+/**
+ * Um título em duas línguas (1/12): "きつね (Live at Osaka Festival Hall 1968) -
+ * Kitsune (Live at Osaka Festival Hall 1968)", o original e a tradução com O MESMO
+ * parêntese no fim. Nenhum dos lados é o artista: o traço não é "Artista - Música".
+ */
+function tituloEmDuasLinguas(texto: string): boolean {
+  const lados = separarNoTraco(texto);
+  if (!lados) return false;
+  const fim = (s: string) => s.match(/\s*[([]([^()[\]]{3,})[)\]]\s*$/)?.[1]?.trim().toLowerCase() ?? null;
+  const a = fim(lados[0]);
+  return !!a && a === fim(lados[1]);
+}
+
+/** O que vem depois de um " | " num lado do traço: "Rizky Febian, Adrian Khalif | Lirik Lagu". */
+function semCauda(s: string): string {
+  return s.replace(/\s+\|{1,2}\s.*$/, '').trim() || s.trim();
+}
+
+/** Um parêntese por fechar no fim (um título cortado a meio: "MC Luuky (DJ Japa NK"). */
+function semParenteseAberto(s: string): string {
+  return s.replace(/\s*[([][^)\]]*$/, '').trim() || s.trim();
+}
+
 function clean(s: string): string {
   return s
     .replace(/[«»“”„]/g, '')
@@ -219,7 +245,9 @@ function chaveCompacta(nome: string | null | undefined): string {
 
 /** Corta a colaboração e fica o artista principal. */
 export function artistaPrincipal(nome: string): string {
-  return nome.replace(COLABORACAO_RE, '').trim();
+  // "League of Legends and 3 more" (1/12): é o canal que o YouTube dá a um vídeo de
+  // vários artistas. O principal é o primeiro.
+  return nome.replace(/\s+and\s+\d+\s+more$/i, '').replace(COLABORACAO_RE, '').trim();
 }
 
 /** Tira `(LEAK)`, `[FREE]`, `NEW` e companhia da frente do título. */
@@ -248,6 +276,8 @@ const KNOWN_ARTISTS = [
   'Selena Gomez', 'Camila Cabello', 'Halsey', 'Khalid', 'SZA',
   'Doja Cat', 'Cardi B', 'Megan Thee Stallion', 'Nicki Minaj',
   'Lil Nas X', 'DaBaby', 'Roddy Ricch', 'Jack Harlow', 'Kid Cudi',
+  // Com vírgula E "&" no nome: sem estar aqui partia-se em "Earth" e "Wind" (1/12).
+  'Earth, Wind & Fire',
 ];
 
 // -------------------------------------------------------- o vocabulário ----
@@ -271,6 +301,12 @@ export type Vocabulario = {
    */
   readonly fiaveis: ReadonlyMap<string, string>;
   readonly fiaveisCompactas: ReadonlyMap<string, string>;
+  /**
+   * Os artistas que aparecem SOZINHOS numa faixa da biblioteca (1/12, o B3 do
+   * PLANO-FEEDBACK), pela `chaveDeGrupo` (um nome em japonês também conta). É o que
+   * deixa partir "Voice and モモイロウサギ" sem partir "Coheed and Cambria".
+   */
+  readonly sozinhos: ReadonlySet<string>;
 };
 
 export const VOCABULARIO_VAZIO: Vocabulario = {
@@ -278,7 +314,17 @@ export const VOCABULARIO_VAZIO: Vocabulario = {
   porChaveCompacta: new Map(),
   fiaveis: new Map(),
   fiaveisCompactas: new Map(),
+  sozinhos: new Set(),
 };
+
+/**
+ * A chave por que se agrupa um nome mostrado: a `chaveDeArtista`, ou, quando ela
+ * fica vazia (um nome só em japonês, coreano, cirílico...), o próprio nome em
+ * minúsculas. É a do `agruparPorArtista`.
+ */
+export function chaveDeGrupo(nome: string): string {
+  return chaveDeArtista(nome) || nome.trim().toLocaleLowerCase();
+}
 
 export type FaixaParaAprender = { source?: string; title: string; artist: string | null };
 
@@ -337,6 +383,12 @@ function* construirVocabulario(faixas: readonly FaixaParaAprender[]): Generator<
   // chave → grafia → quantas vezes; e, à parte, a grafia fiável se houver.
   const contagens = new Map<string, Map<string, number>>();
   const fiaveis = new Map<string, string>();
+  const sozinhos = new Set<string>();
+  // Um nome que é o artista inteiro de uma faixa (sem lista nem " and "). A semente
+  // não entra: a pergunta é se ESTA biblioteca o tem sozinho.
+  const sozinho = (nome: string | null) => {
+    if (nome && !nome.includes(',') && !/\sand\s/i.test(nome)) sozinhos.add(chaveDeGrupo(nome));
+  };
 
   const registar = (nome: string | null, fiavel: boolean) => {
     if (!nome) return;
@@ -356,11 +408,16 @@ function* construirVocabulario(faixas: readonly FaixaParaAprender[]): Generator<
     if (++lote % 100 === 0) yield;
     if (faixa.source && faixa.source !== 'youtube') {
       // No Spotify o artista já vem fiável da API.
-      registar(artistaPrincipal(clean(faixa.artist ?? '')) || null, true);
+      const daApi = artistaPrincipal(clean(faixa.artist ?? '')) || null;
+      registar(daApi, true);
+      sozinho(daApi);
       continue;
     }
-    registar(nomeDeFonteFiavel(faixa.artist), true);
-    registar(extrairBruto(faixa.title, faixa.artist, VOCABULARIO_VAZIO), false);
+    const doCanal = nomeDeFonteFiavel(faixa.artist);
+    registar(doCanal, true);
+    const doTitulo = extrairBruto(faixa.title, faixa.artist, VOCABULARIO_VAZIO);
+    registar(doTitulo, false);
+    sozinho(doCanal ?? doTitulo);
   }
 
   const porChave = new Map<string, string>();
@@ -406,6 +463,7 @@ function* construirVocabulario(faixas: readonly FaixaParaAprender[]): Generator<
     porChaveCompacta: compactar(porChave),
     fiaveis,
     fiaveisCompactas: compactar(fiaveis),
+    sozinhos,
   };
 }
 
@@ -449,6 +507,99 @@ function primeiroDaLista(nome: string, vocabulario: Vocabulario): string {
   if (!nome.includes(',') || conhecidoComSeguranca(nome, vocabulario)) return nome;
   const primeiro = nome.slice(0, nome.indexOf(',')).trim();
   return primeiro.length >= 2 && conhecidoComSeguranca(primeiro, vocabulario) ? primeiro : nome;
+}
+
+/**
+ * O artista de um lado do traço, já limpo: sem convidados, sem o sufixo de
+ * versão, sem a cauda depois de um " | " nem um parêntese por fechar, e o
+ * principal (o primeiro da lista, se é ele o conhecido). Um nome inteiro
+ * conhecido com segurança não se corta no "&" ("Earth, Wind & Fire", 1/12).
+ * É o mesmo para decidir de que lado está o artista (`extrairBruto`) e para o
+ * tirar do título (`calcularTitulo`): os dois têm de dar a mesma chave.
+ */
+function artistaDoLado(lado: string, vocabulario: Vocabulario): string {
+  const limpo = clean(semParenteseAberto(semCauda(semSufixoDeVersao(lado))));
+  if (conhecidoComSeguranca(limpo, vocabulario)) return limpo;
+  return primeiroDaLista(artistaPrincipal(limpo), vocabulario);
+}
+
+/**
+ * TODOS os nomes de um lado do traço (1/12): a lista partida nas vírgulas como no
+ * `artistasDoNome` (o "Tyler, The Creator" fica inteiro), e o último pedaço
+ * partido no "&"/"and"/"e"/"y" ("Nuno Ribeiro, Calema & Mariza" são três). Um par
+ * sozinho ("Simon & Garfunkel") e um nome conhecido não se partem.
+ */
+function nomesDoLado(lado: string, vocabulario: Vocabulario): string[] {
+  const limpo = clean(semParenteseAberto(semCauda(semSufixoDeVersao(lado.replace(FEAT_ENTRE_PARENTESES_RE, '')))));
+  if (!limpo) return [];
+  if (conhecidoComSeguranca(limpo, vocabulario)) return [limpo];
+  const nomes = artistasDoNome(limpo, vocabulario);
+  if (nomes.length > 1) {
+    const ultimo = nomes[nomes.length - 1]!;
+    if (!conhecidoComSeguranca(ultimo, vocabulario)) {
+      const partes = ultimo.split(/\s+(?:&|and|e|y)\s+/i).map((p) => p.trim());
+      if (partes.length === 2 && partes.every((p) => p.length >= 2)) nomes.splice(nomes.length - 1, 1, ...partes);
+    }
+  }
+  // Numa lista, o que vem de um parêntese em diante já não é nome: "Jacson Zeran
+  // (Lirik Lagu) Sampe kapan…".
+  return nomes.length > 1 ? nomes.map((n) => n.replace(/\s+[([].*$/, '').trim() || n) : nomes;
+}
+
+/**
+ * Os artistas de um nome mostrado, um a um (30/11, o João: "DaBoii, OHGEESY,
+ * Fenix Flexin" abria uma página só para os três, com a única música que têm
+ * juntos). A lista mostra-se inteira no sítio do artista, cada nome leva à
+ * página dele, e a música entra no grupo de cada um (`agruparPorArtista`).
+ *
+ * A vírgula continua a não cortar no `artistaPrincipal`: aqui corta-se, mas
+ * cola-se de volta o pedaço que começa por "The" e não é ele próprio um artista
+ * que já se viu (`Tyler, The Creator` fica inteiro, `Drake, The Weeknd` são
+ * dois), e dois pedaços que juntos são um nome conhecido. Um nome inteiro
+ * conhecido com segurança não se corta.
+ */
+export function artistasDoNome(
+  nome: string | null | undefined,
+  vocabulario: Vocabulario = vocabularioAprendido(),
+): string[] {
+  const inteiro = (nome ?? '').trim();
+  if (!inteiro) return [];
+  if (conhecidoComSeguranca(inteiro, vocabulario)) return [inteiro];
+  const visto = (n: string) => conhecidoComSeguranca(n, vocabulario) || vocabulario.porChave.has(chaveDeArtista(n));
+  const fora: string[] = [];
+  for (const pedaco of inteiro.split(',').map((p) => p.trim()).filter(Boolean)) {
+    const anterior = fora[fora.length - 1];
+    const junto = anterior ? `${anterior}, ${pedaco}` : '';
+    if (anterior && (conhecidoComSeguranca(junto, vocabulario) || (/^the\s/i.test(pedaco) && !visto(pedaco)))) {
+      fora[fora.length - 1] = junto;
+    } else fora.push(pedaco);
+  }
+  const nomes = fora.flatMap((p) => partirNoAnd(p, vocabulario));
+  return nomes.length > 1 ? nomes : [inteiro];
+}
+
+/**
+ * O " and " de uma colaboração (1/12, o B3 do PLANO-FEEDBACK: "Voice and モモイロウサギ"
+ * era um cartão nos Artists). Parte-se SÓ quando cada lado já é o artista de uma
+ * faixa sozinho na biblioteca (`sozinhos`): "Coheed and Cambria", "Of Monsters and
+ * Men" e "Louis Armstrong And His Orchestra" são um nome só, e nenhum dos lados
+ * aparece sozinho. Um nome inteiro conhecido com segurança também não se parte.
+ */
+function partirNoAnd(nome: string, vocabulario: Vocabulario): string[] {
+  if (!/\sand\s/i.test(nome) || conhecidoComSeguranca(nome, vocabulario)) return [nome];
+  const partes = nome.split(/\s+and\s+/i).map((p) => p.trim()).filter(Boolean);
+  if (partes.length < 2) return [nome];
+  return partes.every((p) => vocabulario.sozinhos.has(chaveDeGrupo(p))) ? partes : [nome];
+}
+
+/** Se a faixa é (também) deste artista: um dos nomes da lista tem esta chave. */
+export function eDoArtista(
+  t: { source?: string; title: string; artist: string | null },
+  chave: string,
+  vocabulario: Vocabulario = vocabularioAprendido(),
+): boolean {
+  if (!chave) return false;
+  return artistasDoNome(displayArtist(t, vocabulario), vocabulario).some((n) => chaveDeArtista(n) === chave);
 }
 
 /**
@@ -507,6 +658,29 @@ export function extractArtist(
   return canonizar(bruto, vocabulario) ?? bruto;
 }
 
+/**
+ * O artista conhecido que se achou no título é, afinal, o NOME DA MÚSICA
+ * (11/11, o João: "diz Bones como o título mas é dos Imagine Dragons"). O
+ * rapper BONES estava no vocabulário, e a música "Bones" do canal "Imagine
+ * Dragons" ficava com ele. O canal ganha em dois casos:
+ *
+ * - o título é só esse nome ("Bones", "Bones (Official Audio)"): é a música,
+ *   e quem diz de quem é, é o canal;
+ * - o canal é ele próprio um artista conhecido, e o título não o nomeia.
+ *
+ * Fora disso a regra do título fica como estava: um "Juice Wrld-Backspinn"
+ * num canal de uploads continua a ser do Juice WRLD.
+ */
+function eAMusicaDoCanal(encontrado: string, titulo: string, channel: string | null, vocabulario: Vocabulario): boolean {
+  if (!channel || nomeDeFonteFiavel(channel)) return false;
+  const canal = artistaPrincipal(clean(channel.replace(/\s*[-–—|]?\s*(?:official|oficial)\s*$/i, '')));
+  const chaveDoCanal = chaveDeArtista(canal);
+  const chaveAchada = chaveDeArtista(encontrado);
+  if (!chaveDoCanal || chaveDoCanal === chaveAchada) return false;
+  if (chaveDeArtista(semSufixoDeVersao(clean(titulo))) === chaveAchada) return true;
+  return conhecidoComSeguranca(canal, vocabulario) && !` ${chaveDeArtista(titulo)} `.includes(` ${chaveDoCanal} `);
+}
+
 function extrairBruto(
   title: string | null,
   channel: string | null,
@@ -520,10 +694,12 @@ function extrairBruto(
   // O número de faixa sai antes de tudo: é numeração de um rip, não nome.
   const limpo = title ? limparPrefixoDeUpload(title).replace(NUMERO_DE_FAIXA_RE, '') : null;
   if (limpo) {
-    const lados = separarNoTraco(limpo);
+    const lados = tituloEmDuasLinguas(limpo) ? null : separarNoTraco(limpo);
     const m = lados ? [limpo, lados[0], lados[1]] as const : null;
     if (m) {
-      const esquerda = primeiroDaLista(artistaPrincipal(clean(m[1])), vocabulario);
+      const inteiraAEsquerda = clean(m[1]);
+      const esquerda = conhecidoComSeguranca(inteiraAEsquerda, vocabulario)
+        ? inteiraAEsquerda : primeiroDaLista(artistaPrincipal(inteiraAEsquerda), vocabulario);
       const direita = artistaPrincipal(clean(m[2]));
       const esquerdaServe = esquerda.length >= 2 && !/^\d+$/.test(esquerda);
 
@@ -535,8 +711,8 @@ function extrairBruto(
       // que faltava num caso real: em `poster boy - Zhollis (Perfectly
       // Slowed)` o lado direito ficava `Zhollis (Perfectly Slowed)`, não
       // casava com `Zhollis`, e a app ficava com a MÚSICA no lugar do artista.
-      const direitaNua = primeiroDaLista(artistaPrincipal(clean(semSufixoDeVersao(m[2]))), vocabulario);
-      const esquerdaNua = primeiroDaLista(artistaPrincipal(clean(semSufixoDeVersao(m[1]))), vocabulario);
+      const direitaNua = artistaDoLado(m[2], vocabulario);
+      const esquerdaNua = artistaDoLado(m[1], vocabulario);
       if (conhecidoComSeguranca(direitaNua, vocabulario)
         && !conhecidoComSeguranca(esquerdaNua, vocabulario)) {
         return direitaNua;
@@ -553,6 +729,23 @@ function extrairBruto(
       // e isto apanha os casos que o vocabulário ainda não conhece.
       if (pareceTitulo(esquerda) && !pareceTitulo(direitaNua) && direitaNua.length >= 2) {
         return direitaNua;
+      }
+      // Uma LISTA de artistas à direita (1/12, o João: "quando a música tem muitos
+      // cantores, troca o título com o artista"): "FANTASMA - Kadu Martins, Ana
+      // Laura Lopes, MC Leozin…" no canal "Kadu Martins". A lista inteira nunca é
+      // conhecida nem é o canal, e as regras de cima falhavam: pergunta-se por CADA
+      // nome dela. Um é o canal (ou é conhecido) e nenhum do lado esquerdo o é: o
+      // título está ao contrário. Sem um desses sinais fica como está ("Stevie
+      // Wonder - Signed, Sealed, Delivered" é um título com vírgulas).
+      const nomesADireita = nomesDoLado(m[2], vocabulario);
+      if (nomesADireita.length > 1 && !pareceTitulo(direitaNua)) {
+        const nomesAEsquerda = nomesDoLado(m[1], vocabulario);
+        const doCanal = (n: string) => canalConfirma(n, channel);
+        const conhecido = (n: string) => conhecidoComSeguranca(n, vocabulario);
+        if ((nomesADireita.some(doCanal) && !nomesAEsquerda.some(doCanal))
+          || (nomesADireita.some(conhecido) && !nomesAEsquerda.some(conhecido))) {
+          return direitaNua;
+        }
       }
       // Se ambos os lados parecem título, não se inventa um artista aqui:
       // deixa-se seguir para as regras do canal, que ao menos é uma fonte.
@@ -572,12 +765,14 @@ function extrairBruto(
   // consultam aqui os canais aprendidos como fallback: foi isso que deixava
   // `Xan-Wrld999` ganhar por ser um nome mais comprido.
   if (limpo) {
-    const encontrado = procurarNoTexto(limpo.replace(FEAT_ENTRE_PARENTESES_RE, '').replace(FEAT_RE, ''), vocabulario);
-    if (encontrado) return encontrado;
+    const semConvidados = limpo.replace(FEAT_ENTRE_PARENTESES_RE, '').replace(FEAT_RE, '');
+    const encontrado = procurarNoTexto(semConvidados, vocabulario);
+    if (encontrado && !eAMusicaDoCanal(encontrado, semConvidados, channel, vocabulario)) return encontrado;
   }
 
-  // 4) Variante comum sem espaços em volta do traço: `Artista-Música`.
-  if (limpo) {
+  // 4) Variante comum sem espaços em volta do traço: `Artista-Música`. Não num
+  // título em duas línguas: lá o traço não separa artista nenhum.
+  if (limpo && !tituloEmDuasLinguas(limpo)) {
     const antesDoTraco = artistaAntesDeTracoColado(limpo, channel, vocabulario);
     if (antesDoTraco) return antesDoTraco;
   }
@@ -785,6 +980,69 @@ function comArtistasDoVideo<T extends { source?: string; title: string; artist: 
   return { ...t, artist: conhecidos };
 }
 
+// ------------------------------------------------- o canal que pôs o vídeo --
+
+/**
+ * O canal que pôs cada vídeo encontrado na pesquisa (1/12, o B2 do PLANO-FEEDBACK,
+ * a A da `docs/canais-na-pesquisa-maquete.html`). O YouTube Music não lista os canais
+ * que não são artistas (editoras, canais de uploads): mostra as coisas deles, e o
+ * canal só como quem as pôs. Guarda-se aqui, de graça (a pesquisa já o traz), só em
+ * memória, e a linha diz "via <canal>" quando ele não é nenhum dos artistas.
+ */
+export type CanalDoVideo = { id: string; nome: string };
+const canaisDosVideos = new Map<string, CanalDoVideo>();
+const MAXIMO_DE_CANAIS = 2000;
+const FORMA_DO_CANAL_DO_VIDEO = /^UC[\w-]{22}$/;
+
+export function registarCanalDoVideo(videoId: string, canal: CanalDoVideo): void {
+  const nome = canal.nome.trim();
+  if (!videoId || !FORMA_DO_CANAL_DO_VIDEO.test(canal.id) || !nome) return;
+  if (canaisDosVideos.size >= MAXIMO_DE_CANAIS && !canaisDosVideos.has(videoId)) {
+    canaisDosVideos.delete(canaisDosVideos.keys().next().value!);
+  }
+  canaisDosVideos.set(videoId, { id: canal.id, nome });
+}
+
+/**
+ * O canal a mostrar numa música, ou `null`: só quando quem a pôs não é nenhum dos
+ * artistas dela. Um canal "- Topic" ou VEVO é o próprio artista; "Drake Official" e
+ * "DrakeVEVO" também (`canalConfirma`).
+ */
+export function canalParaMostrar(
+  t: { source?: string; sourceId?: string; title: string; artist: string | null },
+  vocabulario: Vocabulario = vocabularioAprendido(),
+): CanalDoVideo | null {
+  if (!t.sourceId || (t.source && t.source !== 'youtube')) return null;
+  const canal = canaisDosVideos.get(t.sourceId);
+  if (!canal || nomeDeFonteFiavel(canal.nome)) return null;
+  const chave = chaveDeGrupo(canal.nome);
+  const doCanal = artistasDaFaixa(t, vocabulario).some((a) => chaveDeGrupo(a) === chave || canalConfirma(a, canal.nome));
+  return doCanal ? null : canal;
+}
+
+/** A lista dos uploads de um canal (`UC…` → `UU…`): é por ela que a página do canal abre. */
+export function listaDeUploads(canalId: string): string | null {
+  return FORMA_DO_CANAL_DO_VIDEO.test(canalId) ? `UU${canalId.slice(2)}` : null;
+}
+
+/** Uma lista de uploads (`UU…`): a página dela é a de um canal, não a de um álbum. */
+export function eListaDeUploads(id: string): boolean {
+  return /^UU[\w-]{22}$/.test(id);
+}
+
+/**
+ * A tradução da interface (15/11, src/i18n) corre sobre o texto que se mostra:
+ * um título ou um artista que saem daqui marcam-se, para nunca se traduzirem
+ * (uma música chamada "Home" fica "Home"). Por `globalThis`, para este módulo
+ * continuar sem imports nos testes. O "Unknown artist" é da app e traduz-se.
+ */
+function conteudo(texto: string): string {
+  if (texto && texto !== 'Unknown artist') {
+    (globalThis as { __duotoneConteudo?: (t: string) => void }).__duotoneConteudo?.(texto);
+  }
+  return texto;
+}
+
 export function displayArtist(
   t: { source?: string; title: string; artist: string | null },
   vocabulario: Vocabulario = vocabularioAprendido(),
@@ -793,8 +1051,8 @@ export function displayArtist(
   const memoria = memoriaDe(vocabulario).artista;
   const chave = chaveDaFaixa(t);
   const sabido = memoria.get(chave);
-  if (sabido !== undefined) return sabido;
-  return lembrar(memoria, chave, calcularArtista(t, vocabulario));
+  if (sabido !== undefined) return conteudo(sabido);
+  return conteudo(lembrar(memoria, chave, calcularArtista(t, vocabulario)));
 }
 
 function calcularArtista(
@@ -805,7 +1063,22 @@ function calcularArtista(
     const nome = artistaPrincipal(clean(t.artist ?? ''));
     return canonizar(nome, vocabulario) ?? nome ?? t.artist ?? 'Unknown artist';
   }
-  return extractArtist(t.title, t.artist, vocabulario) ?? t.artist ?? 'Unknown artist';
+  const doTitulo = extractArtist(t.title, t.artist, vocabulario) ?? t.artist ?? 'Unknown artist';
+  // Os artistas que o YouTube Music deu a ESTE vídeo (1/12): se o artista saiu do
+  // PRÓPRIO título e não é nenhum deles, o título enganou (um título em duas
+  // línguas, um ao contrário que nada denunciava), e ganha o primeiro deles. Um
+  // nome que não está no título (o canal de quem fez upload) fica, como a 11/10.
+  const id = (t as { sourceId?: string }).sourceId;
+  const doVideo = id ? artistasDosVideos.get(id) : undefined;
+  const chaveDoTitulo = chaveDeArtista(doTitulo);
+  if (doVideo && (!chaveDoTitulo || ` ${chaveDeArtista(t.title)} `.includes(` ${chaveDoTitulo} `))) {
+    const nomes = doVideo.split(' & ');
+    const chaves = nomes.map(chaveDeArtista);
+    if (!artistasDoNome(doTitulo, vocabulario).some((n) => chaves.includes(chaveDeArtista(n)))) {
+      return canonizar(nomes[0]!, vocabulario) ?? nomes[0]!;
+    }
+  }
+  return doTitulo;
 }
 
 /**
@@ -828,13 +1101,13 @@ export function tituloDaFaixa(
   t = comArtistasDoVideo(t);
   const bruto = (t.title ?? '').trim();
   // Fora do YouTube o título vem da API da fonte e já é só o título.
-  if (!bruto || (t.source && t.source !== 'youtube')) return bruto;
+  if (!bruto || (t.source && t.source !== 'youtube')) return conteudo(bruto);
   // Pela mesma memória do `displayArtist`: depende da faixa e do vocabulário.
   const memoria = memoriaDe(vocabulario).titulo;
   const chave = chaveDaFaixa(t);
   const sabido = memoria.get(chave);
-  if (sabido !== undefined) return sabido;
-  return lembrar(memoria, chave, calcularTitulo(t, bruto, vocabulario));
+  if (sabido !== undefined) return conteudo(sabido);
+  return conteudo(lembrar(memoria, chave, calcularTitulo(t, bruto, vocabulario)));
 }
 
 function calcularTitulo(
@@ -848,8 +1121,10 @@ function calcularTitulo(
   const chaveDoArtista = artista && artista !== 'Unknown artist' ? chaveDeArtista(artista) : '';
   const m = separarNoTraco(texto);
   if (m && chaveDoArtista) {
-    const esquerda = chaveDeArtista(primeiroDaLista(artistaPrincipal(clean(m[0])), vocabulario));
-    const direita = chaveDeArtista(primeiroDaLista(artistaPrincipal(clean(semSufixoDeVersao(m[1]))), vocabulario));
+    const inteiraAEsquerda = clean(m[0]);
+    const esquerda = chaveDeArtista(conhecidoComSeguranca(inteiraAEsquerda, vocabulario)
+      ? inteiraAEsquerda : primeiroDaLista(artistaPrincipal(inteiraAEsquerda), vocabulario));
+    const direita = chaveDeArtista(artistaDoLado(m[1], vocabulario));
     if (esquerda === chaveDoArtista) texto = m[1].trim();
     else if (direita === chaveDoArtista) texto = m[0].trim();
   } else if (!m && chaveDoArtista) {
@@ -873,6 +1148,38 @@ function calcularTitulo(
   }
 
   return texto || bruto;
+}
+
+/**
+ * TODOS os artistas de uma faixa, para os mostrar um a um (1/12, o João: "cada um
+ * dos artistas clicável separadamente, separados com vírgulas").
+ *
+ * O `displayArtist` continua a ser O artista (o principal, ou a lista que ele já
+ * dava): é a chave das estatísticas, do Radio, das letras e do scrobbling, e não
+ * muda. Isto junta-lhe o que ele corta, sempre do MESMO lado do título e só se o
+ * primeiro nome bater com o dele: o "& Mariza" do fim de "Nuno Ribeiro, Calema &
+ * Mariza", os que o `primeiroDaLista` deixou ("Post Malone, Tyla Yaweh"). Os
+ * artistas que o YouTube Music deu ao vídeo ganham ao título.
+ */
+export function artistasDaFaixa(
+  t: { source?: string; title: string; artist: string | null },
+  vocabulario: Vocabulario = vocabularioAprendido(),
+): string[] {
+  const principal = displayArtist(t, vocabulario);
+  const base = artistasDoNome(principal, vocabulario);
+  if (!principal || principal === 'Unknown artist' || (t.source && t.source !== 'youtube')) return base;
+  const chave = chaveDeArtista(base[0]);
+  const mais = (nomes: readonly string[]) => nomes.length > base.length && chaveDeArtista(nomes[0]) === chave;
+  const id = (t as { sourceId?: string }).sourceId;
+  const doVideo = id ? artistasDosVideos.get(id)?.split(' & ') : undefined;
+  if (doVideo && mais(doVideo)) return [base[0]!, ...doVideo.slice(1)];
+  const m = separarNoTraco(limparPrefixoDeUpload(t.title ?? '').replace(NUMERO_DE_FAIXA_RE, '').trim());
+  if (!m) return base;
+  for (const lado of m) {
+    const nomes = nomesDoLado(lado, vocabulario);
+    if (mais(nomes)) return [base[0]!, ...nomes.slice(1)];
+  }
+  return base;
 }
 
 /**
@@ -924,11 +1231,16 @@ export function agruparPorArtista<T extends FaixaParaAprender>(
   const grupos = new Map<string, GrupoDeArtista<T>>();
 
   for (const faixa of faixas) {
-    const nome = displayArtist(faixa, vocabulario);
-    const chave = chaveDeArtista(nome) || nome.toLowerCase();
-    const grupo = grupos.get(chave);
-    if (grupo) grupo.faixas.push(faixa);
-    else grupos.set(chave, { nome, chave, faixas: [faixa] });
+    // Uma lista ("DaBoii, OHGEESY, Fenix Flexin") entra no grupo de cada um
+    // (30/11): era um cartão só, com a página dos três.
+    const mostrado = displayArtist(faixa, vocabulario);
+    const nomes = artistasDoNome(mostrado, vocabulario);
+    for (const nome of nomes.length ? nomes.slice(0, 6) : [mostrado]) {
+      const chave = chaveDeGrupo(nome);
+      const grupo = grupos.get(chave);
+      if (grupo) { if (grupo.faixas[grupo.faixas.length - 1] !== faixa) grupo.faixas.push(faixa); }
+      else grupos.set(chave, { nome, chave, faixas: [faixa] });
+    }
   }
 
   return [...grupos.values()].sort(

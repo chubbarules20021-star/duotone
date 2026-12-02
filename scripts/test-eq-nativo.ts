@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import {
   BANDAS, compensacaoDb, GANHO_MAXIMO, PERFIS, respostaDb, TIPOS, type TipoDeBanda,
 } from '../src/lib/equalizer.ts';
+import { limitarBloco, TETO_DB } from '../src/lib/limitador.ts';
 
 const TAXA = 48000;
 const Q = 1;
@@ -112,19 +113,12 @@ function ganhoMedidoDb(ganhos: number[], f: number, margem = 1) {
   return 20 * Math.log10(rms * Math.SQRT2);
 }
 
-/** Porte do peak limiter ligado do Swift: canais ligados, ataque instantaneo,
- * release de 150 ms e teto de -0,1 dBFS. */
+/** O limiter do Swift (`Puro/LimitadorDoEq.swift`, 2/12) pelo gemeo dele em JS
+ * (`limitarBloco`; o CI compara os dois): canais ligados, teto de -1 dBFS. */
 function limitar(frames: number[][], margem: number, taxa = TAXA) {
-  const teto = Math.pow(10, -0.1 / 20);
-  const release = Math.exp(-1 / (0.15 * taxa));
-  let ganho = 1;
-  return frames.map((frame) => {
-    const pico = Math.max(...frame.map((x) => Math.abs(x * margem)));
-    const desejado = pico > teto ? teto / pico : 1;
-    const recuperado = 1 + release * (ganho - 1);
-    ganho = Math.min(desejado, recuperado);
-    return frame.map((x) => x * margem * ganho);
-  });
+  const canais = [Float32Array.from(frames.map((f) => f[0])), Float32Array.from(frames.map((f) => f[1]))];
+  limitarBloco(canais, frames.length, margem, taxa, { envelope: 1, segurar: 0 }, new Float32Array(4096));
+  return frames.map((_, i) => [canais[0][i], canais[1][i]]);
 }
 
 let mau = 0;
@@ -174,9 +168,9 @@ check('os medios continuam no volume original',
   ganhoMedidoDb(bass, 1000, margem).toFixed(2));
 
 console.log('\no limiter protege picos sem mexer no Flat');
-const teto = Math.pow(10, -0.1 / 20);
+const teto = Math.pow(10, TETO_DB / 20);
 const limitado = limitar([[1.4, -0.7], [0.4, -0.2], [1.2, -0.6]], 1);
-check('nenhum canal passa de -0,1 dBFS',
+check('nenhum canal passa de -1 dBFS',
   limitado.flat().every((x) => Math.abs(x) <= teto + 1e-6),
   String(Math.max(...limitado.flat().map(Math.abs))));
 check('os canais ficam ligados e a imagem stereo nao anda',

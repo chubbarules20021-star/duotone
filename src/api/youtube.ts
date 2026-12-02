@@ -1,6 +1,7 @@
 import { cacheGet, cacheSet } from './cache';
 import { ENV } from '../lib/env';
-import { extractArtist } from '../lib/artistName';
+import { eListaDeUploads, extractArtist } from '../lib/artistName';
+import { pareceMusica } from '../lib/musica';
 import { searchAttempts } from '../lib/searchQuery';
 import type { Track, YtPlaylistItem } from '../types';
 import { eMix } from '../lib/mixDoYouTube';
@@ -21,6 +22,12 @@ const PLAYLIST_TTL = 1 * DAY_MS; // playlists: cache 1 dia
  * lida com o teto antigo não continuar cortada durante o dia da cache.
  */
 const PAGINAS_DE_PLAYLIST = 100;
+/**
+ * Os uploads de um canal (1/12, o B2): os 100 mais recentes, em 2 unidades da
+ * Data API. O YouTube Music não abre estas listas (1/12: `VLUU…` responde 200 e
+ * vazio), e um canal de uploads tem milhares de vídeos; a página mostra o mais novo.
+ */
+const PAGINAS_DOS_UPLOADS = 2;
 
 // ------------------------------------------------------------
 // Helpers
@@ -233,11 +240,13 @@ export async function searchYouTubePlaylists(
 
 export async function fetchYouTubePlaylistById(id: string): Promise<YtPlaylistImport> {
   const editorial = id.startsWith('RDCLAK5uy_');
-  const key = `playlist:ytm:v1:${id}`;
-  const cached = await cacheGet<YtPlaylistImport>(key, PLAYLIST_TTL, { memoria: true })
-    // A leitura antiga (Data API) continua a servir enquanto não caduca; a das
-    // editoriais não, porque vinha repetida e às voltas (ver abaixo).
-    ?? (editorial ? null : await cacheGet<YtPlaylistImport>(`playlist:v2:${id}`, PLAYLIST_TTL, { memoria: true }));
+  const uploads = eListaDeUploads(id);
+  // v2 (1/12): as de antes não tinham a duração nem os artistas de um álbum.
+  const key = `playlist:ytm:v2:${id}`;
+  // Só a chave de agora (10/11): a antiga (`playlist:v2:`, da Data API) deixou de
+  // se escrever a 30/9 e vale um dia, por isso pedi-la era sempre um pedido sem
+  // resposta, um por cada playlist ou álbum aberto.
+  const cached = await cacheGet<YtPlaylistImport>(key, PLAYLIST_TTL, { memoria: true });
   if (cached) return cached;
 
   // Pelo YouTube Music primeiro (30/9): grátis, e sem gastar a chave da Data
@@ -246,7 +255,7 @@ export async function fetchYouTubePlaylistById(id: string): Promise<YtPlaylistIm
   // Drake") vale sempre o que ele trouxer: a Data API devolve-as em páginas sem
   // fim com as mesmas músicas (29/9: 400 itens, 55 distintos em 8 páginas), e o
   // diálogo ficava em "Loading...".
-  const lida = await lerPlaylistPeloYtMusic(id);
+  const lida = uploads ? null : await lerPlaylistPeloYtMusic(id);
   if (lida?.itens.length && (lida.completa || editorial)) {
     // Os álbuns (`OLAK5uy_`) não trazem o nome na página: vai-se buscar só esse
     // (1 unidade), e sem ele fica "Playlist" -- quem abriu já o sabe.
@@ -266,9 +275,10 @@ export async function fetchYouTubePlaylistById(id: string): Promise<YtPlaylistIm
     return doMix;
   }
 
-  // Nome da playlist
-  const meta = await yfetch('/playlists', { part: 'snippet', id });
-  const title = decodeEntities(
+  // Nome da playlist. O dos uploads ("Uploads from X") não se pede: a página
+  // do canal já tem o nome dele, e "Playlist" deixa-o ficar.
+  const meta = uploads ? null : await yfetch('/playlists', { part: 'snippet', id });
+  const title = uploads ? 'Playlist' : decodeEntities(
     meta.items?.[0]?.snippet?.title ?? 'YouTube playlist'
   );
 
@@ -278,7 +288,7 @@ export async function fetchYouTubePlaylistById(id: string): Promise<YtPlaylistIm
   const items: YtPlaylistItem[] = [];
   const vistos = new Set<string>();
   let pageToken: string | undefined;
-  for (let page = 0; page < PAGINAS_DE_PLAYLIST; page++) {
+  for (let page = 0; page < (uploads ? PAGINAS_DOS_UPLOADS : PAGINAS_DE_PLAYLIST); page++) {
     const res = await yfetch('/playlistItems', {
       part: 'snippet',
       playlistId: id,
@@ -308,7 +318,10 @@ export async function fetchYouTubePlaylistById(id: string): Promise<YtPlaylistIm
     if (!pageToken || !novos) break;
   }
 
-  const result: YtPlaylistImport = { id, title, items };
+  // Num canal, só o que parece música: fora as entrevistas, os making of, os "reage".
+  const result: YtPlaylistImport = {
+    id, title, items: uploads ? items.filter((i) => pareceMusica({ title: i.title, artist: i.channel })) : items,
+  };
   await cacheSet(key, result);
   return result;
 }

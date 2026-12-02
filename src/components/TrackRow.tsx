@@ -1,3 +1,5 @@
+import { mostrarPrevia } from '../state/previaDoMenu';
+import { medirJa } from '../state/vooDoQuadrado';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
@@ -85,6 +87,12 @@ export const getTrackRowLayout = (_: ArrayLike<Track> | null | undefined, index:
   index,
 });
 
+/** O coração de "já está na biblioteca", na cor do acento: só ele redesenha na passagem de cor. */
+function CoracaoDaBadge() {
+  const cor = useTheme((s) => s.theme.color);
+  return <Ionicons name="heart" size={11} color={cor} />;
+}
+
 function formatDuration(s: number | null): string {
   if (!s) return '';
   const m = Math.floor(s / 60);
@@ -110,7 +118,6 @@ function TrackRowComponent({
   quemPos,
   refrao = false,
 }: Props) {
-  const theme = useTheme((s) => s.theme);
   const aTocar = usePlayer((s) =>
     acompanharATocar && !!s.current && s.current.source === track.source && s.current.sourceId === track.sourceId,
   );
@@ -120,6 +127,8 @@ function TrackRowComponent({
   useEffect(() => contarLinhaMontada(), []);
   /** A moldura da capa desta linha, para o player saber de onde a fazer voar. */
   const capa = useRef<View>(null);
+  /** A linha inteira, para o "segurar e levantar" saber onde ela está. */
+  const linha = useRef<View>(null);
   // Listas compactas (10/10, personalização): capa de 40 em vez de 52.
   const compacta = useAparencia((s) => s.listas === 'compact');
   // Sem as barras pretas do 4:3 -- ver capaDoEcraBloqueado.ts. É também o que
@@ -131,6 +140,12 @@ function TrackRowComponent({
   const saved = useSaved((s) =>
     showSavedBadge ? s.keys.has(`${track.source}:${track.sourceId}`) : false
   );
+  // A cor do acento só na linha que toca (28/11, A1 da análise do iPhone). Antes
+  // cada linha montada subscrevia o tema inteiro, e a passagem de cor de cada
+  // música (10 passos em 380 ms, a meio do Eclipse) redesenhava as listas todas
+  // na thread principal. As outras recebem `null` e não redesenham; o coração da
+  // badge lê a cor sozinho (`CoracaoDaBadge`).
+  const corDoAcento = useTheme((s) => (ativo ? s.theme.color : null));
   // Só o que foi descarregado DE PROPÓSITO: uma música que tocou também está
   // em disco, e não é por isso que foi descarregada (lib/downloadsExplicitos.ts).
   const descarregada = useDescarregadaDeProposito(track);
@@ -144,9 +159,10 @@ function TrackRowComponent({
   // fila (29/9) roubava o arrastar entre secções, que é o gesto que o João usa,
   // e nem chegava a pôr na fila. "Add to queue" está no "…" (lib/menuDaFaixa.ts).
   return (
-    /* `acende` e nao escala: uma linha de lista inteira a encolher le-se
+    <View ref={linha} collapsable={false}>
+    {/* `acende` e nao escala: uma linha de lista inteira a encolher le-se
         como a lista a saltar, nao como uma resposta ao dedo. O que uma linha
-        faz e iluminar-se, sem deslocar nada. */
+        faz e iluminar-se, sem deslocar nada. */}
     <Toque
       acende
       onPress={() => {
@@ -166,6 +182,13 @@ function TrackRowComponent({
         (!selectMode && onAction
           ? () => {
               hapticSelection();
+              // Segurar e levantar (25/11, item 2 do plano): a linha deixa onde
+              // está e uma cópia de si para o menu que abre a levantar.
+              const ret = medirJa(linha.current);
+              if (ret) {
+                mostrarPrevia(ret, <TrackRow track={track} onPress={() => {}} mostrarDuracao={mostrarDuracao}
+                  showSavedBadge={showSavedBadge} contextLabel={contextLabel} quemPos={quemPos} acompanharATocar={acompanharATocar} />);
+              }
               onAction(track);
             }
           : undefined)
@@ -217,7 +240,7 @@ function TrackRowComponent({
         <Text
           numberOfLines={1}
           maxFontSizeMultiplier={ESCALA_MAXIMA.lista}
-          style={[type.body, { fontWeight: '600' }, ativo && { color: theme.color }]}
+          style={[type.body, { fontWeight: '600' }, ativo && corDoAcento ? { color: corDoAcento } : null]}
         >
           {tituloDaFaixa(track)}
         </Text>
@@ -233,7 +256,7 @@ function TrackRowComponent({
           ) : null}
           {saved ? (
             // Já está na biblioteca — evita guardar duas vezes a mesma faixa.
-            <Ionicons name="heart" size={11} color={theme.color} />
+            <CoracaoDaBadge />
           ) : null}
           {track.artist ? (
             <Text numberOfLines={1} maxFontSizeMultiplier={ESCALA_MAXIMA.lista} style={[type.caption, { flexShrink: 1 }]}>
@@ -264,6 +287,7 @@ function TrackRowComponent({
         </Toque>
       ) : null}
     </Toque>
+    </View>
   );
 }
 

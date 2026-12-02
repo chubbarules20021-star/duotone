@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  alternarBotao, alternarSecao, aplicarTema, capaDoTema, lerAparencia, moverSecao, PADRAO, temaDe,
+  alternarBotao, alternarSecao, aplicarTema, capaDoTema, comVidroDeOrigem, lerAparencia, moverSecao, PADRAO, temaDe,
   type Aparencia, type BotaoDoLeitor, type IdDoTema, type SecaoDaHome,
 } from '../lib/aparencia';
 import { useCapaIOS } from './capaIOS';
@@ -22,14 +22,21 @@ type Estado = Aparencia & {
   alternarBotao: (b: BotaoDoLeitor) => void;
   alternarSecao: (s: SecaoDaHome) => void;
   moverSecao: (s: SecaoDaHome, para: 'cima' | 'baixo' | 'topo') => void;
+  /** Põe um aspeto inteiro de uma vez (um preset do Customise, 26/11). */
+  restaurar: (a: Aparencia) => void;
 };
 
 function guardar(a: Aparencia): void {
   void AsyncStorage.setItem(CHAVE, JSON.stringify(a)).catch(() => {});
 }
 function soAparencia(s: Estado): Aparencia {
-  const { carregar: _c, mudar: _m, escolherTema: _e, alternarBotao: _a, alternarSecao: _s, moverSecao: _v, ...a } = s;
+  const { carregar: _c, mudar: _m, escolherTema: _e, alternarBotao: _a, alternarSecao: _s, moverSecao: _v, restaurar: _r, ...a } = s;
   return a;
+}
+
+/** O aspeto de agora, sem as funções da store (para guardar um preset). */
+export function aparenciaAtual(): Aparencia {
+  return soAparencia(useAparencia.getState());
 }
 
 export const useAparencia = create<Estado>((set, get) => ({
@@ -37,7 +44,14 @@ export const useAparencia = create<Estado>((set, get) => ({
   carregar: async () => {
     try {
       const v = await AsyncStorage.getItem(CHAVE);
-      if (v) set(lerAparencia(JSON.parse(v)));
+      if (!v) return; // nada guardado: fica o de origem (o PADRAO, já com o vidro)
+      const guardado = JSON.parse(v);
+      const lida = lerAparencia(guardado);
+      // O vidro de origem (1/12): quem o tinha desligado passa uma vez a tê-lo, e
+      // guarda-se logo que passou, para que desligá-lo depois fique.
+      const comVidro = comVidroDeOrigem(guardado, lida);
+      set(comVidro);
+      if (comVidro !== lida) guardar(comVidro);
     } catch { /* fica o de sempre */ }
   },
   mudar: (chave, valor) => {
@@ -59,6 +73,10 @@ export const useAparencia = create<Estado>((set, get) => ({
   },
   moverSecao: (secao, para) => {
     set({ secoesDaHome: moverSecao(get().secoesDaHome, secao, para) });
+    guardar(soAparencia(get()));
+  },
+  restaurar: (a) => {
+    set(lerAparencia(a));
     guardar(soAparencia(get()));
   },
 }));

@@ -77,6 +77,32 @@ import { classificar, consolidar, sinalDoErro, type TipoFalha } from '../lib/pla
 import { codecPreferido, type Codec } from '../lib/codecDeAudio';
 
 const PLAYER_ENDPOINT = 'https://www.youtube.com/youtubei/v1/player';
+/**
+ * O `fetch` do resolvedor. No iPhone é o de sempre (o global, resolvido em cada
+ * chamada, por isso os duplos dos testes continuam a apanhá-lo). A casca Tauri do
+ * PC troca-o (`definirFetchDoYouTube`): lá o InnerTube e o googlevideo recusam a
+ * página por CORS e os pedidos passam pelo Rust. Mexe só nos quatro pedidos deste
+ * ficheiro; mais nada muda no iPhone.
+ */
+export type FetchDoYouTube = (url: string, init?: RequestInit) => Promise<Response>;
+const fetchDeSempre: FetchDoYouTube = (url, init) => fetch(url, init);
+let fetchDoYouTube: FetchDoYouTube = fetchDeSempre;
+export function definirFetchDoYouTube(f: FetchDoYouTube | null): void {
+  fetchDoYouTube = f ?? fetchDeSempre;
+}
+
+/**
+ * A sonda de 2 bytes da cascata (`probeMediaUrl`). No iPhone fica: um URL
+ * morto que passasse rebentava só no download, já sem os outros clientes. No
+ * motor do PC sai (medido a 21/11: ~200 ms por música nova), porque lá o
+ * `<audio>` dá erro sozinho e a faixa passa ao IFrame. A renovação continua
+ * a sondar.
+ */
+let sondarNaCascata = true;
+export function definirSondaDaCascata(ligada: boolean): void {
+  sondarNaCascata = ligada;
+}
+
 const VISITOR_ENDPOINT = 'https://www.youtube.com/youtubei/v1/visitor_id';
 // Chave só para o cliente WEB (usada em getVisitorData). Android/iOS não a usam.
 const WEB_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
@@ -418,7 +444,7 @@ async function getVisitorData(): Promise<string | null> {
 
 /** Um `visitorData` acabado de pedir, sem cache nenhuma. */
 async function pedirVisitorData(): Promise<string | null> {
-  const res = await fetch(`${VISITOR_ENDPOINT}?key=${WEB_KEY}&prettyPrint=false`, {
+  const res = await fetchDoYouTube(`${VISITOR_ENDPOINT}?key=${WEB_KEY}&prettyPrint=false`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com' },
     body: JSON.stringify({
@@ -501,6 +527,7 @@ export async function resolveYouTubeHls(
 ): Promise<YtStream> {
   const visitorData = await getVisitorData();
   const erros: string[] = [];
+  const tipos: TipoFalha[] = [];
   for (const client of [VISIONOS_CLIENT, IOS_CLIENT]) {
     try {
       const data = await requestPlayer(videoId, client, visitorData);
@@ -524,9 +551,13 @@ export async function resolveYouTubeHls(
       };
     } catch (e: any) {
       erros.push(`${client.clientName}: ${e?.message ?? String(e)}`);
+      tipos.push(classificar(sinalDoErro(e)));
     }
   }
-  throw new Error(`HLS: ${erros.join(' | ')}`);
+  const erro: any = new Error(`HLS: ${erros.join(' | ')}`);
+  // Quem chama decide por isto se ainda vale o embed (ver `abrirHls`).
+  erro.tipoConsolidado = consolidar(tipos);
+  throw erro;
 }
 
 /** Faz um pedido /player com um cliente específico e devolve a resposta JSON
@@ -574,7 +605,7 @@ async function requestPlayer(
     ? `${PLAYER_ENDPOINT}?key=${client.apiKey}&prettyPrint=false`
     : `${PLAYER_ENDPOINT}?prettyPrint=false`;
 
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  const res = await fetchDoYouTube(url, { method: 'POST', headers, body: JSON.stringify(body) });
 
   if (!res.ok) {
     const erro: any = new Error(`InnerTube HTTP ${res.status} (${client.clientName})`);
@@ -596,7 +627,7 @@ async function requestPlayer(
  */
 async function pickAudioOnlyHls(masterUrl: string, preferLowBitrate: boolean): Promise<string | null> {
   try {
-    const res = await fetch(masterUrl);
+    const res = await fetchDoYouTube(masterUrl);
     if (!res.ok) return null;
     const text = await res.text();
     const medias = text
@@ -621,7 +652,7 @@ async function pickAudioOnlyHls(masterUrl: string, preferLowBitrate: boolean): P
  * como bom. Devolve o status HTTP (0 se a rede falhou). Pede só 2 bytes. */
 async function probeMediaUrl(url: string): Promise<number> {
   try {
-    const res = await fetch(url, { headers: { Range: 'bytes=0-1' } });
+    const res = await fetchDoYouTube(url, { headers: { Range: 'bytes=0-1' } });
     return res.status;
   } catch {
     return 0;
@@ -736,7 +767,7 @@ async function resolverStreamSemMemo(
             stream.hasPoToken = true;
           }
         }
-        const status = await probeMediaUrl(stream.url);
+        const status = sondarNaCascata ? await probeMediaUrl(stream.url) : 200;
         if (status !== 200 && status !== 206) {
           const erro: any = new Error(`CDN rejected the URL (HTTP ${status})`);
           erro.http = status;
@@ -777,7 +808,16 @@ async function resolverStreamSemMemo(
     erro.tipoConsolidado = consolidar([...tipos, classificar(sinalDoErro(e))]);
     throw erro;
   });
-  const stream = streamFromPlayerResponse(data, quality, codec);
+  let stream: YtStream;
+  try {
+    stream = streamFromPlayerResponse(data, quality, codec);
+  } catch (e: any) {
+    // O IOS respondeu, mas sem nada que tocar (ex.: idade). O veredito leva o
+    // que os outros clientes já disseram: sem isto valia só esta razão, e a 2/12
+    // um "Sign in to confirm your age" do VISIONOS perdia-se.
+    e.tipoConsolidado = consolidar([...tipos, classificar(sinalDoErro(e))]);
+    throw e;
+  }
   stream.client = 'IOS';
   stream.resolverNote = errors.join(' | ');
 

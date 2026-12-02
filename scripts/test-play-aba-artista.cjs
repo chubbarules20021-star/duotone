@@ -33,7 +33,7 @@ const single = { id: 'single', title: 'Tia', artworkUrl: null, channelTitle: 'Si
 const page = { musicas: [library[0], ...more], albuns: [album, single], mix: { playlistId: 'radio', videoId: 'radio-a' }, maisRecente: null, foto: 'canal.jpg' };
 let resolverPagina;
 const paginaPromise = new Promise(resolve => { resolverPagina = resolve; });
-const calls = [], pushes = [];
+const calls = [], pushes = [], albunsAbertos = [];
 const player = {
   shuffle: false, shuffleInteligente: false,
   tocarLista: async (...args) => calls.push(['list', ...args]),
@@ -58,17 +58,27 @@ const mocks = {
     LancamentoEmDestaque: 'Latest', ParecidosDoArtista: 'Similar', PilulaDeVidro: 'GlassPill', SobreOArtista: 'About',
   },
   '../components/MusicasDoArtistaSheet': { MusicasDoArtistaSheet: 'SongsSheet' },
+  // Voltar até ao quadrado de onde abriu (24/11): aqui, o goBack de sempre.
+  '../components/PaginaDoQuadrado': { useVoltarDaPagina: () => () => {}, LinhaEmCascata: ({ children }) => children },
+  // Um disco abre a página do álbum (26/11, item 15 do plano de melhorias).
+  '../navigation/abrirAlbum': { abrirAlbum: (_navigation, album) => albunsAbertos.push(album) },
   '../hooks/useVizinhancaDoArtista': { useVizinhancaDoArtista: () => ({ fas: 5_100_000, parecidos: ['Bon Iver'] }) },
+  // A cor do artista também na barra de cima, opaca (29/11).
+  '../hooks/useCorDoAmbiente': { useCorDoAmbiente: () => null },
   '../components/BrilhoDoEcra': { BrilhoDoEcra: 'Glow' }, '../components/EmptyState': { EmptyState: 'Empty' },
   '../components/Skeleton': { SkeletonDeFaixas: 'Skeleton', SkeletonDePrateleira: 'ShelfSkeleton' },
   '../state/gruposDaBiblioteca': { gruposDaBiblioteca: tracks => [{chave:'isak',faixas:tracks}] },
   '../state/doca': { useAlturaDosSeparadores: () => 54 },
-  '../lib/avisoDeRemocao': { avisarErro() {} },
+  '../lib/avisoDeRemocao': { avisarErro() {}, avisarFeito() {} },
+  // Os álbuns guardados (15/11): o "Save album" do menu de um disco.
+  '../state/albunsGuardados': { alternarAlbumGuardado: async () => 'guardado', useAlbunsGuardados: (sel) => sel({ ids: new Set(), albuns: [] }) },
+  '../lib/albunsGuardados': { FRASES_DOS_ALBUNS: { feitoGuardar: 'Saved', feitoTirar: 'Removed' } },
+  '../lib/mensagemDeErro': { mensagemDeErro: (_e, f) => f },
   '../components/PillButton': { PillButton: 'Pill' }, '../components/Screen': { Screen: 'Screen', useCabecalhoQueEncolhe: () => ({
     rolagem: { setValue() {}, interpolate: () => 0 }, onScroll: undefined, scrollEventThrottle: 16, espaco: 0, definirEspaco() {}, repor() {},
   }) },
   '../components/TrackActionsSheet': { TrackActionsSheet: 'Actions' }, '../components/TrackRow': { TrackRow: 'TrackRow' },
-  '../components/YtPlaylistRecommendationSheet': { YtPlaylistRecommendationSheet: 'AlbumSheet' },
+  '../components/YtPlaylistRecommendationSheet': { YtPlaylistRecommendationSheet: 'AlbumSheet' }, '../components/ShareFriendSheet': { ShareFriendSheet: 'Share' },
   '../state/catalogoDeFaixas': { comCatalogo: x => x }, '../api/library': { getLibrary: async () => library },
   '../lib/cacheDaBiblioteca': { lerFaixas: async read => read() }, '../api/catalogo': { fotoDoArtista: async () => 'catalogo.jpg', fotoJaConhecida: () => undefined },
   '../api/albunsDoArtista': { paginaDoArtista: () => paginaPromise }, '../api/search': { pesquisarMusica: async () => ({ faixas: more, continuacao: null, detalhes: {} }) },
@@ -84,10 +94,14 @@ const mocks = {
   '../lib/prefs': { getOrdemDoArtista: async () => 'ouvidas', setOrdemDoArtista: async () => {} },
   '../state/saved': { useSaved: { getState: () => ({ refresh() {} }) } }, '../state/player': { usePlayer },
   '../state/mixDoArtista': { tocarMixDoArtista: async (...args) => { calls.push(['mix', ...args]); return true; } },
+  // O menu de um disco no toque longo (8/11): não entra neste ensaio do Play.
+  '../state/acoesDoDisco': { discoSemAbrir: async () => {}, guardarDiscoComoPlaylist: async () => {} },
+  '../lib/menuDoLancamento': { menuDoLancamento: () => [] },
+  '../state/connectivity': { useConnectivity: selector => selector({ offline: false }) },
   '../state/theme': { useTheme: selector => selector({ theme: { gradient: ['#000', '#333'], color: '#fff' } }) },
   '../theme': { colors: {}, spacing: {}, radii: {}, type: {}, MINI_PLAYER_HEIGHT: 64 }, '../lib/haptics': { hapticSelection() {} },
   '../lib/artistName': { chaveDeArtista: name => name.toLowerCase(), displayArtist: t => t.artist, tituloDaFaixa: t => t.title,
-    agruparPorArtista: tracks => [{ chave: 'isak', faixas: tracks }] },
+    agruparPorArtista: tracks => [{ chave: 'isak', faixas: tracks }], eDoArtista: (t, chave) => t.artist.toLowerCase() === chave },
   '../lib/capaDoEcraBloqueado': { capaParaLista: x => x },
 };
 // As regras da lista e do cabeçalho (20/10) são as verdadeiras, e não um duplo.
@@ -135,9 +149,11 @@ async function main() {
   assert.equal(nodes(tree).filter(n => n.props?.accessibilityRole === 'tab').length, 0, 'sem separadores');
   const topo = find(n => n.type === 'SectionHeader' && n.props.titulo === 'Top Songs');
   assert.ok(topo, 'o título "Top Songs"');
-  // As tuas aparecem logo, sem esperar pelas do canal (que entram por baixo).
-  assert.deepEqual(ids(grelha().props.musicas), ['saved-a', 'saved-b'], 'as tuas não esperam pela rede');
-  assert.ok(find(n => n.type === 'Skeleton' && n.props.linhas === 2), 'as outras dele a chegar, por baixo');
+  // A lista aparece uma vez, inteira (27/11): à espera do canal, o esqueleto.
+  // As tuas antes dele eram reordenadas a seguir (o João: "tudo se altera várias vezes").
+  assert.ok(!grelha(), 'sem a grelha antes do canal');
+  assert.ok(find(n => n.type === 'Skeleton' && n.props.linhas === 4), 'o esqueleto fica até o canal responder');
+  assert.equal(play().props.desligado, false, 'o Play não se apaga à espera da lista');
   assert.ok(find(n => n.type === 'ShelfSkeleton'), 'a discografia a chegar');
   play().props.onPress();
   assert.deepEqual(ids(calls.at(-1)[1]), ['saved-a', 'saved-b'], 'o Play toca o que já há');
@@ -163,16 +179,16 @@ async function main() {
   find(n => n.type === 'SectionHeader' && n.props.titulo === 'Top Songs').props.aoCarregar(); render();
   assert.equal(folha().props.visible, true, 'a folha abriu');
   assert.deepEqual(ids(folha().props.musicas), todas);
-  assert.equal(folha().props.chavesTuas.size, 2, 'sabe quais são as tuas');
   folha().props.aoTocar(more[2]); assert.deepEqual(ids(calls.at(-1)[2]), todas, 'da folha, a fila é a página toda');
   player.shuffle = false; render(); folha().props.aoTocarTudo(true);
   assert.equal(calls.at(-1)[0], 'list'); assert.equal(calls.at(-1)[2], true, 'o Shuffle da folha baralha');
   folha().props.onClose(); render(); assert.equal(folha().props.visible, false);
-  // A discografia em dois carrosséis; um disco abre a folha dele.
+  // A discografia em dois carrosséis; um disco abre a página dele (26/11; era uma folha).
   const discos = nodes(tree).filter(n => n.type === 'Discs');
   assert.deepEqual(discos.map(d => [d.props.titulo, d.props.discos.map(x => x.id)]), [['Albums', ['album']], ['Singles & EPs', ['single']]]);
   discos[1].props.aoAbrir(single); render();
-  assert.equal(find(n => n.type === 'AlbumSheet').props.playlistId, 'single');
+  assert.equal(albunsAbertos.at(-1).id, 'single');
+  assert.equal(albunsAbertos.at(-1).artista, 'Isak', 'o artista vai para a página (e para o coração)');
   // "Fans Also Like" abre a página do outro artista.
   const parecidos = find(n => n.type === 'Similar');
   assert.deepEqual(parecidos.props.nomes, ['Bon Iver']);

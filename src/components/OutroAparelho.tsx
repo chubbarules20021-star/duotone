@@ -15,7 +15,10 @@ import { desvioDaMusica, desvioDoVidro, useAlturaDosSeparadores } from '../state
 import { abrirOutroAparelho, fecharOutroAparelho, useOutroAparelho } from '../state/outroAparelho';
 import { useTheme } from '../state/theme';
 import { colors, MINI_PLAYER_HEIGHT, radii } from '../theme';
+import { pedirFluidez } from '../state/fluidez';
 import { BottomSheet } from './BottomSheet';
+import { useVidro } from './Vidro';
+import { MUSICA_NO_VIDRO } from '../lib/vidroDaBase';
 
 /**
  * O outro aparelho a tocar, no iPhone (1/11, `docs/continuar-aqui-maquete.html`).
@@ -81,6 +84,7 @@ export function LinguetaDoOutroAparelho({ alturaDoVidro }: { alturaDoVidro: numb
   const visivel = !!oferta && !aviso;
   useEffect(() => {
     if (!visivel) { entrada.setValue(0); return; }
+    pedirFluidez(600); // 28/11, A3 da análise do iPhone
     Animated.spring(entrada, { toValue: 1, damping: 18, stiffness: 220, mass: 1, useNativeDriver: true }).start();
   }, [visivel, entrada]);
   if (!oferta || aviso) return null;
@@ -106,6 +110,7 @@ export function MiniDoOutroAparelho() {
   const separadores = useAlturaDosSeparadores();
   const posicao = usePosicaoDoOutro(oferta);
   const { comandar, aMandar } = useComandarOutro(oferta);
+  const vidro = useVidro();
   if (!oferta) return null;
   const nome = deviceLabel(oferta);
   const ouve = estaAcordado(oferta);
@@ -113,10 +118,10 @@ export function MiniDoOutroAparelho() {
   const fracao = duracao > 0 ? Math.min(1, posicao / duracao) : 0;
   const capa = capaParaLista(oferta.track.artworkUrl);
   return (
-    <Animated.View style={[estilos.mini, { bottom: separadores + insets.bottom + 4, transform: [{ translateY: desvioDaMusica }] }]}>
+    <Animated.View style={[estilos.mini, vidro && estilos.miniNoVidro, { bottom: separadores + insets.bottom + 4, transform: [{ translateY: desvioDaMusica }] }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={`Playing on ${nome}: ${tituloDaFaixa(oferta.track)}`}
-        onPress={() => { hapticSelection(); abrirOutroAparelho(); }} style={estilos.miniDentro}>
-        {capa ? <Image source={{ uri: capa }} style={estilos.miniCapa} contentFit="cover" /> : <View style={estilos.miniCapa} />}
+        onPress={() => { hapticSelection(); abrirOutroAparelho(); }} style={[estilos.miniDentro, vidro && estilos.miniDentroNoVidro]}>
+        {capa ? <Image source={{ uri: capa }} style={[estilos.miniCapa, vidro && estilos.miniCapaNoVidro]} contentFit="cover" /> : <View style={[estilos.miniCapa, vidro && estilos.miniCapaNoVidro]} />}
         <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
           <Text numberOfLines={1} style={estilos.miniTitulo}>{tituloDaFaixa(oferta.track)}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -133,7 +138,7 @@ export function MiniDoOutroAparelho() {
           <Ionicons name="play-skip-forward" size={20} color={colors.text} />
         </Pressable>
       </Pressable>
-      <View style={estilos.miniFio} pointerEvents="none">
+      <View style={[estilos.miniFio, vidro && estilos.miniFioNoVidro]} pointerEvents="none">
         <View style={{ height: 2, borderRadius: 1, width: `${fracao * 100}%`, backgroundColor: cor }} />
       </View>
     </Animated.View>
@@ -211,6 +216,11 @@ const estilos = StyleSheet.create({
   linguetaNome: { fontSize: 12, fontWeight: '700' },
   linguetaFaixa: { fontSize: 12, fontWeight: '500', color: colors.textSecondary, flexShrink: 1 },
   mini: { position: 'absolute', left: 0, right: 0, height: MINI_PLAYER_HEIGHT, overflow: 'hidden' },
+  // Na cápsula de vidro da música (o Liquid Glass, `lib/vidroDaBase.ts`), como a do PlayerRoot.
+  miniNoVidro: { left: MUSICA_NO_VIDRO.margem, right: MUSICA_NO_VIDRO.margem, height: MUSICA_NO_VIDRO.altura, borderRadius: MUSICA_NO_VIDRO.altura / 2, borderCurve: 'continuous' },
+  miniCapaNoVidro: { width: MUSICA_NO_VIDRO.capa, height: MUSICA_NO_VIDRO.capa, borderRadius: MUSICA_NO_VIDRO.raioDaCapa },
+  miniDentroNoVidro: { paddingLeft: MUSICA_NO_VIDRO.dentro, paddingRight: 8 },
+  miniFioNoVidro: { left: MUSICA_NO_VIDRO.progressoEsquerda, right: MUSICA_NO_VIDRO.progressoDireita, bottom: MUSICA_NO_VIDRO.progressoFundo },
   miniDentro: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 10 },
   miniCapa: { width: 48, height: 48, borderRadius: radii.sm, borderCurve: 'continuous', backgroundColor: colors.surface },
   miniTitulo: { fontSize: 13, fontWeight: '600', color: colors.text },

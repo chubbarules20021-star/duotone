@@ -39,7 +39,7 @@ O plano foi escrito antes de se perceber o que se passava no iPhone. O que acont
 
 **Ordem revista (22/9, à noite):** **downloads explícitos → prova de viabilidade do Opus → conversor Opus em modo ficheiro**. O arranque sai da fila: o caminho que ele corrigia está desligado, e a espera que resta é a de descarregar o ficheiro inteiro, que é o comportamento escolhido. Só se essa espera voltar a incomodar é que o problema 1 regressa — e aí a primeira coisa a ponderar não é o escritor partilhado, é o HLS a dar o arranque enquanto o ficheiro vem por trás, que já existe e já é usado como recurso.
 
-O [CLAUDE.md](C:/Users/Utilizador/Desktop/duotone-main/CLAUDE.md) orienta as decisões históricas. O README não serve de base a este plano. Preservar:
+O [CLAUDE.md](../CLAUDE.md) orienta as decisões históricas. O README não serve de base a este plano. Preservar:
 
 - Áudio progressivo servido a partir de disco; expo-video continua dono da reprodução, background e lock screen.
 - Cascata de clientes, PO Token, renovação, validação de ranges e tamanhos dos pedidos. Hoje há pedidos normais de **1 000 000 bytes** e o primeiro pedido de um stream novo já é **262 144 bytes**; manter também o encolhimento existente nas tentativas.
@@ -50,7 +50,7 @@ O [CLAUDE.md](C:/Users/Utilizador/Desktop/duotone-main/CLAUDE.md) orienta as dec
 - LRU só no arranque, com alvo de 500 MB e proteção existente. **Clear cache continua a apagar também os downloads explícitos.**
 - Código, comentários e lógica nova em PT-PT. Rótulos dos menus permanecem centralizados e respeitam a UI existente.
 
-**Divergência a registar, sem a “corrigir”:** o resumo inicial do CLAUDE e o pedido descrevem ANDROID_VR → ANDROID → IOS. O ciclo efetivo em [ytstream.ts:527](C:/Users/Utilizador/Desktop/duotone-main/src/api/ytstream.ts:527) começa em VISIONOS → IOS → ANDROID_VR → ANDROID, seguido dos recursos existentes. O plano preserva a cascata executada neste checkout. A seleção de codec deve acontecer dentro das respostas já obtidas, sem reordenar clientes para procurar 251.
+**Divergência a registar, sem a “corrigir”:** o resumo inicial do CLAUDE e o pedido descrevem ANDROID_VR → ANDROID → IOS. O ciclo efetivo em [ytstream.ts:527](../src/api/ytstream.ts#L527) começa em VISIONOS → IOS → ANDROID_VR → ANDROID, seguido dos recursos existentes. O plano preserva a cascata executada neste checkout. A seleção de codec deve acontecer dentro das respostas já obtidas, sem reordenar clientes para procurar 251.
 
 Há alterações locais pré-existentes em `DuotoneEq.swift` e `equalizer.ts`. Qualquer trabalho posterior no EQ precisa de as integrar, sem as substituir.
 
@@ -68,7 +68,7 @@ Há alterações locais pré-existentes em `DuotoneEq.swift` e `equalizer.ts`. Q
 
 ### Causa confirmada e hipóteses
 
-Em [youtubeCache.ts:789](C:/Users/Utilizador/Desktop/duotone-main/src/lib/youtubeCache.ts:789), `transmitirAudio` encontra `emCurso`, espera pela promessa do ficheiro final e devolve `tipo: ficheiro`. O mapa guarda promessas, sem acesso a um escritor partilhado. Isto afeta a adesão a um adiantamento, Daily mix, download explícito e até a um stream já em curso.
+Em [youtubeCache.ts:789](../src/lib/youtubeCache.ts#L789), `transmitirAudio` encontra `emCurso`, espera pela promessa do ficheiro final e devolve `tipo: ficheiro`. O mapa guarda promessas, sem acesso a um escritor partilhado. Isto afeta a adesão a um adiantamento, Daily mix, download explícito e até a um stream já em curso.
 
 Continuam por confirmar no aparelho: stream auto-desligado ou módulo ausente; AVPlayer dependente de bytes do fim; espera pela única vaga. Acrescentar duas possibilidades visíveis no código: cabeça MP4 retida até ao fim pelo parser e abertura da sessão nativa recusada.
 
@@ -86,7 +86,7 @@ Reproduzir na build instalada, anotando build/iOS/rede e exportando o relatório
 | `download_terminado` | `resultado: ok|falhou|cancelado|nao-publicado`, `modo: ficheiro|stream`, `prioridade`, `ms_na_fila`, `ms` de transferência, `bocados`, `mb` arredondados, `url_renovado`. |
 | Relatório de arranque | `download.fase`, prioridade, bytes/total, tempos desde pedido/início/último bocado, tentativas/HTTP; `filaDeDownloads.vagasOcupadas`, `emEspera`, `downloads[]` com `daFaixaAtual`, fase e prioridade. Inclui estado separado do resolvedor. |
 
-Referências: [medicoes.ts](C:/Users/Utilizador/Desktop/duotone-main/src/state/medicoes.ts), [relatorioDoArranque.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/relatorioDoArranque.ts), [DuotoneStreamSession.swift](C:/Users/Utilizador/Desktop/duotone-main/modules/duotone-stream/ios/DuotoneStreamSession.swift).
+Referências: [medicoes.ts](../src/state/medicoes.ts), [relatorioDoArranque.ts](../src/lib/relatorioDoArranque.ts), [DuotoneStreamSession.swift](../modules/duotone-stream/ios/DuotoneStreamSession.swift).
 
 **Limitações importantes da instrumentação atual:**
 
@@ -142,10 +142,10 @@ Hoje `descarregarAgora` reserva `new Uint8Array(total)`. A opção (ii) reduz es
 
 | Área | Ficheiros |
 |---|---|
-| Trabalho, escrita e publicação | [youtubeCache.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/youtubeCache.ts), [filaDeDownloads.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/filaDeDownloads.ts), [mp4AoVivo.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/mp4AoVivo.ts), [publicarDownload.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/publicarDownload.ts). Extrair um módulo puro de transições se isso tornar os testes claros. |
-| Motor e consumidores | [YouTubePlayerView.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/YouTubePlayerView.tsx), [adiantarFaixas.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/adiantarFaixas.ts), [descarregarFaixa.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/descarregarFaixa.ts). |
-| Diagnóstico e saúde | [playbackDiagnostics.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/playbackDiagnostics.ts), [relatorioDeReproducao.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/relatorioDeReproducao.ts), [relatorioDoArranque.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/relatorioDoArranque.ts), [tocarEnquantoDescarrega.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/tocarEnquantoDescarrega.ts), [saudeDoStream.ts](C:/Users/Utilizador/Desktop/duotone-main/src/state/saudeDoStream.ts), [medicoes.ts](C:/Users/Utilizador/Desktop/duotone-main/src/state/medicoes.ts). |
-| Ponte nativa, se necessário | [index.ts](C:/Users/Utilizador/Desktop/duotone-main/modules/duotone-stream/index.ts), [DuotoneStreamModule.swift](C:/Users/Utilizador/Desktop/duotone-main/modules/duotone-stream/ios/DuotoneStreamModule.swift), [DuotoneStreamSession.swift](C:/Users/Utilizador/Desktop/duotone-main/modules/duotone-stream/ios/DuotoneStreamSession.swift). |
+| Trabalho, escrita e publicação | [youtubeCache.ts](../src/lib/youtubeCache.ts), [filaDeDownloads.ts](../src/lib/filaDeDownloads.ts), [mp4AoVivo.ts](../src/lib/mp4AoVivo.ts), [publicarDownload.ts](../src/lib/publicarDownload.ts). Extrair um módulo puro de transições se isso tornar os testes claros. |
+| Motor e consumidores | [YouTubePlayerView.tsx](../src/components/YouTubePlayerView.tsx), [adiantarFaixas.ts](../src/lib/adiantarFaixas.ts), [descarregarFaixa.ts](../src/lib/descarregarFaixa.ts). |
+| Diagnóstico e saúde | [playbackDiagnostics.ts](../src/lib/playbackDiagnostics.ts), [relatorioDeReproducao.ts](../src/lib/relatorioDeReproducao.ts), [relatorioDoArranque.ts](../src/lib/relatorioDoArranque.ts), [tocarEnquantoDescarrega.ts](../src/lib/tocarEnquantoDescarrega.ts), [saudeDoStream.ts](../src/state/saudeDoStream.ts), [medicoes.ts](../src/state/medicoes.ts). |
+| Ponte nativa, se necessário | [index.ts](../modules/duotone-stream/index.ts), [DuotoneStreamModule.swift](../modules/duotone-stream/ios/DuotoneStreamModule.swift), [DuotoneStreamSession.swift](../modules/duotone-stream/ios/DuotoneStreamSession.swift). |
 
 ### Testes, aparelho e rollback
 
@@ -223,9 +223,9 @@ Não há dados suficientes para distinguir downloads antigos sem pin de cache de
 
 | Área | Ficheiros |
 |---|---|
-| Intenção e operações | [downloadsFixados.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/downloadsFixados.ts), [descarregarFaixa.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/descarregarFaixa.ts), [descarregarFaixa.web.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/descarregarFaixa.web.ts), [youtubeCache.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/youtubeCache.ts), [App.tsx](C:/Users/Utilizador/Desktop/duotone-main/App.tsx). Acrescentar módulo puro para estados/migração, se necessário. |
-| Ícones, menus e disponibilidade | [TrackRow.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/TrackRow.tsx), [menuDaFaixa.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/menuDaFaixa.ts), [TrackActionsSheet.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/TrackActionsSheet.tsx), [SocialTrackActions.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/SocialTrackActions.tsx), [QueueSheet.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/QueueSheet.tsx), [PlayerRoot.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/PlayerRoot.tsx). |
-| Ecrãs e efeitos | [DownloadsScreen.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/screens/DownloadsScreen.tsx), [SongsScreen.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/screens/SongsScreen.tsx), [SettingsScreen.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/screens/SettingsScreen.tsx), [efeitoDasDefinicoes.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/efeitoDasDefinicoes.ts). |
+| Intenção e operações | [downloadsFixados.ts](../src/lib/downloadsFixados.ts), [descarregarFaixa.ts](../src/lib/descarregarFaixa.ts), [descarregarFaixa.web.ts](../src/lib/descarregarFaixa.web.ts), [youtubeCache.ts](../src/lib/youtubeCache.ts), [App.tsx](../App.tsx). Acrescentar módulo puro para estados/migração, se necessário. |
+| Ícones, menus e disponibilidade | [TrackRow.tsx](../src/components/TrackRow.tsx), [menuDaFaixa.ts](../src/lib/menuDaFaixa.ts), [TrackActionsSheet.tsx](../src/components/TrackActionsSheet.tsx), [SocialTrackActions.tsx](../src/components/SocialTrackActions.tsx), [QueueSheet.tsx](../src/components/QueueSheet.tsx), [PlayerRoot.tsx](../src/components/PlayerRoot.tsx). |
+| Ecrãs e efeitos | [DownloadsScreen.tsx](../src/screens/DownloadsScreen.tsx), [SongsScreen.tsx](../src/screens/SongsScreen.tsx), [SettingsScreen.tsx](../src/screens/SettingsScreen.tsx), [efeitoDasDefinicoes.ts](../src/lib/efeitoDasDefinicoes.ts). |
 
 Manter rótulos/ordem dos menus, menu curto do leitor e desktop sem download. Ajustar a regra de indisponibilidade para permitir fixar uma cache existente offline.
 
@@ -353,11 +353,11 @@ Manter `loudnessDb` da mesma resposta do player, `loudnessCache` por vídeo, ate
 
 | Área | Ficheiros |
 |---|---|
-| Seleção e identidade | [ytstream.ts](C:/Users/Utilizador/Desktop/duotone-main/src/api/ytstream.ts); novo módulo puro de seleção/capacidades, se necessário. |
-| Remux puro | Novos ficheiros propostos: `C:/Users/Utilizador/Desktop/duotone-main/src/lib/webmOpus.ts`, `opusMp4.ts` e `opusAoVivo.ts`. Fixtures e gerador de referência em `scripts/`, sem dependência FFmpeg na app. |
-| Transferência e variantes | [youtubeCache.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/youtubeCache.ts), [YouTubePlayerView.tsx](C:/Users/Utilizador/Desktop/duotone-main/src/components/YouTubePlayerView.tsx), consumidores/renovações em [descarregarFaixa.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/descarregarFaixa.ts) e inventário introduzido no problema 2. |
+| Seleção e identidade | [ytstream.ts](../src/api/ytstream.ts); novo módulo puro de seleção/capacidades, se necessário. |
+| Remux puro | Novos ficheiros propostos: `src/lib/webmOpus.ts`, `opusMp4.ts` e `opusAoVivo.ts`. Fixtures e gerador de referência em `scripts/`, sem dependência FFmpeg na app. |
+| Transferência e variantes | [youtubeCache.ts](../src/lib/youtubeCache.ts), [YouTubePlayerView.tsx](../src/components/YouTubePlayerView.tsx), consumidores/renovações em [descarregarFaixa.ts](../src/lib/descarregarFaixa.ts) e inventário introduzido no problema 2. |
 | Transporte | Ponte e Swift de `modules/duotone-stream` identificados no problema 1, incluindo content type compatível com a variante. |
-| EQ, diagnóstico e qualidade | [DuotoneEq.swift](C:/Users/Utilizador/Desktop/duotone-main/modules/duotone-audio/ios/DuotoneEq.swift), [loudness.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/loudness.ts), [loudnessCache.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/loudnessCache.ts), [efeitoDasDefinicoes.ts](C:/Users/Utilizador/Desktop/duotone-main/src/lib/efeitoDasDefinicoes.ts). Loudness só precisa de alterações se a integração revelar necessidade; preservar matemática. |
+| EQ, diagnóstico e qualidade | [DuotoneEq.swift](../modules/duotone-audio/ios/DuotoneEq.swift), [loudness.ts](../src/lib/loudness.ts), [loudnessCache.ts](../src/lib/loudnessCache.ts), [efeitoDasDefinicoes.ts](../src/lib/efeitoDasDefinicoes.ts). Loudness só precisa de alterações se a integração revelar necessidade; preservar matemática. |
 
 ### Testes, aparelho e rollback
 
@@ -399,6 +399,6 @@ Rollback com flags internas separadas para seleção Opus e Opus em fluxo. AAC c
 
 Esta ordem evita diagnosticar simultaneamente um novo codec, um novo contentor e o problema de adesão a downloads. A infraestrutura do problema 1 é reutilizada pelo 2 e pelo 3; a separação de intenção do problema 2 prepara a coexistência de variantes sem duplicar a UI.
 
-Em cada entrega futura, atualizar [package.json](C:/Users/Utilizador/Desktop/duotone-main/package.json) com os scripts novos e registar no CLAUDE as decisões e resultados reais. Correr typecheck e testes antes da build. Após alterações em `modules/`, regenerar o projeto nativo pelo fluxo de prebuild e produzir build EAS para sideload. O checkout também contém build iOS em CI macOS; nenhum teste Node nem execução Windows valida compilação Swift ou comportamento no iPhone.
+Em cada entrega futura, atualizar [package.json](../package.json) com os scripts novos e registar no CLAUDE as decisões e resultados reais. Correr typecheck e testes antes da build. Após alterações em `modules/`, regenerar o projeto nativo pelo fluxo de prebuild e produzir build EAS para sideload. O checkout também contém build iOS em CI macOS; nenhum teste Node nem execução Windows valida compilação Swift ou comportamento no iPhone.
 
 **Estado deste trabalho:** inspeção estática do repositório e consulta de fontes primárias concluídas. Não foi alterado código da app, executada a suite, lançada uma build ou validado áudio num aparelho. O único artefacto criado é este plano.

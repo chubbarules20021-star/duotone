@@ -129,7 +129,7 @@ for (const [pagina, botao] of [
   ['../src/desktop/paginas/BibliotecaPages.web.tsx', '../src/desktop/paginas/BibliotecaPages.web.tsx'],
 ]) {
   const fonte = readFileSync(new URL(pagina, import.meta.url), 'utf8');
-  assert.match(readFileSync(new URL(botao, import.meta.url), 'utf8'), /\[\['ouvidas', 'Most played'\], \['recentes', 'Newest'\]\]/, `${botao}: o botão`);
+  assert.match(readFileSync(new URL(botao, import.meta.url), 'utf8'), /\[\['ouvidas', 'Most played'\], \['recentes', 'Newest'\]\]|\{ id: 'ouvidas', label: 'Most played' \}, \{ id: 'recentes', label: 'Newest' \}/, `${botao}: o botão (no iPhone, o SeletorDeTexto desde 28/11)`);
   assert.match(fonte, /setOrdemDoArtista\(o\)/, `${pagina}: a escolha fica guardada`);
   assert.match(fonte, /ordenarMusicasDoArtista\(/);
 }

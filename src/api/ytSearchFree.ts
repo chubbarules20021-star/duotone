@@ -1,5 +1,6 @@
 import type { Track } from '../types';
 import { contarPedido, type TipoDePedido } from '../lib/pedidosAoYouTube';
+import { registarCanalDoVideo } from '../lib/artistName';
 
 /**
  * Pesquisa no YouTube sem gastar quota da Data API.
@@ -196,6 +197,9 @@ async function pedirPagina(
 
     const channel: string =
       v?.ownerText?.runs?.[0]?.text ?? v?.longBylineText?.runs?.[0]?.text ?? '';
+    // O id do canal (1/12, B2): de graça, para a linha poder dizer "via <canal>".
+    const idDoCanal = (v?.ownerText ?? v?.longBylineText)?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId;
+    if (typeof idDoCanal === 'string' && channel) registarCanalDoVideo(sourceId, { id: idDoCanal, nome: channel });
 
     out.push({
       channel,

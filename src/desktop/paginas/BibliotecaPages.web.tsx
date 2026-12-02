@@ -22,13 +22,13 @@ import { addTracksToPlaylist, createPlaylist } from '../../api/playlists';
 import { getTopArtists } from '../../api/plays';
 import { addSearchHistoryEntry, clearSearchHistory, getOrdemDasGostadas, getOrdemDoArtista, getSearchHistory, setOrdemDasGostadas, setOrdemDoArtista, type OrdemDoArtista } from '../../lib/prefs';
 import { detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../../lib/ordemDoArtista';
-import { discografia, legendaDoDisco, metaDoArtista, musicasDoArtista } from '../../lib/musicasDoArtista';
+import { discografia, legendaDoDisco, metaDoArtista, musicasDoArtista, tuasPrimeiro } from '../../lib/musicasDoArtista';
 import { useCorDoAmbiente } from '../../hooks/useCorDoAmbiente';
 import { degradeDaCorDaCapa } from '../../lib/profileImageCrop';
 import { useFotoDoArtista, useVizinhancaDoArtista } from '../../hooks/useVizinhancaDoArtista';
 import { useDestinos } from '../../navigation/destinos';
 import { chaveDoTitulo } from '../../lib/albunsDoArtista';
-import { agruparPorArtista, chaveDeArtista, displayArtist, extractArtist, tituloDaFaixa } from '../../lib/artistName';
+import { agruparPorArtista, chaveDeArtista, displayArtist, eDoArtista, extractArtist, tituloDaFaixa } from '../../lib/artistName';
 import { useArtistasFavoritos } from '../../state/artistasFavoritos';
 import { ArtistFavoritesSyncStatus } from '../../components/ArtistFavoritesSyncStatus';
 import { comCatalogo, garantirCatalogo, useCatalogoDeFaixas } from '../../state/catalogoDeFaixas';
@@ -52,11 +52,12 @@ import { ORDEM_DAS_PRATELEIRAS, temRecomendacoes, useRecomendacoes, type NomeDaP
 import { useSaved } from '../../state/saved';
 import type { Track } from '../../types';
 import { crescer, faltaMostrar, PRIMEIRO_LOTE, quantosMostrar } from '../../lib/grelhaQueCresce';
-import { styles } from '../estilos.web';
+import { ALTURA_DA_BARRA_DA_JANELA, styles } from '../estilos.web';
 import { BotaoVoltar,
   Artwork, Button, ContentScroll, Dialog, Empty, Field, IconButton, marcar, Page,
   capaDaFaixa, Chips, PrateleiraDeMisturas, Separadores, Shelf, ShelfDeLancamentos, TrackTable, type ColunaOrdenavel,
-} from '../ui.web';
+} from '../ui.web';
+
 import { Carregando } from '../Carregando.web';
 import { useMisturaDoDia } from '../../state/misturaDoDia';
 import { marcarArtistaAberto, useNovosLancamentos } from '../../state/novosLancamentos';
@@ -68,18 +69,23 @@ import { MenuDeContexto, pontoDoEvento, type PontoNoEcra } from '../MenuDeContex
 import { useMenuDoArtista } from '../MenuDoArtista.web';
 import { menuDaMistura, type AcaoDaMistura } from '../../lib/menuDaMistura';
 import { BotaoDeFixar } from '../AtalhosNaLateral.web';
+import { BotaoDoDownloadDaLista, LinhaDoDownloadDaLista } from '../DownloadDaLista.web';
 import type { CommonPageProps, NavegarFn, Route } from '../rotas';
 import { COR, ESP, ESTADO, FONT, RAIO, TIPO } from '../tokens.web';
 import { useLibraryData } from './comum.web';
 import { contextoDaMistura, contextoDaPrateleira, contextoParaAnalytics, notaDaPrateleira } from '../../lib/contextoDaDescoberta';
 import { registar } from '../../lib/eventos';
 
-import { avisarErro } from '../../lib/avisoDeRemocao';
+import { avisarErro, avisarFeito } from '../../lib/avisoDeRemocao';
+import { eAlbumDoYouTubeMusic, FRASES_DOS_ALBUNS, legendaDoAlbum, type AlbumGuardado } from '../../lib/albunsGuardados';
+import { alternarAlbumGuardado, carregarAlbunsGuardados, useAlbunsGuardados } from '../../state/albunsGuardados';
+import { grelhaQueEnche } from '../../lib/grelhaDeCartoes';
 import { FRASES_DOS_ESTADOS } from '../../lib/frasesDosEstados';
+import { removerDasGostadas } from '../acoesDasEscolhidas.web';
 /** As prateleiras menos usadas ficam atrás de um botão, e a escolha fica entre visitas (30/10). */
 let outrasPrateleirasAbertas = false;
 
-export function SearchPage({ play, tocarMusica, notify, more, navigate }: CommonPageProps & { navigate: NavegarFn }) {
+export function SearchPage({ play, tocarMusica, notify, more, share, navigate }: CommonPageProps & { navigate: NavegarFn }) {
   const [outras, setOutras] = useState(outrasPrateleirasAbertas);
   const alternarOutras = () => setOutras((v) => { outrasPrateleirasAbertas = !v; return !v; });
   const [query, setQuery] = useState(''); const [history, setHistory] = useState<string[]>([]); const input = useRef<any>(null);
@@ -145,6 +151,8 @@ export function SearchPage({ play, tocarMusica, notify, more, navigate }: Common
   useEffect(() => { void recs.carregar(); }, []);
   // Conjunto das faixas já guardadas, para marcar os resultados com um coração.
   useEffect(() => { useSaved.getState().refresh(); getSearchHistory().then(setHistory); const focus = () => input.current?.focus(); window.addEventListener('duotone:focus-search', focus); return () => window.removeEventListener('duotone:focus-search', focus); }, []);
+  // O "See all results" da paleta do Ctrl+F (26/11): chega com o texto, e procura já.
+  useEffect(() => { const pesquisar = (e: Event) => { const q = (e as CustomEvent<string>).detail; if (typeof q === 'string' && q.trim()) { setQuery(q); input.current?.focus(); } }; window.addEventListener('duotone:pesquisar', pesquisar); return () => window.removeEventListener('duotone:pesquisar', pesquisar); }, []);
   const { results, naBiblioteca, loading, errorMsg, pesquisarAgora } = useMusicSearch(query, (q) => {
     void addSearchHistoryEntry(q).then(setHistory).catch(() => {});
   });
@@ -174,7 +182,7 @@ export function SearchPage({ play, tocarMusica, notify, more, navigate }: Common
     ({ id: l.id, title: l.titulo, artworkUrl: l.capa, channelTitle: legendaDoLancamento(l) });
   // O botão direito num disco (os lançamentos novos, os álbuns e as playlists
   // da pesquisa), num artista e numa mistura (24/10).
-  const { abrirMenuDoDisco, menuDoDisco, discoDoMenu } = useMenuDoDisco(dialogo);
+  const { abrirMenuDoDisco, menuDoDisco, discoDoMenu } = useMenuDoDisco(dialogo, share);
   const { abrirMenuDoArtista, menuDoArtista, artistaDoMenu } = useMenuDoArtista(notify);
   const [menuDaMist, setMenuDaMist] = useState<{ id: string; ponto: PontoNoEcra } | null>(null);
   const fazerNaMistura = async (id: string, acao: AcaoDaMistura) => {
@@ -245,7 +253,7 @@ export function SearchPage({ play, tocarMusica, notify, more, navigate }: Common
       estado.tipo === 'resultados' ? <>
         {naBiblioteca.length ? <>
           <Text style={styles.sectionTitle}>In your library</Text>
-          <TrackTable tracks={naBiblioteca} onPlay={(t) => tocarMusica(t, naBiblioteca, undefined, { tipo: 'pesquisa', nome: query })} onMore={more} />
+          <TrackTable tracks={naBiblioteca} onPlay={(t) => tocarMusica(t, naBiblioteca, undefined, { tipo: 'pesquisa', nome: query })} onMore={(t, c) => more(t, c, { de: { tipo: 'pesquisa', nome: query } })} />
         </> : null}
         {estado.rodape === 'a-carregar' ? <Carregando forma="linhas" quantas={3} />
           : estado.rodape === 'falhou' ? <FalhaDaPesquisaOnline mensagem={errorMsg} aoTentar={pesquisarAgora} />
@@ -260,7 +268,7 @@ export function SearchPage({ play, tocarMusica, notify, more, navigate }: Common
                 casou com o texto, não uma lista de ninguém. Procurar "6:30" e
                 ter o shuffle ligado dava um temporizador de 7 h a seguir (14/9).
                 O rádio continua a partir desta, pelo gosto de quem ouve. */}
-            <TrackTable tracks={resultadosVisiveis} showSavedBadge onPlay={(t) => tocarMusica(t, undefined, undefined, { tipo: 'pesquisa', nome: query })} onMore={more} />
+            <TrackTable tracks={resultadosVisiveis} showSavedBadge onPlay={(t) => tocarMusica(t, undefined, undefined, { tipo: 'pesquisa', nome: query })} onMore={(t, c) => more(t, c, { de: { tipo: 'pesquisa', nome: query } })} />
           </> : null}
       </>
       : estado.tipo === 'a-carregar' ? <Carregando forma="linhas" quantas={6} aoTentar={pesquisarAgora} />
@@ -361,7 +369,12 @@ function CabecalhoDoMenu({ capa, titulo, legenda }: { capa: string | null; titul
 }
 
 /** Um disco no menu: um lançamento novo, um álbum ou single do artista, um álbum ou uma playlist da pesquisa. */
-type DiscoDoMenu = { id: string; titulo: string; legenda: string; capa: string | null; tipo: string; artista: string | null };
+type DiscoDoMenu = {
+  id: string; titulo: string; legenda: string; capa: string | null; tipo: string; artista: string | null;
+  /** Quem o fez, para o guardar como álbum (15/11), mesmo onde não há "View artist" (a página dele). */
+  dono?: string | null;
+  ano?: string | null;
+};
 
 /**
  * O botão direito num disco (20/10 nos "New releases"; 24/10 também nos discos
@@ -369,23 +382,39 @@ type DiscoDoMenu = { id: string; titulo: string; legenda: string; capa: string |
  * `lib/menuDoLancamento.ts`, e o que fazem é o da pré-visualização do álbum.
  * `discoDoMenu`: o id do que está aberto, para o cartão ficar marcado.
  */
-function useMenuDoDisco(dialogo: Pick<ReturnType<typeof useDialogoDoAlbum>, 'abrirAlbum' | 'albumSemAbrir' | 'guardarAlbumSemAbrir'>) {
+function useMenuDoDisco(
+  dialogo: Pick<ReturnType<typeof useDialogoDoAlbum>, 'abrirAlbum' | 'albumSemAbrir' | 'guardarAlbumSemAbrir'>,
+  /** O diálogo de partilha da casca (16/11): sem ele, não há "Share with a friend…". */
+  share?: CommonPageProps['share'],
+) {
   const [menu, setMenu] = useState<{ d: DiscoDoMenu; ponto: PontoNoEcra } | null>(null);
   const semRede = useConnectivity((s) => s.offline);
   const { irPara } = useDestinos();
+  // Os álbuns guardados (15/11): "Save album" / "Remove from library" nos álbuns do YouTube Music.
+  const guardados = useAlbunsGuardados((s) => s.ids);
   const abrirMenuDoDisco = useCallback((d: DiscoDoMenu, e: any) => { e?.preventDefault?.(); setMenu({ d, ponto: pontoDoEvento(e) }); }, []);
   const fazer = (d: DiscoDoMenu, acao: AcaoDoLancamento) => {
     const album: YtRecommendedPlaylist = { id: d.id, title: d.titulo, artworkUrl: d.capa, channelTitle: d.legenda };
     if (acao === 'abrir') void dialogo.abrirAlbum(album);
     else if (acao === 'guardar') void dialogo.guardarAlbumSemAbrir(album);
+    else if (acao === 'guardar-album') {
+      void alternarAlbumGuardado({ id: d.id, title: d.titulo, artworkUrl: d.capa, tipo: d.tipo, ano: d.ano ?? null }, d.dono ?? d.artista ?? null)
+        .then((feito) => avisarFeito(feito === 'guardado' ? FRASES_DOS_ALBUNS.feitoGuardar : FRASES_DOS_ALBUNS.feitoTirar, d.titulo))
+        .catch((e) => avisarErro(mensagemDeErro(e, "Couldn't update your library.")));
+    }
     else if (acao === 'artista') { if (d.artista) irPara({ tipo: 'artista', nome: d.artista }); }
+    else if (acao === 'partilhar') {
+      share?.({ itemType: 'album', name: d.titulo, item: {
+        id: d.id, titulo: d.titulo, artista: d.dono ?? d.artista ?? null, capa: d.capa, tipo: d.tipo || null, ano: d.ano ?? null,
+      } });
+    }
     else void dialogo.albumSemAbrir(album, acao);
   };
   const menuDoDisco = menu ? <MenuDeContexto
     rato={menu.ponto}
     rotulo={`Options for ${menu.d.titulo}`}
     cabecalho={<CabecalhoDoMenu capa={menu.d.capa} titulo={menu.d.titulo} legenda={menu.d.legenda} />}
-    linhas={menuDoLancamento(menu.d, { semRede, temArtista: !!menu.d.artista }).map((a) => ({ id: a.id, rotulo: a.rotulo, icone: a.icone, inicioDeGrupo: a.inicioDeGrupo, motivo: a.motivo }))}
+    linhas={menuDoLancamento(menu.d, { semRede, temArtista: !!menu.d.artista, guardado: eAlbumDoYouTubeMusic(menu.d.id) ? guardados.has(menu.d.id) : undefined, partilhar: !!share && eAlbumDoYouTubeMusic(menu.d.id) }).map((a) => ({ id: a.id, rotulo: a.rotulo, icone: a.icone, inicioDeGrupo: a.inicioDeGrupo, motivo: a.motivo }))}
     aoEscolher={(id) => fazer(menu.d, id as AcaoDoLancamento)}
     aoFechar={() => setMenu(null)}
   /> : null;
@@ -554,9 +583,11 @@ export function SongsPage(props: CommonPageProps) {
 
   // O resumo conta a lista TODA, e não a filtrada (a pesquisa diz "12 of 73" ao lado dela).
   const resumo = data.loading || data.semLista ? undefined : resumoDaLista(data.tracks);
-  return <><Page title="Liked Songs" eyebrow="Playlist" lavagem="rgba(200,205,218,.2)" subtitle={resumo} action={<View style={{ flexDirection: 'row', gap: 8 }}><Button icon="play" onPress={playAll}>Play all</Button><Button secondary marcado={ligado} brilho={inteligente} icon="shuffle" onPress={alternarShuffle}>{inteligente ? 'Smart shuffle' : 'Shuffle'}</Button></View>}>
+  return <><Page title="Liked Songs" eyebrow="Playlist" lavagem="rgba(200,205,218,.2)" subtitle={resumo} action={<View style={{ flexDirection: 'row', gap: 8 }}><Button icon="play" onPress={playAll}>Play all</Button><Button secondary marcado={ligado} brilho={inteligente} icon="shuffle" onPress={alternarShuffle}>{inteligente ? 'Smart shuffle' : 'Shuffle'}</Button><BotaoDoDownloadDaLista chave="gostadas" nome="Liked Songs" faixas={data.tracks} /></View>}>
     <View style={styles.songsToolbar}>
       <View style={styles.songsSearch}><Field icon="search" placeholder="Search your library" value={query} onChangeText={setQuery} /></View>
+      {/* O download das Liked Songs (25/11): a descarregar, ou quantas estão no PC. */}
+      <LinhaDoDownloadDaLista chave="gostadas" faixas={data.tracks} />
       <View style={{ flex: 1 }} />
       {/* Com a pesquisa a contar quantas há: o total vive por baixo do título (30/10). "0 songs" só para uma lista que se leu (16/10, auditoria 5). */}
       {data.semLista || !query ? null : <Text style={styles.songsResultCount}>{filteredTracks.length} of {data.tracks.length} {data.tracks.length === 1 ? 'song' : 'songs'}</Text>}
@@ -570,7 +601,7 @@ export function SongsPage(props: CommonPageProps) {
         void data.refresh().then((ok) => { if (!ok && comLista) avisarErro("Couldn't refresh your liked songs."); });
       }} />
     </View>
-    <ContentScroll scrollKey="songs">{data.loading ? <Carregando forma="linhas" quantas={10} aoTentar={() => void data.refresh()} /> : data.semLista ? <Empty icon="alert-circle-outline" title="Couldn't load your library" body="Check your connection. Nothing was removed: your songs are still saved." action={<Button onPress={() => void data.refresh()}>Try again</Button>} /> : <TrackTable plain saltoParaAtual listKey={`songs:${ordem ?? 'recent'}`} ordenacao={{ modo: ordem, aoMudar: setOrdem }} tracks={filteredTracks} onPlay={(t) => props.tocarMusica(t, filteredTracks, undefined, { tipo: 'guardadas', nome: 'Liked Songs' })} onMore={props.more} empty={query ? <Empty icon="search-outline" title={FRASES_DOS_ESTADOS.semCorrespondencias.titulo} body={FRASES_DOS_ESTADOS.semCorrespondencias.corpo(query, 'songs')} /> : <Empty icon="heart-outline" title={FRASES_DOS_ESTADOS.semGostadas.titulo} body={FRASES_DOS_ESTADOS.semGostadas.corpo} />} />}</ContentScroll>
+    <ContentScroll scrollKey="songs">{data.loading ? <Carregando forma="linhas" quantas={10} aoTentar={() => void data.refresh()} /> : data.semLista ? <Empty icon="alert-circle-outline" title="Couldn't load your library" body="Check your connection. Nothing was removed: your songs are still saved." action={<Button onPress={() => void data.refresh()}>Try again</Button>} /> : <TrackTable plain saltoParaAtual saoGostadas removerVarias={removerDasGostadas} listKey={`songs:${ordem ?? 'recent'}`} ordenacao={{ modo: ordem, aoMudar: setOrdem }} tracks={filteredTracks} onPlay={(t) => props.tocarMusica(t, filteredTracks, undefined, { tipo: 'guardadas', nome: 'Liked Songs' })} onMore={(t, c) => props.more(t, c, { de: { tipo: 'guardadas', nome: 'Liked Songs' } })} empty={query ? <Empty icon="search-outline" title={FRASES_DOS_ESTADOS.semCorrespondencias.titulo} body={FRASES_DOS_ESTADOS.semCorrespondencias.corpo(query, 'songs')} /> : <Empty icon="heart-outline" title={FRASES_DOS_ESTADOS.semGostadas.titulo} body={FRASES_DOS_ESTADOS.semGostadas.corpo} />} />}</ContentScroll>
   </Page></>;
 }
 
@@ -777,9 +808,52 @@ export function MisturaPage({ id, titulo, back, ...props }: {
         : !mistura ? <Empty icon="sparkles-outline" title={FRASES_DOS_ESTADOS.misturaQueSaiu.titulo}
             body={FRASES_DOS_ESTADOS.misturaQueSaiu.corpo} />
         : <TrackTable listKey={`mistura:${id}`} tracks={faixas} contexto={contexto}
-            onPlay={(t,c) => props.tocarMusica(t, faixas, c, { tipo: 'mistura', nome: mistura.nome, id })} onMore={props.more} />}
+            onPlay={(t,c) => props.tocarMusica(t, faixas, c, { tipo: 'mistura', nome: mistura.nome, id })} onMore={(t, c) => props.more(t, c, { de: { tipo: 'mistura', nome: mistura.nome, id } })} />}
     </ContentScroll>
   </Page>;
+}
+
+/**
+ * Os álbuns guardados no PC (15/11): a grelha que a pasta das Playlists abre.
+ * Os cartões do tamanho dos das playlists, com a capa, o título e "Artista ·
+ * ano". Clicar abre o diálogo do álbum (com o coração); o botão direito, o menu
+ * de um disco com "Remove from library".
+ */
+export function AlbunsGuardadosPage({ back, ...props }: { back: () => void } & CommonPageProps) {
+  const albuns = useAlbunsGuardados((s) => s.albuns);
+  useEffect(() => { void carregarAlbunsGuardados(); }, []);
+  const dialogo = useDialogoDoAlbum(props);
+  const { abrirMenuDoDisco, menuDoDisco, discoDoMenu } = useMenuDoDisco(dialogo, props.share);
+  const [largura, setLargura] = useState(0);
+  const { lado } = grelhaQueEnche(largura, 200, ESP.xxl);
+  const disco = (a: AlbumGuardado): DiscoDoMenu => ({
+    id: a.id, titulo: a.titulo, legenda: legendaDoAlbum(a), capa: a.capa, tipo: a.tipo ?? 'Album',
+    artista: a.artista, dono: a.artista, ano: a.ano,
+  });
+  const abrir = (a: AlbumGuardado) => void dialogo.abrirAlbum({ id: a.id, title: a.titulo, artworkUrl: a.capa, tipo: a.tipo ?? 'Album', ano: a.ano } as AlbumDaPagina);
+  return <>
+    <Page title={FRASES_DOS_ALBUNS.pasta} subtitle={FRASES_DOS_ALBUNS.guardados(albuns.length)}>
+      <View style={{ alignSelf: 'flex-start', marginBottom: ESP.lg }}><BotaoVoltar onPress={back} /></View>
+      {albuns.length ? (
+        <View style={styles.playlistGrid} onLayout={(e) => { const w = e.nativeEvent.layout.width; setLargura((antes) => (Math.abs(antes - w) > 1 ? w : antes)); }}>
+          {albuns.map((a) => (
+            <Pressable key={a.id} onPress={() => abrir(a)} onContextMenu={((e: any) => abrirMenuDoDisco(disco(a), e)) as any}
+              accessibilityRole="button" accessibilityLabel={`${a.titulo}, ${legendaDoAlbum(a)}`}
+              {...marcar('cartao')} style={[styles.playlistCard, { width: lado }, discoDoMenu === a.id && { opacity: 0.85 }]}>
+              <View {...marcar('brilho')} style={{ width: lado, height: lado, borderRadius: RAIO.cartao, overflow: 'hidden', backgroundColor: COR.metalEscuro }}>
+                {a.capa ? <img src={a.capa} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : null}
+              </View>
+              <Text numberOfLines={1} style={styles.playlistTitle}>{a.titulo}</Text>
+              <Text numberOfLines={1} style={styles.playlistMeta}>{legendaDoAlbum(a)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : <Empty icon="disc-outline" title={FRASES_DOS_ALBUNS.vazio} body={FRASES_DOS_ALBUNS.vazioDetalhe} />}
+    </Page>
+    {dialogo.dialogoDoAlbum}
+    {menuDoDisco}
+  </>;
 }
 
 export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name: string; back: () => void; corNaJanela?: boolean } & CommonPageProps) {
@@ -807,10 +881,10 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
   const dialogo = useDialogoDoAlbum(props);
   const { abrirAlbum, fecharAlbum, dialogoDoAlbum } = dialogo;
   // O botão direito num disco, num single e num parecido (24/10).
-  const { abrirMenuDoDisco, menuDoDisco, discoDoMenu } = useMenuDoDisco(dialogo);
+  const { abrirMenuDoDisco, menuDoDisco, discoDoMenu } = useMenuDoDisco(dialogo, props.share);
   const { abrirMenuDoArtista, menuDoArtista } = useMenuDoArtista(props.notify);
   // Na página dele, o "View artist" não iria a lado nenhum.
-  const discoNoMenu = (a: AlbumDaPagina): DiscoDoMenu => ({ id: a.id, titulo: a.title, legenda: legendaDoDisco(a), capa: a.artworkUrl, tipo: a.tipo, artista: null });
+  const discoNoMenu = (a: AlbumDaPagina): DiscoDoMenu => ({ id: a.id, titulo: a.title, legenda: legendaDoDisco(a), capa: a.artworkUrl, tipo: a.tipo, artista: null, dono: name, ano: a.ano });
   // A que já se sabe (no aparelho) desenha-se logo: é a mesma da grelha.
   const [foto, setFoto] = useState<string | null>(() => fotoJaConhecida(name) ?? null);
   useEffect(() => {
@@ -843,7 +917,7 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
       if (cancelado) return;
       // Uma pesquisa por nome também devolve reações, covers e entrevistas.
       // Só entram resultados cujo artista extraído é realmente este artista.
-      setOutras(resultados.filter((t) => chaveDeArtista(displayArtist(t)) === alvo));
+      setOutras(resultados.filter((t) => eDoArtista(t, alvo)));
       setDetalhesDaPesquisa(detalhes ?? {});
     }).catch((e: any) => {
       if (!cancelado) avisarErro(mensagemDeErro(e, "Couldn't discover more from this artist."));
@@ -897,13 +971,21 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
   })), chaveDoTitulo)), [doCanal, outras, detalhesDaPesquisa]);
   const infoDaFaixa = useCallback((t: Track) => (pagina ? infoDe(pagina.info, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null)
     ?? (infoDaBusca ? infoDe(infoDaBusca, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null), [pagina, infoDaBusca]);
-  const guardadasPorOrdem = useMemo(() => ordenarMusicasDoArtista(tracks, ordem, infoDaFaixa), [tracks, ordem, infoDaFaixa]);
-  const outrasPorOrdem = useMemo(() => ordenarMusicasDoArtista(outrasSemRepetir, ordem, infoDaFaixa), [outrasSemRepetir, ordem, infoDaFaixa]);
-  // As tuas primeiro (o coração da linha marca-as), depois as outras dele --
-  // só quando a fonte certa responder (a pesquisa pelo nome chega antes do
-  // canal, e trocar uma pela outra mudava a lista debaixo do rato).
-  const musicas = useMemo(() => musicasDoArtista(guardadasPorOrdem, aProcurarMusicas ? [] : outrasPorOrdem),
-    [guardadasPorOrdem, outrasPorOrdem, aProcurarMusicas]);
+  // Uma lista só (16/11, pedido do João: "tudo o que é do artista deve estar
+  // na mesma lista e obedecer aos filtros"): as tuas e as outras dele juntas,
+  // pela ordem escolhida. As tuas continuam marcadas pelo coração da linha. As
+  // outras só entram quando a fonte certa responder (a pesquisa pelo nome chega
+  // antes do canal, e trocar uma pela outra mudava a lista debaixo do rato).
+  // A mesma música do single e do álbum entra uma vez (30/11, `tituloDe`).
+  // As tuas em cima (1/12, o B1): as gostadas e as das tuas playlists, e depois o resto.
+  const musicas = useMemo(() => tuasPrimeiro(
+    ordenarMusicasDoArtista(musicasDoArtista(tracks, aProcurarMusicas ? [] : outrasSemRepetir, (t) => tituloDaFaixa(t)), ordem, infoDaFaixa),
+    (t) => chavesDaBiblioteca.has(`${t.source}:${t.sourceId}`)),
+    [tracks, outrasSemRepetir, aProcurarMusicas, ordem, infoDaFaixa, chavesDaBiblioteca]);
+  // As que só estão numa playlist: a linha diz porque estão em cima (o coração é das gostadas).
+  const guardadas = useSaved((s) => s.keys);
+  const soNasPlaylists = useMemo(() => new Set(tracks.map((t) => `${t.source}:${t.sourceId}`).filter((k) => !guardadas.has(k))),
+    [tracks, guardadas]);
   // O botão só aparece quando muda alguma coisa na lista (ou ainda a chegar).
   const mostrarOrdem = aProcurarMusicas || modosComDados(musicas, infoDaFaixa).length > 0;
   const detalheDaFaixa = useCallback((t: Track) => {
@@ -948,8 +1030,6 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
     const q = filtro.trim();
     return q ? musicas.filter((t) => correspondeAPesquisa(q, tituloDaFaixa(t), displayArtist(t), t.album)) : musicas;
   }, [musicas, filtro]);
-  const tuasNaLista = useMemo(() => musicasFiltradas.filter((t) => chavesDaBiblioteca.has(`${t.source}:${t.sourceId}`)).length,
-    [musicasFiltradas, chavesDaBiblioteca]);
   // Os fãs e os parecidos (o catálogo, com as tuas como prova de quem ele é),
   // e a discografia partida em álbuns e em singles e EPs.
   const vizinhanca = useVizinhancaDoArtista(name, tracks, !data.loading);
@@ -960,21 +1040,35 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
   const abrirPorId = (id: string) => { const a = albuns.find((x) => x.id === id); if (a) void abrirAlbum(a); };
 
   return <>
-    {/* Sem o título "Artist" por cima: a foto é o cabeçalho, e o voltar vive nela. */}
-    <View style={{ flex: 1, minWidth: 0 }}>
+    {/* Sem o título "Artist" por cima: a foto é o cabeçalho, e o voltar vive nela.
+        A página sobe para debaixo da barra da janela (15/11, o João: "o chapéu
+        fica cortado, quero que vá até ao limite"): a foto começa no topo da
+        janela, e o cabeçalho cresce o mesmo para o nome e os botões ficarem onde
+        estavam. A área da página deixa passar isto por cima (casca.web.tsx,
+        `conteudo-da-pagina`). */}
+    <View {...marcar('pagina-do-artista')} style={{ flex: 1, minWidth: 0, marginTop: -ALTURA_DA_BARRA_DA_JANELA }}>
+      {/* A foto e a cor FORA do rolo (22/11, o João: "a imagem do artista não chega até
+          à direita"): dentro dele paravam na calha da barra de rolar (~12 px), que
+          continua a existir, transparente, para se poder arrastar. Por trás do rolo e da
+          largura da página inteira; sobem com ele 1 px por 1 px (a linha do tempo do rolo,
+          `pagina-do-artista` / `fundo-do-artista` na casca), sem JavaScript por fotograma. */}
+      <div data-dt="fundo-do-artista fundo-da-pagina" aria-hidden style={{ position: 'absolute', top: 0, left: 0, right: 0, height: ALTURA_DO_FUNDO, pointerEvents: 'none', ['--dt-altura-do-fundo' as any]: `${ALTURA_DO_FUNDO}px` }}>
+        {cor ? <div style={{ position: 'absolute', inset: 0, backgroundImage: tomDoArtista(cor) }} /> : null}
+        {/* Um `<img>` a sério, sem Referer (as do canal davam 429 com ele, ver
+            `CapaSemReferer`), desfeito para a esquerda e para baixo. */}
+        {fotoDoHeroi ? <div style={{ ...FOTO_DO_HEROI, height: ALTURA_DO_HEROI + ALTURA_DA_BARRA_DA_JANELA }}>
+          <img src={fotoDoHeroi} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 20%', display: 'block' }} />
+        </div> : null}
+      </div>
       <ContentScroll scrollKey={`artist:${chaveDeArtista(name)}`}>
-        {cor ? <View pointerEvents="none" style={[artistStyles.tom, { backgroundImage: tomDoArtista(cor) } as any]} /> : null}
         <View style={artistStyles.heroi}>
-          {/* Um `<img>` a sério, sem Referer (as do canal davam 429 com ele, ver
-              `CapaSemReferer`), desfeito para a esquerda e para baixo. */}
-          {fotoDoHeroi ? <div style={FOTO_DO_HEROI}>
-            <img src={fotoDoHeroi} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false}
-              style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 20%', display: 'block' }} />
-          </div> : null}
           <View style={artistStyles.voltar}><BotaoVoltar onPress={back} /></View>
           <View style={artistStyles.heroiBaixo}>
             <Text style={styles.detailHeroEyebrow}>ARTIST</Text>
-            <Text numberOfLines={2} style={artistStyles.heroiNome}>{name}</Text>
+            {/* A sombra no invólucro e não no texto (22/11): com o `numberOfLines` o RNW põe
+                `overflow: hidden` no texto, que cortava a sombra num retângulo escuro. */}
+            <View style={artistStyles.sombraDoNome}><Text numberOfLines={2} style={artistStyles.heroiNome}>{name}</Text></View>
             {/* Os fãs e quantas são tuas, só quando são ("0 saved tracks"
                 parecia uma página que não carregou). */}
             {meta ? <Text style={artistStyles.heroiMeta}>{meta}</Text> : null}
@@ -1008,13 +1102,12 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
                 </Pressable>)}
               </View>}
             </View>
-            {/* Todas, sem botão: as tuas primeiro (com o coração), uma linha, e as
-                outras dele, que entram quando chegarem. A tabela monta ao rolar. */}
+            {/* Todas, sem botão, numa lista só pela ordem escolhida: as tuas com o
+                coração, e as outras dele entram quando chegarem. A tabela monta ao rolar. */}
             {aProcurarMusicas && !musicas.length ? <Carregando forma="linhas" quantas={5} /> : <>
-              <TrackTable plain colunaDoArtista={false} showSavedBadge tracks={musicasFiltradas} listKey={`artista:${chaveDoArtista}`}
-                divisoria={{ antesDe: tuasNaLista, rotulo: `More from ${name}` }}
+              <TrackTable plain colunaDoArtista={false} showSavedBadge nasPlaylists={soNasPlaylists} tracks={musicasFiltradas} listKey={`artista:${chaveDoArtista}`}
                 caraDaLinha={detalheDaFaixa} larguraDaCara={96}
-                onPlay={(t) => props.tocarMusica(t, musicas, undefined, { tipo: 'artista', nome: name })} onMore={props.more}
+                onPlay={(t) => props.tocarMusica(t, musicas, undefined, { tipo: 'artista', nome: name })} onMore={(t, c) => props.more(t, c, { de: { tipo: 'artista', nome: name } })}
                 empty={filtro.trim() ? <Empty icon="search" title={FRASES_DOS_ESTADOS.semCorrespondencias.titulo} body={FRASES_DOS_ESTADOS.semCorrespondencias.corpo(filtro, 'songs')} />
                   : <Empty icon="musical-notes-outline" title={FRASES_DOS_ESTADOS.artistaSemMusicas.titulo} body={FRASES_DOS_ESTADOS.artistaSemMusicas.corpo} />} />
               {aProcurarMusicas ? <Carregando forma="linhas" quantas={2} /> : null}
@@ -1069,89 +1162,45 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
   </>;
 }
 
-/**
- * O diálogo de um álbum (a playlist `OLAK5uy_...`): tocar e guardar como
- * playlist. Nasceu na página do artista e serve também os álbuns da pesquisa
- * por tipo (29/9).
- */
-function useDialogoDoAlbum(props: CommonPageProps) {
-  const [albumAberto, setAlbumAberto] = useState<YtRecommendedPlaylist | null>(null);
-  const [faixasDoAlbum, setFaixasDoAlbum] = useState<Track[]>([]);
-  const [aCarregarAlbum, setACarregarAlbum] = useState(false);
-  const [aGuardarAlbum, setAGuardarAlbum] = useState(false);
-  const pedidoDeAlbum = useRef(0);
-  const fecharAlbum = useCallback(() => { pedidoDeAlbum.current++; setAlbumAberto(null); }, []);
-
-  /** As faixas de um álbum: uma ida ao YouTube Music, a mesma da pré-visualização. */
-  const faixasDe = async (album: YtRecommendedPlaylist): Promise<Track[]> => {
-    const resultado = await fetchYouTubePlaylistById(album.id);
-    return resultado.items.map((item) => ({
+/** As faixas de um álbum: uma ida ao YouTube Music, a mesma da pré-visualização. */
+export async function faixasDoDisco(id: string): Promise<{ titulo: string; faixas: Track[] }> {
+  const resultado = await fetchYouTubePlaylistById(id);
+  return {
+    titulo: resultado.title,
+    faixas: resultado.items.map((item) => ({
       source: 'youtube' as const,
       sourceId: item.videoId,
       title: item.title,
       artist: extractArtist(item.title, item.channel || null),
       album: resultado.title,
       artworkUrl: item.thumbnail,
-      durationSeconds: null,
-    }));
+      durationSeconds: item.durationSeconds ?? null,
+    })),
   };
+}
 
+/**
+ * Os álbuns (a playlist `OLAK5uy_...`). Abriam numa janela pequena, sem durações;
+ * desde 1/12 (a A da `docs/feedback-musica-maquete.html`) `abrirAlbum` vai para a
+ * página do álbum (`AlbumPage`, pelo destino `disco`). Ficam aqui o tocar, baralhar,
+ * pôr na fila e guardar sem abrir, dos menus dos lançamentos e dos discos.
+ */
+export function useDialogoDoAlbum(props: CommonPageProps) {
+  const { irPara } = useDestinos();
+  const fecharAlbum = useCallback(() => {}, []);
+  const faixasDe = async (album: YtRecommendedPlaylist): Promise<Track[]> => (await faixasDoDisco(album.id)).faixas;
+
+  // A página do álbum (1/12). O que se sabe do disco vai com ele: o tipo e o ano
+  // (os da página do artista e os guardados) e o artista, quando é conhecido.
   const abrirAlbum = async (album: YtRecommendedPlaylist) => {
-    const pedido = ++pedidoDeAlbum.current;
-    setAlbumAberto(album);
-    setFaixasDoAlbum([]);
-    setACarregarAlbum(true);
-    try {
-      const faixas = await faixasDe(album);
-      if (pedido !== pedidoDeAlbum.current) return;
-      setFaixasDoAlbum(faixas);
-    } catch (e: any) {
-      if (pedido !== pedidoDeAlbum.current) return;
-      avisarErro(mensagemDeErro(e, "Couldn't load this album."));
-      setAlbumAberto(null);
-    } finally {
-      if (pedido === pedidoDeAlbum.current) setACarregarAlbum(false);
-    }
+    const extra = album as Partial<AlbumDaPagina> & { artista?: string | null };
+    irPara({
+      tipo: 'disco', id: album.id, titulo: album.title, capa: album.artworkUrl ?? null,
+      artista: extra.artista ?? null, ano: extra.ano ?? null, formato: extra.tipo ?? null,
+    });
   };
 
-  const guardarAlbum = async () => {
-    if (!albumAberto || !faixasDoAlbum.length || aGuardarAlbum) return;
-    setAGuardarAlbum(true);
-    try {
-      const playlist = await createPlaylist(albumAberto.title);
-      await addTracksToPlaylist(playlist.id, faixasDoAlbum);
-      props.notify(`Saved “${albumAberto.title}” with ${faixasDoAlbum.length} tracks.`);
-      window.dispatchEvent(new CustomEvent('duotone:refresh-playlists'));
-      setAlbumAberto(null);
-    } catch (e: any) {
-      avisarErro(mensagemDeErro(e, "Couldn't save this album."));
-    } finally {
-      setAGuardarAlbum(false);
-    }
-  };
-
-  const tocarAlbum = () => {
-    if (!faixasDoAlbum.length) return;
-    props.play(faixasDoAlbum[0], faixasDoAlbum, undefined, { tipo: 'album', nome: albumAberto?.title ?? '' });
-    setAlbumAberto(null);
-  };
-
-  const dialogoDoAlbum = <>
-    <Dialog open={!!albumAberto} title={albumAberto?.title || 'Album'} onClose={fecharAlbum} width={720}>
-      {aCarregarAlbum ? <Carregando forma="linhas" quantas={5} /> : <>
-        <View style={artistStyles.albumDialogActions}>
-          <Button icon="play" onPress={tocarAlbum} disabled={!faixasDoAlbum.length}>Play</Button>
-          <Button secondary icon="download-outline" onPress={() => void guardarAlbum()} disabled={!faixasDoAlbum.length} ocupado={aGuardarAlbum}>
-            {aGuardarAlbum ? 'Saving…' : 'Save as playlist'}
-          </Button>
-          <Text style={artistStyles.albumDialogMeta}>{faixasDoAlbum.length} {faixasDoAlbum.length === 1 ? 'track' : 'tracks'}</Text>
-        </View>
-        <ScrollView style={artistStyles.albumDialogList}>
-          <TrackTable plain colunaDoArtista={false} tracks={faixasDoAlbum} onPlay={(t) => props.tocarMusica(t, faixasDoAlbum, undefined, { tipo: 'album', nome: albumAberto?.title ?? '' })} onMore={props.more} />
-        </ScrollView>
-      </>}
-    </Dialog>
-  </>;
+  const dialogoDoAlbum = null;
   /**
    * Tocar, baralhar ou pôr na fila sem abrir, e guardar como playlist: o menu
    * de um lançamento novo (20/10), como o de uma playlist (`tocarSemAbrir`).
@@ -1198,9 +1247,12 @@ const LINHAS_SEM_FILTRO = 12;
 const LADO_DO_DISCO = 158;
 
 /** A foto do cabeçalho: à direita, a desfazer-se para a esquerda e para baixo (máscara do CSS). */
-const MASCARA_DO_HEROI = 'linear-gradient(90deg, transparent 0%, #000 45%), linear-gradient(0deg, transparent 0%, #000 42%)';
+// Com o painel encostado (23/11) a cor passa por trás dele, e a foto fica na página e
+// desfaz-se também pela direita, para dentro da cor (sem uma borda reta junto ao painel).
+const MASCARA_DO_HEROI = 'linear-gradient(90deg, transparent 0%, #000 45%, #000 calc(100% - min(96px, var(--dt-painel-encostado, 0px))), transparent 100%), linear-gradient(0deg, transparent 0%, #000 42%)';
 const FOTO_DO_HEROI: React.CSSProperties = {
-  position: 'absolute', top: 0, right: 0, bottom: 0, width: '62%', pointerEvents: 'none', viewTransitionName: NOME_DO_RETRATO,
+  // A altura (a do cabeçalho) põe-se onde se usa: a constante é declarada mais abaixo.
+  position: 'absolute', top: 0, right: 'var(--dt-painel-encostado, 0px)', width: 'calc((100% - var(--dt-painel-encostado, 0px)) * 0.62)', pointerEvents: 'none', viewTransitionName: NOME_DO_RETRATO,
   WebkitMaskImage: MASCARA_DO_HEROI, WebkitMaskComposite: 'source-in', maskImage: MASCARA_DO_HEROI, maskComposite: 'intersect',
 } as any;
 
@@ -1210,6 +1262,8 @@ function tomDoArtista(cor: string): string {
   return `linear-gradient(180deg, ${d.cores.map((c, k) => `${c} ${Math.round(d.paragens[k] * 100)}%`).join(', ')})`;
 }
 const ALTURA_DO_HEROI = 400;
+/** A camada de trás (a cor que se apaga e a foto): a altura da cor, que vai além do cabeçalho. */
+const ALTURA_DO_FUNDO = ALTURA_DO_HEROI + 520;
 
 // A imagem de um artista na grelha dos Artists (23/10: a foto do catálogo, a
 // MESMA da página dele; sem ela, a capa da primeira música dele) passou a ser o
@@ -1246,14 +1300,16 @@ const artistStyles = StyleSheet.create({
   // de ponta a ponta da página (a margem do `ContentScroll` é anulada).
   // Um absoluto mede-se pela caixa COM a margem do `ContentScroll`: 0 e 0 já é de ponta a ponta
   // (com -48 a página ficava 48 px mais larga e fugia para o lado ao focar o filtro).
-  tom: { position: 'absolute', top: 0, left: 0, right: 0, height: ALTURA_DO_HEROI + 520 } as any,
-  heroi: { height: ALTURA_DO_HEROI, marginHorizontal: -ESP.xxxl, marginBottom: ESP.lg, overflow: 'hidden' },
-  voltar: { position: 'absolute', top: ESP.xl, left: ESP.xxxl },
+  heroi: { height: ALTURA_DO_HEROI + ALTURA_DA_BARRA_DA_JANELA, marginHorizontal: -ESP.xxxl, marginBottom: ESP.lg, overflow: 'hidden' },
+  voltar: { position: 'absolute', top: ESP.xl + ALTURA_DA_BARRA_DA_JANELA, left: ESP.xxxl },
   heroiBaixo: { position: 'absolute', left: ESP.xxxl, right: ESP.xxxl, bottom: ESP.xl },
   heroiNome: {
     fontFamily: FONT.display, color: COR.texto, fontSize: 72, lineHeight: 74, fontWeight: '800' as any, letterSpacing: -2,
-    marginTop: ESP.sm, maxWidth: 900, textShadowColor: 'rgba(0,0,0,0.35)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 30,
+    marginTop: ESP.sm, maxWidth: 900,
   },
+  // A sombra do nome, desenhada FORA da caixa do texto (um filtro não é cortado pelo
+  // `overflow` dela): a mesma de antes, 30 px de raio, que no drop-shadow é metade.
+  sombraDoNome: { filter: 'drop-shadow(0 2px 15px rgba(0,0,0,0.35))' } as any,
   heroiMeta: { ...TIPO.corpo, color: COR.textoMedio, marginTop: ESP.sm },
   accoes: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: ESP.sm, marginTop: ESP.xl },
   // As músicas à esquerda; a coluna parada à direita (por baixo delas numa janela estreita).
@@ -1282,7 +1338,9 @@ const artistStyles = StyleSheet.create({
   parecidoFoto: { width: 84, height: 84, borderRadius: 42, backgroundColor: COR.elevado },
   parecidoNome: { ...TIPO.legenda, color: COR.textoMedio, textAlign: 'center', alignSelf: 'stretch' },
   ultimo: {
-    flexDirection: 'row', alignItems: 'center', gap: ESP.lg, alignSelf: 'flex-start', minWidth: 320, maxWidth: 520,
+    // A largura da coluna (330) e não mais (22/11): com 320 a 520 px, um título comprido
+    // esticava o cartão para lá da coluna, que o cortava (sem o fim nem a borda).
+    flexDirection: 'row', alignItems: 'center', gap: ESP.lg, alignSelf: 'stretch', minWidth: 0, maxWidth: '100%',
     padding: ESP.md, paddingRight: ESP.lg, marginBottom: ESP.xl, borderRadius: RAIO.superficie,
     borderWidth: 1, borderColor: COR.linhaSuave, backgroundColor: 'rgba(255,255,255,0.03)',
   },

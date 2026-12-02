@@ -49,7 +49,8 @@ caso('já não está na faixa do título, e a faixa do título ocupa o espaço t
   assert.match(ESTILOS, /playerTrackLink: \{ maxWidth: '100%',/);
 });
 caso('é o primeiro dos ícones da direita: depois do "With X ×" e antes do olho', () => {
-  const direita = barra.slice(barra.indexOf('<View style={styles.playerRight}>'));
+  // Desde 23/11 leva a marca da escada ao aparecer (`barra-e`).
+  const direita = barra.slice(barra.indexOf('<View style={styles.playerRight}'));
   const seguir = direita.indexOf('<SeguirNaBarra />');
   const coracao = direita.indexOf('label={coracao.mostrada ?');
   const olho = direita.indexOf('<IndicadorDeVisibilidade');
@@ -80,8 +81,9 @@ caso('o repeat gira, e o "1" vai dentro do laço (já não é um selo no canto)'
   assert.match(ICONES, /voltas\.current \+= 1/);
   assert.match(ICONES, /rotate\(\$\{voltas\.current \* 360\}deg\)/);
 });
-caso('o play/pause é o giro, e a espera continua a ser a ampulheta', () => {
-  assert.match(barra, /\{p\.buffering \? <Ionicons name="hourglass-outline" size=\{19\} color="#111117" \/> : <IconePlayPause tocando=\{p\.isPlaying\} \/>\}/);
+caso('o play/pause mantém o giro e o símbolo durante o carregamento', () => {
+  assert.match(barra, /<IconePlayPause tocando=\{p\.isPlaying\} \/>/);
+  assert.doesNotMatch(barra, /hourglass/);
   assert.match(ICONES, /cor = '#111117'/, 'o símbolo é escuro sobre o metal claro, como o botão sempre foi');
   assert.match(CASCA, /\[data-dt~="ie-play"\]\[data-s="playing"\] \[data-dt~="ie-i1"\]\{ opacity: 0; transform: rotate\(-90deg\) scale\(\.35\); \}/);
   assert.match(CASCA, /\[data-dt~="ie-play"\]\[data-s="paused"\] \[data-dt~="ie-i2"\]\{ opacity: 0; transform: rotate\(90deg\) scale\(\.35\); \}/);

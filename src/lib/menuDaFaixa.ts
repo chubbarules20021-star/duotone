@@ -16,8 +16,8 @@
  *
  *  - **O que não se aplica não aparece.** No leitor não há "Play now" (já está
  *    a tocar); numa linha da fila não há "Play next" nem "Add to queue" (já lá
- *    está); no PC não há download (o leitor do PC é o player oficial do YouTube
- *    e não guarda áudio -- ver as Definições no CLAUDE.md). As de contexto --
+ *    está); no PC só há download com a casca em Tauri, que guarda o áudio
+ *    (25/11; no Electron o leitor era o player oficial). As de contexto --
  *    tirar da playlist, tirar da fila -- só onde há playlist ou fila.
  *  - **O que não se pode fazer AGORA fica à vista, a dizer porquê.** Sem rede,
  *    dentro de um Jam, numa playlist que não é tua. Uma ação que desaparece
@@ -34,15 +34,20 @@ export type IdDaAcao =
   | 'tocar-agora'
   | 'tocar-a-seguir'
   | 'por-na-fila'
+  | 'radio'
   | 'guardar'
   | 'por-em-playlist'
   | 'ver-artista'
+  | 'ver-canal'
+  | 'sobre'
+  | 'inicio-e-fim'
   | 'partilhar'
   | 'descarregar'
   | 'nao-interessa'
   | 'recomendacoes'
   | 'tirar-da-playlist'
-  | 'tirar-da-fila';
+  | 'tirar-da-fila'
+  | 'tirar-do-perfil';
 
 /** A ordem de todos os menus. As de contexto e destrutivas ficam no fim. */
 export const ORDEM: readonly IdDaAcao[] = [
@@ -50,15 +55,20 @@ export const ORDEM: readonly IdDaAcao[] = [
   'tocar-agora',
   'tocar-a-seguir',
   'por-na-fila',
+  'radio',
   'guardar',
   'por-em-playlist',
   'ver-artista',
+  'ver-canal',
+  'sobre',
+  'inicio-e-fim',
   'partilhar',
   'descarregar',
   'nao-interessa',
   'recomendacoes',
   'tirar-da-playlist',
   'tirar-da-fila',
+  'tirar-do-perfil',
 ];
 
 /** Nomes do Ionicons, escritos aqui para nenhum menu escolher o seu. */
@@ -67,10 +77,14 @@ export type IconeDoMenu =
   | 'play-circle-outline'
   | 'play-forward-outline'
   | 'list-outline'
+  | 'radio-outline'
   | 'heart'
   | 'heart-outline'
   | 'albums-outline'
   | 'mic-outline'
+  | 'tv-outline'
+  | 'information-circle-outline'
+  | 'cut-outline'
   | 'share-social-outline'
   | 'arrow-down-circle-outline'
   | 'checkmark-circle'
@@ -88,6 +102,7 @@ export const MOTIVOS = {
   soODono: 'Only the owner can remove songs',
   filaDoJam: 'The Jam queue is shared · change it in the Jam',
   filaMudou: 'The queue changed',
+  radioNaJam: 'The Jam has its own Radio · change it in the Jam',
 } as const;
 
 /**
@@ -116,15 +131,27 @@ export interface ContextoDoMenu {
   download: DownloadNoMenu;
   /** Um nome de artista a sério, e não o "Unknown artist" do `displayArtist`. */
   temArtista: boolean;
+  /**
+   * O canal que pôs a música, quando não é o artista dela (1/12, o B2;
+   * `canalParaMostrar`): ganha o "Go to channel".
+   */
+  canal?: string | null;
   /** Presente quando o menu abriu dentro de uma playlist. */
   playlist?: { podeEditar: boolean } | null;
   /** Presente quando o menu abriu numa linha da fila (que não a que toca). */
   fila?: { emJam: boolean; mudou: boolean } | null;
+  /** Dentro de uma Jam: o Radio é o da sala (o "Start Radio" diz porquê). */
+  emJam?: boolean;
   /**
    * A música foi a app que a sugeriu (Radio, Smart Shuffle, uma prateleira de
    * descoberta): ganha o "Not interested" (7/10), também no leitor.
    */
   sugestao?: boolean;
+  /**
+   * A música do momento do TEU perfil (24/11): ganha o "Remove from profile". Era a
+   * única ação da folha antiga "Track actions", que o perfil ainda abria no iPhone.
+   */
+  momentoDoPerfil?: boolean;
 }
 
 export interface AcaoDoMenu {
@@ -152,12 +179,24 @@ function aplicaSe(id: IdDaAcao, c: ContextoDoMenu): boolean {
     case 'tocar-agora': return c.onde === 'lista' || c.onde === 'fila';
     case 'tocar-a-seguir':
     case 'por-na-fila': return c.onde === 'lista';
+    // O "Start Radio" (15/11): o Radio desta música. Não no menu curto do
+    // leitor (12/9): lá o Radio está na pastilha da fila.
+    case 'radio':
     case 'ver-artista':
     case 'recomendacoes': return c.onde !== 'leitor';
+    case 'ver-canal': return c.onde !== 'leitor' && !!c.canal;
     case 'nao-interessa': return !!c.sugestao;
-    case 'descarregar': return c.plataforma === 'ios' && c.podeDescarregar && c.onde !== 'leitor';
+    // No PC também (25/11), com a casca em Tauri: é ela que diz `podeDescarregar`.
+    case 'descarregar': return c.podeDescarregar && c.onde !== 'leitor';
     case 'tirar-da-playlist': return c.onde === 'lista' && !!c.playlist;
     case 'tirar-da-fila': return c.onde === 'fila' && !!c.fila;
+    case 'tirar-do-perfil': return c.onde === 'lista' && !!c.momentoDoPerfil;
+    // O About do iPhone (26/11): pelas reticências, no leitor e nas listas. O PC tem a aba dele.
+    case 'sobre': return c.plataforma === 'ios' && (c.onde === 'leitor' || c.onde === 'lista');
+    // O início e o fim de uma música (1/12, lib/corteDaFaixa.ts): é coisa de
+    // quem a ouve, por isso também no menu curto do leitor. Não numa linha da
+    // fila, que é sobre a ordem e não sobre a música.
+    case 'inicio-e-fim': return c.onde !== 'fila';
     default: return true;
   }
 }
@@ -165,7 +204,7 @@ function aplicaSe(id: IdDaAcao, c: ContextoDoMenu): boolean {
 function descrever(id: IdDaAcao, c: ContextoDoMenu): AcaoDoMenu {
   const semRede = c.semRede ? MOTIVOS.semRede : null;
   const tocar = c.semRede && !c.tocaSemRede
-    ? (c.plataforma === 'ios' ? MOTIVOS.naoDescarregada : MOTIVOS.semRede)
+    ? (c.plataforma === 'ios' || c.podeDescarregar ? MOTIVOS.naoDescarregada : MOTIVOS.semRede)
     : null;
   const acao = (rotulo: string, icone: IconeDoMenu, indisponivel: string | null, destrutiva = false): AcaoDoMenu =>
     ({ id, rotulo, icone, destrutiva, indisponivel });
@@ -175,12 +214,17 @@ function descrever(id: IdDaAcao, c: ContextoDoMenu): AcaoDoMenu {
     case 'tocar-agora': return acao('Play now', 'play-circle-outline', tocar);
     case 'tocar-a-seguir': return acao('Play next', 'play-forward-outline', tocar);
     case 'por-na-fila': return acao('Add to queue', 'list-outline', tocar);
+    case 'radio': return acao('Start Radio', 'radio-outline', semRede ?? (c.emJam ? MOTIVOS.radioNaJam : null));
     case 'guardar': return c.guardada
       ? acao('Remove from Liked Songs', 'heart', semRede)
       : acao('Add to Liked Songs', 'heart-outline', semRede ?? (c.guardada === null ? MOTIVOS.aVerificar : null));
     // No PC abre um painel ao lado (24/10), com a seta: as reticências querem dizer "abre uma folha".
     case 'por-em-playlist': return acao(c.plataforma === 'pc' ? 'Add to playlist' : 'Add to playlist…', 'albums-outline', semRede);
     case 'ver-artista': return acao('View artist', 'mic-outline', c.temArtista ? null : MOTIVOS.semArtista);
+    case 'ver-canal': return acao('Go to channel', 'tv-outline', semRede);
+    case 'sobre': return acao('About this song', 'information-circle-outline', null);
+    // Sem rede também: fica neste aparelho e segue para a conta quando a rede voltar.
+    case 'inicio-e-fim': return acao('Start and end…', 'cut-outline', null);
     case 'partilhar': return acao('Share with friends or groups…', 'share-social-outline', semRede);
     // Tirar um download não precisa de rede; fazê-lo sim -- a não ser que o
     // ficheiro já esteja em disco (tocou antes): aí "Download" só o guarda.
@@ -194,6 +238,7 @@ function descrever(id: IdDaAcao, c: ContextoDoMenu): AcaoDoMenu {
       c.playlist && !c.playlist.podeEditar ? MOTIVOS.soODono : semRede, true);
     case 'tirar-da-fila': return acao('Remove from queue', 'trash-outline',
       c.fila?.emJam ? MOTIVOS.filaDoJam : c.fila?.mudou ? MOTIVOS.filaMudou : null, true);
+    case 'tirar-do-perfil': return acao('Remove from profile', 'close-circle-outline', semRede, true);
   }
 }
 
@@ -210,11 +255,11 @@ export function menuDaFaixa(c: ContextoDoMenu): AcaoDoMenu[] {
  * uma ação pela posição.
  */
 export const GRUPO: Readonly<Record<IdDaAcao, number>> = {
-  'abrir-leitor': 0, 'tocar-agora': 0, 'tocar-a-seguir': 0, 'por-na-fila': 0,
+  'abrir-leitor': 0, 'tocar-agora': 0, 'tocar-a-seguir': 0, 'por-na-fila': 0, 'radio': 0,
   'guardar': 1, 'por-em-playlist': 1,
-  'ver-artista': 2, 'partilhar': 2, 'descarregar': 2,
+  'ver-artista': 2, 'ver-canal': 2, 'sobre': 2, 'inicio-e-fim': 2, 'partilhar': 2, 'descarregar': 2,
   'nao-interessa': 3, 'recomendacoes': 3,
-  'tirar-da-playlist': 4, 'tirar-da-fila': 4,
+  'tirar-da-playlist': 4, 'tirar-da-fila': 4, 'tirar-do-perfil': 4,
 };
 
 /** Os quadrados do menu compacto, pela ordem, com o nome curto que lá cabe. */

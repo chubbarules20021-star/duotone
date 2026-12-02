@@ -122,14 +122,15 @@ await repor(false);
     ['src/screens/SongsScreen.tsx', /tocarMusica\(item, sortedTracks/],
     // `filaTocavel`: as visíveis, e sem rede só as que estão no iPhone (16/10).
     ['src/screens/PlaylistDetailScreen.tsx', /tocarMusica\(item, filaTocavel/],
-    ['src/screens/SearchScreen.tsx', /tocarMusica\(track, data, true, contextoDe\(track\)\)/],
+    // Com a prateleira como origem (24/11): o topo do leitor dizia só o símbolo.
+    ['src/screens/SearchScreen.tsx', /tocarMusica\(track, data, true, contextoDe\(track\), origem\)/],
     // O artista (a grelha e a folha com todas) e o álbum (23/10).
     ['src/screens/LibraryGroupScreen.tsx', /tocarMusica\(t, musicas, true, undefined, origemDaPagina\)[\s\S]*tocarMusica\(item, tracksDaAba, true/],
     ['src/screens/PrateleiraScreen.tsx', /tocarMusica\(item, faixas/],
     ['src/components/TrackActionsSheet.tsx', /case 'tocar-agora': void player\.tocarMusica\(/],
     ['src/desktop/paginas/BibliotecaPages.web.tsx', /props\.tocarMusica\(t, filteredTracks/],
     ['src/desktop/paginas/PlaylistPages.web.tsx', /props\.tocarMusica\(t, filteredTracks/],
-    ['src/navigation/RootNavigator.web.tsx', /const common = \{ play, tocarMusica, notify, more \}/],
+    ['src/navigation/RootNavigator.web.tsx', /const common = \{ play, tocarMusica, notify, more, share: openShareDialog \}/],
   ];
   for (const [f, re] of usam) assert.match(ler(f), re, `${f}: tocar numa música passa pelo tocarMusica`);
   assert.match(ler('src/screens/LibraryGroupScreen.tsx'), /label="Play all" small onPress=\{\(\) => playTrack\(tracks\[0\], tracks/,

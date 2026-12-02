@@ -110,8 +110,10 @@ caso('o resto vai em grupos, com o traço só onde o grupo muda', () => {
   const c = contexto({ sugestao: true });
   const m = menuCompacto(menuDaFaixa(c), c);
   assert.deepEqual(m.linhas.map((a) => [a.id, a.inicioDeGrupo]), [
-    ['tocar-agora', false],
-    ['ver-artista', true], ['partilhar', false], ['descarregar', false],
+    ['tocar-agora', false], ['radio', false],
+    // O About (26/11) vai com o que é sobre a música, a seguir ao artista; e
+    // o início e o fim dela (1/12) a seguir ao About.
+    ['ver-artista', true], ['sobre', false], ['inicio-e-fim', false], ['partilhar', false], ['descarregar', false],
     ['nao-interessa', true], ['recomendacoes', false],
     ['tirar-da-playlist', true],
   ]);
@@ -187,10 +189,15 @@ caso('W5: a falha diz-se no lugar do artista, e não numa linha de 10 px ao lado
 });
 caso('I5: a pesquisa da Home do iPhone tem "Cancel"', () => {
   const s = ler('src/screens/SearchScreen.tsx');
-  assert.match(s, /\{isFocused \|\| query\.length > 0 \? \([\s\S]{0,300}Keyboard\.dismiss\(\); setQuery\(''\); setIsFocused\(false\);[\s\S]{0,120}>Cancel</);
+  assert.match(s, /\{isFocused \|\| query\.length > 0 \? \([\s\S]{0,500}Keyboard\.dismiss\(\); setQuery\(''\); setIsFocused\(false\);[\s\S]{0,120}>Cancel</);
+  // E entra pela direita com a mola (25/11, item 16 do plano de melhorias).
+  assert.match(s, /\{isFocused \|\| query\.length > 0 \? \([\s\S]{0,200}<EntradaPelaDireita>/);
+  // E as pesquisas recentes chegam uma a uma, cada uma com o seu lugar.
+  assert.match(s, /<EntradaEmCascata key=\{q\} indice=\{i \+ 1\}>/);
+  assert.match(ler('src/components/EntradaEmCascata.tsx'), /useNativeDriver: true/);
 });
 caso('o EQ do PC não escurece o leitor por trás', () => {
-  assert.match(ler('src/desktop/paginas/NowPlayingPage.web.tsx'), /<Dialog open=\{eqAberto\} title="Equaliser"[\s\S]{0,120}width=\{560\} semVeu>/);
+  assert.match(ler('src/desktop/paginas/NowPlayingPage.web.tsx'), /<Dialog open=\{eqAberto\} title="Equaliser"[\s\S]{0,120}width=\{580\} semVeu /);
   assert.match(ler('src/desktop/ui.web.tsx'), /semVeu && \{ backgroundColor: 'transparent' \}/);
 });
 

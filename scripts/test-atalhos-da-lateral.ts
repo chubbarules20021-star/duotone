@@ -83,6 +83,18 @@ caso('a lateral tem a altura da janela, e a lista "Pinned" fica com o resto e ro
   assert.match(atalhos, /<ScrollView style=\{\{ flex: 1 \}\}/);
 });
 
+caso('um álbum fixa-se, guarda-se e lê-se de volta (1/12)', () => {
+  const album: Atalho = { tipo: 'album', id: 'OLAK5uy_abc', nome: 'Farewell Concert', capa: 'https://c/x.jpg', artista: 'The Folk Crusaders' };
+  assert.equal(chaveDoAtalho(album), 'album:OLAK5uy_abc');
+  assert.deepEqual(lerAtalhos([album]), [album]);
+  assert.deepEqual(lerAtalhos([{ tipo: 'album', id: 'OLAK5uy_abc' }]), [], 'sem nome não é atalho');
+  assert.ok(estaFixado(fixar([], album).lista, 'album:OLAK5uy_abc'));
+  const lateral = readFileSync('src/desktop/AtalhosNaLateral.web.tsx', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(lateral, /case 'album': navigate\(\{ name: 'album', id: a\.id, titulo: a\.nome/, 'abre a página do álbum');
+  assert.match(lateral, /\['album', 'Albums'\]/, 'a janela do "+" tem os álbuns');
+  assert.match(lateral, /albuns\.filter\(\(a\) => casa\(a\.titulo, a\.artista\)\)/, 'os guardados');
+});
+
 if (falhas) {
   console.error(`\n  ${falhas} caso(s) falharam.\n`);
   process.exit(1);

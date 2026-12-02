@@ -103,7 +103,10 @@ async function main() {
           resposta.abortSignal = () => resposta;
           return resposta;
         } } },
-      '../state/player': { usePlayer: player },
+      '../state/player': { usePlayer: player, ganhosEmVigor: () => Array(10).fill(0) },
+      './escutaAoVivo': { emitirEscutaAoVivo: () => ({ mudou() {}, parar: async () => {} }) },
+      './presencaAoVivo': { declararPresencaAoVivo: () => ({ declarar() {}, aoVivo: () => false, parar: async () => {} }), estadoParaDeclarar: (o) => o },
+      '../state/seguirAmigo': { ritmoDeQuemSigo: () => null, useSeguirAmigo: store({ ritmo: null }) },
       '../state/privacidade': { garantirPrivacidade: async () => {}, usePrivacidade: store({ privada: false }) },
       '../state/ouvirJuntos': { useOuvirJuntos: store({ sessao: null }) },
       './seguirAmigo': { proximasParaAPresenca: x => x, posicaoProjetada: x => x.positionMs },
@@ -156,7 +159,7 @@ async function main() {
       '../lib/recuoDoEncaixe': a.carregar('src/lib/recuoDoEncaixe.ts'),
       '../lib/youtubeCache': { cachedAudioFile: () => emDisco ? { exists: true } : null,
         estadoDoDownload: () => null, ouvirDownloads: fn => { downloads.add(fn); return () => downloads.delete(fn); } },
-      '../state/player': { usePlayer: player }, './useReducedMotion': { useReducedMotion: () => false },
+      '../state/player': { usePlayer: player }, '../state/fluidez': { pedirFluidez() {} }, './useReducedMotion': { useReducedMotion: () => false },
     });
     useMontagemDaCapa('song', true); const limpar = efeitos[0]();
     assert.equal(a.intervalos.size, 1); assert.ok(animacoes > 0);
@@ -176,16 +179,19 @@ async function main() {
     const channel = { on(_, filtro, fn) { handlers.set(filtro.table, fn); return this; }, subscribe() { return this; } };
     const social = a.carregar('src/state/social.ts', {
       zustand: require('zustand'), 'react-native': a.rn,
+      // O "o que mudou?" (11/11) responde sempre "mudou": o comportamento de antes.
+      '../lib/oQueMudou': { verificarMudancas: async () => ({ mudou: true, confirmar() {} }) },
       '../api/social': { getFriendships: async () => [], getGrupos: async () => [],
         getInboxItems: async () => { inboxCalls++; return []; }, lerConversasVistas: async () => ({}), marcarConversaVista: async () => {} },
       '../lib/prefs': { getChatsVistos: async () => ({}), marcarChatVisto: async () => ({}) },
       '../lib/supabase': { supabase: { rpc: async () => ({ data: null }), channel: () => channel, removeChannel: async () => {} } },
-      '../lib/socialPresence': { estadoDaPresenca: () => ({}) }, '../lib/social': a.carregar('src/lib/social.ts'),
+      '../lib/socialPresence': { estadoDaPresenca: () => ({}) }, '../lib/presencaAoVivo': { ouvirPresencasAoVivo: () => ({ atualizar() {}, pausar() {}, retomar() {}, parar() {} }), presencaDoEstado: () => null }, '../lib/social': a.carregar('src/lib/social.ts'),
       '../lib/profileMedia': { clearProfileMediaCache() {} }, '../api/profiles': { getSocialConversations: async () => [] },
       '../lib/appVisibility': a.visibilidade, '../lib/inAppNotifications': a.carregar('src/lib/inAppNotifications.ts'),
       '../lib/recuperacaoDaInbox': a.carregar('src/lib/recuperacaoDaInbox.ts'),
       '../lib/socialActivity': a.carregar('src/lib/socialActivity.ts'),
       '../api/conversationPreviews': { getConversationPreviews: async () => ({ activity: {}, previews: {}, complete: true }) },
+      './connectivity': { useConnectivity: { getState: () => ({ offline: false }) } },
     });
     const parar = social.iniciarSocial('me'); await flush(); assert.equal(inboxCalls, 1);
     handlers.get('shared_items')({ eventType: 'INSERT' }); await flush();
@@ -223,7 +229,7 @@ async function main() {
       const handoff = a.carregar('src/lib/sessionSync.ts', {
         react, 'react-native': a.rn, './appVisibility': a.visibilidade, './handoff': sessao,
         '../state/player': { usePlayer }, './deviceIdentity': { getDeviceId: async () => 'phone' },
-        '../state/outroAparelho': { useOutroAparelho: Object.assign((fn) => fn({ vistos: [] }), { setState() {}, getState: () => ({ vistos: [] }) }), verOAviso() {} },
+        '../state/outroAparelho': { useOutroAparelho: Object.assign((fn) => fn({ vistos: [] }), { setState() {}, getState: () => ({ vistos: [] }) }), verOAviso() {}, useMostrarOutroAparelho: (fn) => fn({ mostrar: true }), lerMostrarOutroAparelho() {} },
         '../api/playerSessions': { fetchOtherSessionsLeves: async () => { leituras++; return []; }, temAvisosLeves: () => true, haOutrosAparelhos: () => null },
         './supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'me' } } } }) },
           channel: () => ({ on() { return this; }, subscribe(fn) { estadoDoCanal = estado => fn(estado ? 'SUBSCRIBED' : 'CLOSED'); fn('SUBSCRIBED'); return this; } }),
@@ -256,7 +262,7 @@ async function main() {
     const handoff = a.carregar('src/lib/sessionSync.ts', {
       react, 'react-native': a.rn, './appVisibility': a.visibilidade, './handoff': a.carregar('src/lib/handoff.ts'),
       '../state/player': { usePlayer }, './deviceIdentity': { getDeviceId: async () => 'pc' },
-      '../state/outroAparelho': { useOutroAparelho: Object.assign((fn) => fn({ vistos: [] }), { setState() {}, getState: () => ({ vistos: [] }) }), verOAviso() {} },
+      '../state/outroAparelho': { useOutroAparelho: Object.assign((fn) => fn({ vistos: [] }), { setState() {}, getState: () => ({ vistos: [] }) }), verOAviso() {}, useMostrarOutroAparelho: (fn) => fn({ mostrar: true }), lerMostrarOutroAparelho() {} },
       '../api/playerSessions': { fetchOtherSessionsLeves: async () => { leituras++; return []; }, temAvisosLeves: () => true, haOutrosAparelhos: () => null },
       './supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'me' } } } }) },
         channel: () => ({ on(_, __, fn) { aviso = fn; return this; }, subscribe(fn) { estadoDoCanal = estado => fn(estado ? 'SUBSCRIBED' : 'CLOSED'); fn('SUBSCRIBED'); return this; } }),

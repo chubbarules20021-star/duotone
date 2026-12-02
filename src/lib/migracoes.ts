@@ -24,6 +24,23 @@ export type Migracao = {
 };
 
 export const MIGRACOES: readonly Migracao[] = [
+  { ficheiro: 'inicio-e-fim.sql', marca: 'col:user_track_adjustments.start_ms', efeito: 'The start and end you set on a song reach your other devices' },
+  { ficheiro: 'selos-do-perfil.sql', marca: 'tab:selos_do_perfil', efeito: 'The OG tag on the profiles the developer chose' },
+  { ficheiro: 'capas-das-playlists.sql', marca: 'col:playlists.capa', efeito: 'Choose your own playlist cover' },
+  { ficheiro: 'pastas-de-playlists.sql', marca: 'col:playlists.pasta', efeito: 'Playlist folders' },
+  { ficheiro: 'partilhar-albuns.sql', marca: 'fn:shared_album_valid', efeito: 'Share albums with friends' },
+  { ficheiro: 'partilhar-presets.sql', marca: 'fn:shared_preset_valid', efeito: 'Share Customise presets with friends in the chat' },
+  { ficheiro: 'albuns-guardados.sql', marca: 'tab:saved_albums', efeito: 'Save albums to your library as albums, not playlists' },
+  { ficheiro: 'relatar-problema.sql', marca: 'fn:relatar_problema', efeito: 'Report a problem in Settings reaches the developer' },
+  { ficheiro: 'limpar-filas-e-cache.sql', marca: 'fn:limpar_filas_e_cache', efeito: 'Finished Jam queues and expired cached answers are cleaned every night' },
+  { ficheiro: 'registar-escutas.sql', marca: 'fn:registar_escutas', efeito: 'Listens, started songs and play counts reach the server in one request instead of four' },
+  { ficheiro: 'presenca-ao-vivo.sql', marca: 'pol:realtime.messages:presenca: ver', efeito: "Friends' online status and music arrive live, without writing to the database each time" },
+  { ficheiro: 'versao-minima.sql', marca: 'fn:recusar_versoes_antigas', efeito: 'Old app versions (5.8.6 and earlier) are refused, so everyone updates' },
+  { ficheiro: 'o-que-mudou.sql', marca: 'fn:o_que_mudou', efeito: 'Returning to the app asks once what changed, instead of re-reading everything' },
+  { ficheiro: 'perfil-limitado.sql', marca: 'fn:definir_estatisticas_publicas', efeito: "Limited stats on the profile of someone who isn't a friend" },
+  { ficheiro: 'caber-no-plano-gratis.sql', marca: 'fn:limpar_o_que_envelheceu', efeito: 'Keeps the database inside the free plan (old events and cache cleaned)' },
+  { ficheiro: '20261103040216_eq_do_jam.sql', marca: 'fn:partilhar_eq_do_jam', efeito: 'Host can share live EQ with the Jam or keep personal EQ' },
+  { ficheiro: '20261102222643_escuta_ao_vivo.sql', marca: 'pol:realtime.messages:escuta: receber som', efeito: "Listen along follows live EQ and speed" },
   { ficheiro: 'social-conversation-summaries.sql', marca: 'fn:conversation_summaries', efeito: 'Compact latest messages in Social Chats' },
   { ficheiro: 'sincronizacao-economica.sql', marca: 'fn:get_play_count_changes', efeito: 'Incremental playlist and listening-history sync' },
   { ficheiro: 'schema.sql', marca: 'tab:library_tracks', efeito: 'Base tables' },
@@ -91,15 +108,18 @@ export const MIGRACOES: readonly Migracao[] = [
   { ficheiro: 'fechar-jams-abandonadas.sql', marca: 'fn:fechar_jams_abandonadas', efeito: 'Abandoned Jams close on their own' },
   { ficheiro: 'radio-no-jam.sql', marca: 'col:listening_sessions.radio', efeito: 'Radio in a Jam' },
   { ficheiro: 'radio-tipo-no-jam.sql', marca: 'col:listening_sessions.radio_tipo', efeito: 'Radio type (song or Mix) in a Jam' },
+  { ficheiro: 'limpar-fila-do-jam.sql', marca: 'fn:limpar_fila_da_sessao', efeito: 'Clear the shared Jam queue with guest-control permissions' },
   { ficheiro: 'painel-de-saude.sql', marca: 'fn:painel_de_saude', efeito: 'App health panel' },
   { ficheiro: 'playlists-colaborativas.sql', marca: 'fn:pessoas_da_playlist', efeito: 'Collaborative playlists' },
   { ficheiro: 'playlists-ao-vivo.sql', marca: 'pub:playlist_mudancas', efeito: 'Collaborative playlists update live' },
 
+  { ficheiro: 'versoes-no-perfil.sql', marca: 'fn:versoes_da_app_de', efeito: "App versions on a profile (admin only)" },
   { ficheiro: 'estado-das-migracoes.sql', marca: 'fn:marcas_em_falta', efeito: 'This check' },
 ];
 
 /** Ficheiros de `supabase/` que não são migrações, e porquê. */
 export const FORA_DA_LISTA: Readonly<Record<string, string>> = {
+  'banir.sql': 'quem está banido; corre-se quando for preciso, com a lista de nomes',
   'diagnostico-social.sql': 'consultas de diagnóstico, não mudam nada',
   'exportar-funcoes.sql': 'consulta para exportar funções para o funcoes-existentes.sql',
   'limpar-aparelhos-fantasma.sql': 'limpeza de uma vez; não deixa marca',

@@ -14,12 +14,21 @@ const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'ut
 const artistas = lerArtistasDaPesquisa(ler('ytmusic-pesquisa-artistas.json'));
 assert.ok(artistas.length >= 5);
 assert.deepEqual(artistas[0], {
-  nome: 'Isak', canal: 'UCX24KmsuxFB4jacvMSd3G2Q', legenda: '1.6K subscribers', foto: artistas[0]!.foto,
+  nome: 'Isak', canal: 'UCX24KmsuxFB4jacvMSd3G2Q', legenda: '1.6K fans', foto: artistas[0]!.foto,
 });
 assert.ok(artistas[0]!.foto?.startsWith('https://'));
 assert.equal(artistas[1]!.nome, 'Isak Danielson');
 assert.equal(artistas[1]!.canal, 'UC75RhrKQDnf2gCFLlvIPQqQ', 'o homónimo é OUTRO canal');
 assert.ok(artistas.every((a) => /^UC[\w-]{22}$/.test(a.canal) && !/artist/i.test(a.legenda)));
+// Os canais de fãs saem (28/11, E10): menos de 10 mil, com todas as palavras de um artista com cem vezes mais.
+{
+  const { semCanaisDeFas, audienciaDaLegenda } = await import('../src/lib/pesquisaPorTipo.ts');
+  assert.equal(audienciaDaLegenda('247M monthly listeners'), 247e6);
+  assert.equal(audienciaDaLegenda('1.6K fans'), 1600);
+  const a = (nome: string, legenda: string) => ({ nome, canal: 'UC' + 'x'.repeat(22), legenda, foto: null });
+  const fora = semCanaisDeFas([a('The Weeknd', '247M monthly listeners'), a('The Weeknd', '19 fans'), a('The Retro Weeknd', '17 fans'), a('Belly', '521K monthly listeners'), a('Isak', '1.6K fans')]);
+  assert.deepEqual(fora.map((x) => `${x.nome} ${x.legenda}`), ['The Weeknd 247M monthly listeners', 'Belly 521K monthly listeners', 'Isak 1.6K fans']);
+}
 assert.equal(new Set(artistas.map((a) => a.canal)).size, artistas.length);
 
 // ---- álbuns: a playlist que se abre, o tipo, os artistas e o ano
@@ -33,6 +42,10 @@ assert.equal(jon.ano, '2026');
 assert.equal(legendaDoAlbumEncontrado(jon), 'Album · Isak, Zigarro & Armando Teles · 2026');
 assert.ok(albuns.some((a) => a.tipo === 'Single') && albuns.some((a) => a.tipo === 'EP'));
 assert.ok(albuns.every((a) => /^OLAK5uy_/.test(a.id)));
+// Os canais dos artistas (11/11): é o que separa o Isak do Isak Danielson na página do artista.
+assert.deepEqual(jon.canais, ['UCX24KmsuxFB4jacvMSd3G2Q', 'UCPza7vr8h5aaBTmv92bzQhA', 'UChwTeO3w8qCuQH0X7GPd2uQ']);
+assert.deepEqual(albuns.find((a) => a.artista === 'Isak Danielson')!.canais, ['UC75RhrKQDnf2gCFLlvIPQqQ']);
+assert.deepEqual(albuns.find((a) => a.artista === 'Isak Montrel')!.canais, [], 'um nome sem ligação não tem canal');
 
 // ---- playlists ("drake playlist", 29/9): as de pessoas e as editoriais
 const dePessoas = lerPlaylistsDaPesquisa(ler('ytmusic-pesquisa-playlists-comunidade.json'), false);
@@ -94,7 +107,7 @@ for (const f of ['src/desktop/paginas/BibliotecaPages.web.tsx', 'src/screens/Sea
   const s = src(f);
   assert.match(s, /lembrarCanalDoArtista\(a\.nome, a\.canal\)/, `${f}: tocar num artista lembra o canal dele`);
   assert.match(s, /usePesquisaPorTipo\(/, `${f}: os separadores Songs / Artists / Albums`);
-  assert.match(s, /\['playlists', 'Playlists'\]/, `${f}: o separador das playlists`);
+  assert.match(s, /\['playlists', 'Playlists'\]|\{ id: 'playlists', label: 'Playlists' \}/, `${f}: o separador das playlists (no iPhone, o SeletorDeTexto desde 28/11)`);
   assert.match(s, /separadorPedidoPelaPergunta\(query\)/, `${f}: "drake playlist" abre as Playlists`);
   assert.match(s, /useArtistaEmDestaque\(query, tipoAtivo === 'musicas' \|\| tipoAtivo === 'playlists'\)/, `${f}: o artista em destaque`);
   assert.match(s, /tocarMixDoArtista\(a\.nome, \{ canal: a\.canal \}\)/, `${f}: o Mix do artista em destaque`);

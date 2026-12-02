@@ -22,6 +22,7 @@ import type { RootStackParamList } from '../navigation/RootNavigator';
 import { colors, MINI_PLAYER_HEIGHT, spacing, type } from '../theme';
 import { hapticSelection } from '../lib/haptics';
 import { useArtistasFavoritos } from '../state/artistasFavoritos';
+import { entrarPeloQuadrado } from '../state/vooDoQuadrado';
 import { ArtistFavoritesSyncStatus } from '../components/ArtistFavoritesSyncStatus';
 import { useAuth } from '../state/auth';
 import { useTheme } from '../state/theme';
@@ -32,6 +33,7 @@ import { useFotoDoArtista } from '../hooks/useVizinhancaDoArtista';
 import { fotoNoTamanho } from '../lib/catalogo';
 import { useAlturaDosSeparadores } from '../state/doca';
 import { FRASES_DOS_ESTADOS } from '../lib/frasesDosEstados';
+import { SeletorDeTexto } from '../components/SeletorDeTexto';
 
 interface ArtistGroup { name: string; chave: string; artworkUrl: string | null; count: number }
 
@@ -46,8 +48,15 @@ function ImagemDoArtista({ nome, capa, lado, aoSaber }: { nome: string; capa: st
   const imagem = foto ?? capa;
   useEffect(() => { aoSaber(imagem); }, [imagem, aoSaber]);
   const uri = foto ? fotoNoTamanho(foto, 250) : capa ? capaParaLista(capa) : null;
-  return uri ? <Image source={{ uri }} contentFit="cover" transition={200}
-    style={{ width: lado, height: lado, borderRadius: lado / 2, backgroundColor: colors.surfaceHigh }} />
+  // O contorno (29/11, o João: "o Drake aparece cortado em cima"): a foto dele tem o
+  // cabelo encostado ao topo, quase preto, e no fundo escuro a borda do círculo
+  // desaparecia ali -- parecia cortado a direito. Um fio claro por cima faz o círculo
+  // ler-se sempre inteiro, seja qual for a foto.
+  return uri ? <View style={{ width: lado, height: lado }}>
+      <Image source={{ uri }} contentFit="cover" transition={200}
+        style={{ width: lado, height: lado, borderRadius: lado / 2, backgroundColor: colors.surfaceHigh }} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.contorno, { borderRadius: lado / 2 }]} />
+    </View>
     : <View style={[styles.fallback, { width: lado, height: lado, borderRadius: lado / 2 }]}><Ionicons name="person" size={30} color={colors.textTertiary} /></View>;
 }
 export function ArtistsScreen() {
@@ -140,13 +149,23 @@ export function ArtistsScreen() {
   const comNovidade = useNovosLancamentos((s) => s.comNovidade);
   // A imagem que cada cartão está a mostrar: a página do artista abre com ela.
   const imagens = useRef(new Map<string, string | null>()).current;
+  // O círculo de cada cartão: a página do artista abre a partir dele (24/11, entrar pelo quadrado).
+  const circulos = useRef(new Map<string, View | null>()).current;
   const renderArtist = (artist: ArtistGroup, shelf = false) => {
     const side = shelf ? 86 : Math.min(120, cardWidth);
     const novidade = comNovidade.has(artist.chave);
     return <Pressable accessibilityRole="button" accessibilityLabel={`${artist.name}, ${artist.count} songs${novidade ? ', new release' : ''}`}
-      onPress={() => navigation.navigate('LibraryGroup', { type: 'artist', name: artist.name, capa: imagens.get(artist.chave) ?? artist.artworkUrl })}
+      onPress={() => {
+        const capa = imagens.get(artist.chave) ?? artist.artworkUrl;
+        entrarPeloQuadrado(circulos.get(`${shelf ? 's' : 'g'}:${artist.chave}`) ?? null, {
+          forma: 'circulo', capas: [capa], destino: 'larga',
+          navegar: (voo) => navigation.navigate('LibraryGroup', { type: 'artist', name: artist.name, capa, ...(voo ? { voo } : {}) }),
+        });
+      }}
       style={({ pressed }) => [styles.card, { width: shelf ? 94 : cardWidth, opacity: pressed ? 0.6 : 1 }]}>
-      <ImagemDoArtista nome={artist.name} capa={artist.artworkUrl} lado={side} aoSaber={(imagem) => { imagens.set(artist.chave, imagem); }} />
+      <View ref={(v) => { circulos.set(`${shelf ? 's' : 'g'}:${artist.chave}`, v); }} collapsable={false}>
+        <ImagemDoArtista nome={artist.name} capa={artist.artworkUrl} lado={side} aoSaber={(imagem) => { imagens.set(artist.chave, imagem); }} />
+      </View>
       {novidade && <View pointerEvents="none" style={[styles.pontoNovo, { backgroundColor: corDoTema, left: ((shelf ? 94 : cardWidth) - side) / 2 + side * 0.08 }]} />}
       {/* Na prateleira de cima não: são círculos de 86 e já dizem quem se
           ouve mais. A estrela vive na grelha, que é a lista toda. */}
@@ -188,11 +207,10 @@ export function ArtistsScreen() {
               contentContainerStyle={{ gap: 14 }} renderItem={({ item }) => renderArtist(item, true)} />
           </View>}
           <View style={styles.orderRow}><Text style={[type.body, { flex: 1, fontWeight: '600' }]}>Your artists</Text>
-            {(['az', 'played_most'] as const).map(value => <Pressable key={value} accessibilityRole="button"
-              accessibilityState={{ selected: order === value }} style={[styles.orderButton, order === value && styles.selected]}
-              onPress={() => { choseOrder.current = true; setOrder(value); void setOrdemDosArtistas(value).catch(() => {}); }}>
-              <Text style={[type.caption, order === value && { color: colors.text }]}>{value === 'az' ? 'A–Z' : 'Most played'}</Text>
-            </Pressable>)}
+            {/* A ordem: texto com a linha de luz (28/11, E6 da análise do iPhone). */}
+            <SeletorDeTexto tamanho="pequeno" rotulo="Sort"
+              opcoes={[{ id: 'az', label: 'A–Z', acessivel: 'A to Z' }, { id: 'played_most', label: 'Most played' }] as const}
+              valor={order} aoEscolher={(value) => { choseOrder.current = true; setOrder(value); void setOrdemDosArtistas(value).catch(() => {}); }} />
           </View>
         </>}
         ListEmptyComponent={<EmptyState icon="search-outline" title={FRASES_DOS_ESTADOS.semCorrespondencias.titulo} subtitle={FRASES_DOS_ESTADOS.semCorrespondencias.corpo(searchQuery, 'artists')} />}
@@ -201,6 +219,8 @@ export function ArtistsScreen() {
 }
 const styles = StyleSheet.create({
   card: { alignItems: 'center', gap: 5, marginBottom: 20 },
+  /** O fio à volta da foto de um artista: a borda do círculo vê-se mesmo numa foto escura no topo. */
+  contorno: { borderWidth: 1, borderColor: colors.borderStrong },
   /** A estrela encostada à direita do círculo do artista; o `left` é
    * calculado na linha, porque o lado do cartão muda com a largura do ecrã. */
   pontoNovo: {
@@ -215,7 +235,5 @@ const styles = StyleSheet.create({
   search: { paddingHorizontal: spacing.xl, marginBottom: spacing.md },
   searchButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   shelf: { gap: 18, marginTop: 4 },
-  orderRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 24 },
-  orderButton: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 22 },
-  selected: { backgroundColor: colors.surfaceHigh },
+  orderRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 24, minHeight: 44 },
 });

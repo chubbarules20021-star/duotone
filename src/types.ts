@@ -32,6 +32,14 @@ export interface Playlist {
   souColaborador?: boolean;
   /** Tem colaboradores (minha ou não). */
   colaborativa?: boolean;
+  /** A pasta onde está (16/11, lib/pastasDePlaylists.ts): o nome, ou nada. Só nas minhas. */
+  pasta?: string | null;
+  /**
+   * A capa escolhida (26/11, lib/capasDasPlaylists.ts): o caminho no Storage.
+   * Com ela à vista, `artworks` é só ela e as das músicas ficam em `capasDasFaixas`.
+   */
+  capa?: string | null;
+  capasDasFaixas?: string[];
 }
 
 export interface PlaylistTrack extends Track {
@@ -50,4 +58,6 @@ export interface YtPlaylistItem {
   title: string;
   channel: string;
   thumbnail: string | null;
+  /** A duração que o YouTube Music dá (1/12: era deitada fora, e um álbum mostrava "—"). */
+  durationSeconds?: number | null;
 }

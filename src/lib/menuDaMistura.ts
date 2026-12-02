@@ -10,7 +10,7 @@
  * como playlist tua (a de hoje: amanhã é outra). As Liked Songs só tocam e
  * baralham -- pôr a biblioteca inteira na fila não é um gesto.
  *
- * No PC tocar precisa sempre da rede. Puro: `scripts/test-menu-da-mistura.ts`.
+ * No PC tocar precisa sempre da rede. Puro: `scripts/test-menu-do-artista.ts`.
  */
 import { MOTIVOS } from './menuDaFaixa';
 

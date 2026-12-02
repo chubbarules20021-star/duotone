@@ -23,6 +23,10 @@ export type SessaoDeEscuta = {
   aTocar: boolean;
   pausadaEmMs: number;
   convidadosControlam: boolean;
+  /** Só a escolha do dono é guardada; os ganhos chegam no canal privado. */
+  eqPartilhado?: boolean | null;
+  eqDispositivo?: string | null;
+  eqEmissao?: string | null;
   /**
    * De quem e a vez de ESCOLHER. `null` quando o aux nao esta a rodar.
    *
@@ -42,6 +46,9 @@ export type SessaoDeEscuta = {
    * música ou o Mix da sala. `null` sem a migração, e aí não há menu.
    */
   radioTipo?: TipoDoRadioDaSala | null;
+  /** Com limpar-fila-do-jam.sql: invalida lotes anteriores ao Clear. */
+  filaVersao?: number;
+  filaAutomaticaPausada?: boolean;
   acabouEm: number | null;
 };
 
@@ -67,10 +74,16 @@ export function sessaoDaLinha(r: any): SessaoDeEscuta {
     aTocar: !!r.is_playing,
     pausadaEmMs: Number(r.paused_position_ms) || 0,
     convidadosControlam: !!r.guests_can_control,
+    eqPartilhado: typeof r.eq_partilhado === 'boolean' ? r.eq_partilhado : null,
+    eqDispositivo: typeof r.eq_dispositivo === 'string' ? r.eq_dispositivo : null,
+    eqEmissao: typeof r.eq_emissao === 'string' ? r.eq_emissao : null,
     auxDe: typeof r.aux_de === 'string' ? r.aux_de : null,
     radio: typeof r.radio === 'boolean' ? r.radio : null,
     // O tipo (23/10, supabase/radio-tipo-no-jam.sql); sem a migração, `null`.
     radioTipo: r.radio_tipo === 'mix' || r.radio_tipo === 'musica' ? r.radio_tipo : null,
+    ...(r.queue_revision != null && Number.isSafeInteger(Number(r.queue_revision)) ? {
+      filaVersao: Number(r.queue_revision), filaAutomaticaPausada: r.queue_autofill_paused === true,
+    } : {}),
     acabouEm: instante(r.ended_at),
   };
 }
@@ -220,6 +233,16 @@ export async function permitirControlo(sessao: string, pode: boolean): Promise<v
     p_session: sessao, p_pode: pode,
   });
   if (error) throw error;
+}
+
+export async function partilharEqualizador(sessao: string, partilhar: boolean, dispositivo: string | null): Promise<SessaoDeEscuta> {
+  const { data, error } = await supabase.rpc('partilhar_eq_do_jam', {
+    p_session: sessao, p_partilhar: partilhar, p_dispositivo: dispositivo,
+  });
+  if (error) throw error;
+  const linha = Array.isArray(data) ? data[0] : data;
+  if (!linha || linha.id !== sessao) throw new Error('Invalid Jam EQ response');
+  return sessaoDaLinha(linha);
 }
 
 /**
@@ -395,14 +418,28 @@ export async function retratoDaSessao(sessao: string): Promise<Map<string, numbe
 }
 
 export async function juntarMuitasAFila(
-  sessao: string, tracks: readonly Track[]
+  sessao: string, tracks: readonly Track[], opcoes?: { versao: number; manual?: boolean },
 ): Promise<number> {
   if (!tracks.length) return 0;
-  const { data, error } = await supabase.rpc('juntar_muitas_a_fila', {
+  const chamada = opcoes
+    ? opcoes.manual ? 'juntar_lista_a_fila_da_sessao' : 'juntar_automaticas_a_fila'
+    : 'juntar_muitas_a_fila';
+  const { data, error } = await supabase.rpc(chamada, {
     p_session: sessao, p_tracks: tracks as unknown as Track[],
+    ...(opcoes ? { p_versao: opcoes.versao } : {}),
   });
   if (error) throw error;
   return typeof data === 'number' ? data : 0;
+}
+
+/** A autorização e o apagamento são uma única transação no servidor. */
+export async function limparFilaDaSessao(sessao: string): Promise<{ ids: string[]; versao: number }> {
+  const { data, error } = await supabase.rpc('limpar_fila_da_sessao', { p_session: sessao });
+  if (error) throw error;
+  if (!Array.isArray(data?.ids) || !data.ids.every((id: unknown) => typeof id === 'string') || !Number.isSafeInteger(Number(data.versao))) {
+    throw new Error("Couldn't confirm clearing the Jam queue.");
+  }
+  return { ids: data.ids, versao: Number(data.versao) };
 }
 
 export async function tirarDaFila(item: string): Promise<void> {

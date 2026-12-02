@@ -1,12 +1,15 @@
 import { useOfflineMode } from '../hooks/useOfflineMode';
 import { RecommendationPreferences } from './RecommendationPreferences';
-import { displayArtist, tituloDaFaixa } from '../lib/artistName';
+import { FolhaSobreAMusica } from './FolhaSobreAMusica';
+import { FolhaDoCorte } from './FolhaDoCorte';
+import { artistasDoNome, canalParaMostrar, displayArtist, listaDeUploads, tituloDaFaixa } from '../lib/artistName';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { useWindowDimensions } from 'react-native';
 import { hapticNotification } from '../lib/haptics';
 import type { Track } from '../types';
 import { contextoParaAnalytics, type DiscoveryContext } from '../lib/contextoDaDescoberta';
+import type { OrigemDaFila } from '../lib/origemDaFila';
 import { registar } from '../lib/eventos';
 import { menuCompacto, menuDaFaixa, type AcaoDoMenu, type IdDaAcao } from '../lib/menuDaFaixa';
 import { capaParaLista } from '../lib/capaDoEcraBloqueado';
@@ -14,6 +17,8 @@ import { alternarDownload, downloadNoMenuDe, podeDescarregar, tocaSemRede, useRe
 import { alternarGuardada, garantirGuardadas } from '../lib/guardarFaixa';
 import { savedKey, useSaved } from '../state/saved';
 import { usePlayer } from '../state/player';
+import { useOuvirJuntos } from '../state/ouvirJuntos';
+import { comecarRadioDaMusica } from '../state/radioDaFaixa';
 import { irParaNoIphone } from '../navigation/RootNavigator';
 import { MenuFlutuante, type Ancora, type FaixaDoMenu } from './MenuFlutuante';
 import type { PlayerAction } from './PlayerActionsSheet';
@@ -53,6 +58,13 @@ interface Props {
   playlist?: { podeEditar: boolean; aoTirar: (track: Track) => void } | null;
   /** Depois de guardar ou tirar da biblioteca, para a lista que o abriu reler. */
   aoMudarBiblioteca?: () => void;
+  /** A música do momento do teu perfil: acrescenta "Remove from profile" (24/11). */
+  momentoDoPerfil?: { aoTirar: () => void } | null;
+  /**
+   * De onde se abriu o menu, para o "Play now" dizer de onde a música vem no
+   * topo do leitor (24/11; sem isto ficava só o símbolo).
+   */
+  origem?: OrigemDaFila | null;
 }
 
 /**
@@ -69,19 +81,26 @@ interface Props {
  * todos pedem este e passam só o que é deles: a playlist onde está, e o que
  * reler depois de guardar.
  */
-export function TrackActionsSheet({ visible, track, onClose, actions = [], cabecalho, discoveryContext, playlist, aoMudarBiblioteca }: Props) {
+export function TrackActionsSheet({ visible, track, onClose, actions = [], cabecalho, discoveryContext, playlist, aoMudarBiblioteca, momentoDoPerfil, origem }: Props) {
   const offline = useOfflineMode();
   const { width, height } = useWindowDimensions();
   const [recommendationTrack, setRecommendationTrack] = React.useState<Track | null>(null);
   const [paraPartilhar, setParaPartilhar] = React.useState<Track | null>(null);
+  /** O About de uma música (26/11, item 22): pelas reticências. */
+  const [paraSobre, setParaSobre] = React.useState<Track | null>(null);
+  /** O início e o fim de uma música (1/12, lib/corteDaFaixa.ts): pelas reticências. */
+  const [paraCorte, setParaCorte] = React.useState<Track | null>(null);
   const [paraPlaylist, setParaPlaylist] = React.useState<Track | null>(null);
   const lida = useSaved((s) => s.loaded);
   const naLoja = useSaved((s) => (track ? s.keys.has(savedKey(track)) : false));
+  const emJam = useOuvirJuntos((s) => !!s.sessao);
   useRevisaoDosDownloads();
 
   React.useEffect(() => { if (visible && track) garantirGuardadas(); }, [visible, track]);
 
   const nomeDoArtista = track ? displayArtist(track) : '';
+  // Quem pôs o vídeo, quando não é o artista (1/12, o B2): "Go to channel".
+  const canal = track ? canalParaMostrar(track) : null;
   const menu: AcaoDoMenu[] = track ? menuDaFaixa({
     plataforma: 'ios',
     onde: 'lista',
@@ -91,8 +110,11 @@ export function TrackActionsSheet({ visible, track, onClose, actions = [], cabec
     podeDescarregar: podeDescarregar(track),
     download: downloadNoMenuDe(track),
     temArtista: !!nomeDoArtista && nomeDoArtista !== 'Unknown artist',
+    canal: canal?.nome ?? null,
     playlist: playlist ? { podeEditar: playlist.podeEditar } : null,
     sugestao: !!discoveryContext || eSugestao(track),
+    emJam,
+    momentoDoPerfil: !!momentoDoPerfil,
   }) : [];
 
   const fazer = (id: IdDaAcao) => {
@@ -101,10 +123,11 @@ export function TrackActionsSheet({ visible, track, onClose, actions = [], cabec
     onClose();
     const player = usePlayer.getState();
     switch (id) {
-      case 'tocar-agora': void player.tocarMusica(t, [t], true, discoveryContext ?? undefined); return;
+      case 'tocar-agora': void player.tocarMusica(t, [t], true, discoveryContext ?? undefined, origem ?? undefined); return;
       // A resposta é a Órbita (C4, 31/10): a capa voa para o mini leitor. Era mudo (A2).
       case 'tocar-a-seguir': player.playNext(t); pedirOrbita({ destino: 'seguinte', capa: capaParaLista(t.artworkUrl), titulo: tituloDaFaixa(t) }); return;
       case 'por-na-fila': player.addToQueue(t); pedirOrbita({ destino: 'fila', capa: capaParaLista(t.artworkUrl), titulo: tituloDaFaixa(t) }); return;
+      case 'radio': void comecarRadioDaMusica(t); return;
       case 'guardar':
         void alternarGuardada(t).then((ficou) => {
           // Tirar já vibra com o aviso do "Undo" (3/10). Guardar voa para o
@@ -116,9 +139,17 @@ export function TrackActionsSheet({ visible, track, onClose, actions = [], cabec
         return;
       case 'por-em-playlist': setParaPlaylist(t); return;
       case 'ver-artista':
-        irParaNoIphone({ tipo: 'artista', nome: nomeDoArtista });
+        // Com vários artistas, o primeiro (30/11); os outros pelo nome no leitor.
+        irParaNoIphone({ tipo: 'artista', nome: artistasDoNome(nomeDoArtista)[0] ?? nomeDoArtista });
         return;
+      case 'ver-canal': {
+        const uploads = canal ? listaDeUploads(canal.id) : null;
+        if (canal && uploads) irParaNoIphone({ tipo: 'disco', id: uploads, titulo: canal.nome, formato: 'Channel' });
+        return;
+      }
       case 'partilhar': setParaPartilhar(t); return;
+      case 'sobre': setParaSobre(t); return;
+      case 'inicio-e-fim': setParaCorte(t); return;
       case 'descarregar': void alternarDownload(t); return;
       case 'recomendacoes': setRecommendationTrack(t); return;
       case 'nao-interessa':
@@ -126,6 +157,7 @@ export function TrackActionsSheet({ visible, track, onClose, actions = [], cabec
           .catch((e: any) => avisarErro(mensagemDeErro(e, "Couldn't save this preference.")));
         return;
       case 'tirar-da-playlist': playlist?.aoTirar(t); return;
+      case 'tirar-do-perfil': momentoDoPerfil?.aoTirar(); return;
       case 'tirar-da-fila': return;
     }
   };
@@ -196,6 +228,8 @@ export function TrackActionsSheet({ visible, track, onClose, actions = [], cabec
         item={paraPartilhar}
         onClose={() => setParaPartilhar(null)}
       />
+      <FolhaSobreAMusica visible={!!paraSobre} track={paraSobre} onClose={() => setParaSobre(null)} />
+      <FolhaDoCorte visible={!!paraCorte} track={paraCorte} onClose={() => setParaCorte(null)} />
     </>
   );
 }

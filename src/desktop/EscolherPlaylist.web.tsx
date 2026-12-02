@@ -19,19 +19,24 @@ const CAPA = 28;
  * Era um diálogo ao centro com caixas iguais, sem capas, sem saber onde a
  * música já estava e sem forma de criar uma playlist ali.
  *
- * - Procura em cima, com o foco: escrever filtra logo. Enter com uma só põe-na lá.
+ * - Procura em cima, com o foco: escrever filtra logo. Enter escolhe a única visível.
  * - "New playlist": escreve-se o nome ali; com a procura escrita e sem nenhuma
  *   com esse nome, a linha já é `New playlist "…"` e cria de uma vez.
  * - O ✓ nas que já têm a música, pelas regras da folha do iPhone
  *   (`lib/marcasDasPlaylists.ts`): duas leituras por abertura, nada em polling.
- *   Escolher uma com ✓ não a põe outra vez: diz que já lá está.
+ *   Escolher uma com ✓ tira a música; sem ✓, acrescenta-a.
  * - Escolher fecha o menu, como qualquer linha de um menu.
  *
  * Trata das suas teclas (`TECLAS_PROPRIAS`): ↑↓ andam pelo campo e pelas
  * linhas, Esc limpa a procura e depois volta ao menu, ← volta ao menu.
  */
-export function EscolherPlaylist({ faixa, aoEscolher, aoCriar, aoFechar, aoVoltar }: {
+export function EscolherPlaylist({ faixa, aoEscolher, aoCriar, aoFechar, aoVoltar, semMarcas = false }: {
   faixa: Track;
+  /**
+   * Várias músicas de uma vez (9/11, a barra das escolhidas): sem o ✓, que é de
+   * uma música só. Escolher junta-as sempre; as que já lá estavam ficam como estão.
+   */
+  semMarcas?: boolean;
   /** Com o menu já fechado. `jaLaEsta`: tinha o ✓. */
   aoEscolher: (playlist: Playlist, jaLaEsta: boolean) => void;
   /** Criar a playlist e pôr lá a música, com o menu já fechado. */
@@ -52,6 +57,7 @@ export function EscolherPlaylist({ faixa, aoEscolher, aoCriar, aoFechar, aoVolta
   useEffect(() => {
     // A lista da store (fresca 30 s); as marcas só desta música, e só a resposta desta abertura.
     usePlaylists.getState().carregar().catch(() => {});
+    if (semMarcas) return;
     const marcas = criarMarcasDasPlaylists<Track>(playlistsComAFaixa, (ids) => setDentro(ids));
     void marcas.abrir(faixa);
     return () => marcas.esquecer();
@@ -190,7 +196,7 @@ function Linha({ icone, capa, rotulo, marcada = false, aoCarregar }: {
     <Pressable
       accessibilityRole={'menuitem' as any}
       accessibilityState={{ checked: marcada }}
-      accessibilityLabel={marcada ? `${rotulo}, already has this song` : rotulo}
+      accessibilityLabel={marcada ? `${rotulo}, remove this song` : rotulo}
       {...marcar('menu-linha')}
       onPress={aoCarregar}
       style={{ flexDirection: 'row', alignItems: 'center', gap: ESP.md, minHeight: 38, paddingVertical: capa ? 5 : 9,

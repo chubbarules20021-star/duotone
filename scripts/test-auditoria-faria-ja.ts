@@ -101,7 +101,8 @@ caso('o menu de uma faixa não assume que a playlist é tua', () => {
   // E tira da playlist de onde o menu abriu, não da rota que está por baixo.
   assert.match(nav, /removeTrackFromPlaylist\(trackMenuPlaylist\.id, trackMenu\.id\)/);
   const pagina = ler('src/desktop/paginas/PlaylistPages.web.tsx');
-  assert.match(pagina, /props\.more\(t, contexto, \{ playlist: \{ id, podeEditar: canEdit \} \}\)/);
+  // E diz de que playlist é, para o "Play now" do menu (25/11).
+  assert.match(pagina, /props\.more\(t, contexto, \{ playlist: \{ id, podeEditar: canEdit \}, de: \{ tipo: 'playlist', nome: playlistTitle, id \} \}\)/);
 });
 
 console.log('\n7: a página inicial é a Home nos dois');
@@ -121,10 +122,14 @@ caso('o menu e o coração do PC leem o conjunto em memória', () => {
   assert.match(nav, /const currentIsSaved = useSaved\(/);
   assert.match(nav, /guardada: guardadasLidas \? isSaved : null,/);
 });
+// O chat e o perfil abrem o menu das listas desde 24/11 (a folha antiga
+// "Track actions", SocialTrackActions, saiu): o mesmo conjunto em memória.
 caso('o menu das músicas do chat também', () => {
-  const acoes = ler('src/components/SocialTrackActions.tsx');
+  const acoes = ler('src/components/TrackActionsSheet.tsx');
   assert.doesNotMatch(acoes, /checkIsSaved/);
-  assert.match(acoes, /const guardada = track && lidas \? naLoja : null;/);
+  assert.match(acoes, /guardada: lida \? naLoja : null,/);
+  assert.doesNotMatch(ler('src/components/SocialHub.tsx'), /SocialTrackActions/);
+  assert.doesNotMatch(ler('src/components/SocialProfileView.tsx'), /SocialTrackActions/);
 });
 
 console.log(falhas ? `\n  ${falhas} caso(s) a falhar.\n` : '\n  Todos os casos passaram.\n');

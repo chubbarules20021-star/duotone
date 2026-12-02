@@ -11,7 +11,9 @@
  *  - no PC, a presença de um amigo com a janela escondida não obriga a ler ao voltar;
  *  - a mesma marca de leitura não vai duas vezes ao `chat_reads`;
  *  - o Jam lê as sessões abertas numa consulta, e não uma por cada Jam antigo;
- *  - as músicas começadas vão em lote.
+ *  - as músicas começadas vão em lote;
+ *  - os lotes usam os ids do aparelho, e as começadas, as escutas e as
+ *    contagens saem na mesma volta (11/11).
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,9 +43,10 @@ const msg = (id, extra = {}) => ({ id, createdAt: new Date(Date.now()).toISOStri
   sender: { id: 'ana', name: 'Ana', username: 'ana' }, itemType: 'track', trackData: null, message: 'Olá', groupId: null, ...extra });
 
 /** Uma store do Social com tudo o que vai à rede contado. */
-function social(plataforma) {
+function social(plataforma, oQueMudou) {
   const c = { inbox: 0, amizades: 0, grupos: 0, presenca: 0, conversas: 0, previews: 0, vistas: 0, marcas: 0, removidos: 0 };
-  const ambiente = { visivel: true, proximaInbox: [], estado: 'active', canais: [], aoMudarApp: null, aoMudarJanela: null };
+  const ambiente = { visivel: true, proximaInbox: [], estado: 'active', canais: [], aoMudarApp: null, aoMudarJanela: null,
+    presencas: [], falharPresenca: false, esperarPresenca: null };
   const document = { visibilityState: 'visible', addEventListener: (_n, fn) => { ambiente.aoMudarJanela = fn; }, removeEventListener() {} };
   const window = { duotoneDesktop: {}, addEventListener() {}, removeEventListener() {} };
   const canal = () => {
@@ -55,6 +58,9 @@ function social(plataforma) {
   };
   const modulo = load('src/state/social.ts', {
     zustand: { create },
+    // O "o que mudou?" (11/11): por omissão responde sempre "mudou", o
+    // comportamento de antes (e o de quem ainda não correu a migração).
+    '../lib/oQueMudou': oQueMudou ?? { verificarMudancas: async () => ({ mudou: true, confirmar() {} }) },
     'react-native': {
       AppState: { get currentState() { return ambiente.estado; }, addEventListener: (_n, fn) => { ambiente.aoMudarApp = fn; return { remove() {} }; } },
       Platform: { OS: plataforma },
@@ -68,10 +74,15 @@ function social(plataforma) {
     },
     '../lib/prefs': { getChatsVistos: async () => ({}), marcarChatVisto: async (id, ts) => ({ [id]: ts }) },
     '../lib/supabase': { supabase: {
-      rpc: async (nome) => { if (nome === 'get_social_presence') c.presenca++; return { data: { serverTime: new Date().toISOString(), items: [] }, error: null }; },
+      rpc: async (nome) => {
+        if (nome === 'get_social_presence') c.presenca++;
+        const items = ambiente.presencas; if (ambiente.esperarPresenca) await ambiente.esperarPresenca;
+        return { data: { serverTime: new Date().toISOString(), items }, error: ambiente.falharPresenca ? {} : null };
+      },
       channel: canal, removeChannel: async () => { c.removidos++; },
     } },
-    '../lib/socialPresence': { estadoDaPresenca: () => ({}) },
+    '../lib/socialPresence': load('src/lib/socialPresence.ts'),
+    '../lib/presencaAoVivo': { ouvirPresencasAoVivo: () => ({ atualizar() {}, pausar() {}, retomar() {}, parar() {} }), presencaDoEstado: () => null },
     '../lib/social': load('src/lib/social.ts'),
     '../lib/profileMedia': { clearProfileMediaCache() {} },
     '../api/profiles': { getSocialConversations: async () => { c.conversas++; return []; } },
@@ -80,11 +91,30 @@ function social(plataforma) {
     '../lib/recuperacaoDaInbox': load('src/lib/recuperacaoDaInbox.ts'),
     '../lib/socialActivity': load('src/lib/socialActivity.ts'),
     '../api/conversationPreviews': { getConversationPreviews: async () => { c.previews++; return { activity: {}, previews: {}, complete: true }; } },
+    './connectivity': { useConnectivity: { getState: () => ({ offline: false }) } },
   }, { document, window, setInterval: () => 0, clearInterval() {}, console: { warn() {} } });
   return { modulo, c, ambiente };
 }
 
 async function main() {
+  {
+    const { modulo, c, ambiente } = social('web');
+    ambiente.falharPresenca = true;
+    const parar = modulo.iniciarSocial('me'); await esperar(5);
+    const agora = Date.now();
+    const p = id => ({ user_id: 'ana', updated_at: new Date(agora + (id === 'b' ? 1 : 0)).toISOString(),
+      currently_playing: { source: 'youtube', sourceId: id, title: id },
+      online_until: new Date(agora + 60000).toISOString(), playing_until: new Date(agora + 60000).toISOString() });
+    ambiente.canais[0].handlers.social_presence({ new: p('a') });
+    assert.equal(modulo.useSocial.getState().friends[0].currentlyPlaying.sourceId, 'a', 'o Realtime mostra a música já, mesmo após uma leitura inicial falhada');
+    assert.equal(c.presenca, 1, 'receber uma atividade não pede outra leitura');
+    ambiente.falharPresenca = false; ambiente.presencas = [p('b')];
+    await modulo.relerPresencas();
+    assert.equal(modulo.useSocial.getState().friends[0].currentlyPlaying.sourceId, 'b', 'a recuperação redesenha a atividade sem esperar pelo tique de 30 s');
+    let concluir; ambiente.esperarPresenca = new Promise(r => { concluir = r; });
+    const antiga = modulo.relerPresencas(); parar(); concluir(); await antiga;
+    assert.equal(modulo.presencaDe('ana'), undefined, 'uma leitura da conta anterior não ressuscita presenças depois de sair');
+  }
   // --- iPhone: arranque, canal, mensagens, regresso à app ---------------------
   {
     const { modulo, c, ambiente } = social('ios');
@@ -150,6 +180,66 @@ async function main() {
     parar();
   }
 
+  // --- iPhone com o "o que mudou?" (11/11): voltar sem nada de novo -----------
+  // O porteiro verdadeiro (lib/porteiroDasMudancas.ts), com as marcas da conta
+  // falsas e o pedido contado.
+  {
+    const marcas = { mensagens: '2026-11-11T10:00:00Z' };
+    let perguntas = 0;
+    // O relógio do porteiro anda um minuto por regresso: a resposta partilha-se
+    // 5 s entre as partes da app, e aqui tudo corre em milissegundos.
+    let relogio = 0;
+    const { criarPorteiro } = load('src/lib/porteiroDasMudancas.ts');
+    const porteiro = criarPorteiro({
+      conta: async () => 'me', agora: () => relogio,
+      pedir: async () => { perguntas++; return { ...marcas }; },
+    });
+    const { modulo, c, ambiente } = social('ios', { verificarMudancas: (p, o) => porteiro.verificar(p, o) });
+    const parar = modulo.iniciarSocial('me');
+    await esperar(5);
+    ambiente.canais[0].aoEstado('SUBSCRIBED');
+    await esperar(5);
+    const voltar = async (n) => {
+      relogio += 60_000;
+      ambiente.visivel = false; ambiente.estado = 'background'; ambiente.aoMudarApp('background');
+      await esperar(5);
+      ambiente.visivel = true; ambiente.estado = 'active'; ambiente.aoMudarApp('active');
+      await esperar(5);
+      ambiente.canais[n].aoEstado('SUBSCRIBED');
+      await esperar(5);
+    };
+    const difDe = (antes) => ({ inbox: c.inbox - antes.inbox, vistas: c.vistas - antes.vistas, previews: c.previews - antes.previews,
+      presenca: c.presenca - antes.presenca, grupos: c.grupos - antes.grupos, perguntas: perguntas - antes.perguntas });
+
+    // O primeiro regresso ainda não tem marca confirmada: lê como antes, e confirma.
+    let antes = { ...c, perguntas };
+    await voltar(1);
+    assert.deepEqual(difDe(antes), { inbox: 1, vistas: 1, previews: 1, presenca: 1, grupos: 0, perguntas: 2 },
+      'o primeiro regresso lê (e o canal a ligar já não relê a inbox: a marca não mudou)');
+
+    // Sem nada de novo: só a presença (o canal saiu em segundo plano) e as duas perguntas.
+    antes = { ...c, perguntas };
+    await voltar(2);
+    assert.deepEqual(difDe(antes), { inbox: 0, vistas: 0, previews: 0, presenca: 1, grupos: 0, perguntas: 2 },
+      'voltar sem nada de novo: eram duas inboxes (com as marcas de leitura), as conversas e a presença');
+
+    // Uma mensagem nova noutro lado muda a marca: lê.
+    marcas.mensagens = '2026-11-11T10:05:00Z';
+    ambiente.proximaInbox = [msg('m9')];
+    antes = { ...c, perguntas };
+    await voltar(3);
+    assert.equal(c.inbox - antes.inbox, 1, 'uma marca nova relê a inbox');
+    assert.equal(c.previews - antes.previews, 1);
+    assert.ok(modulo.useSocial.getState().received.some((m) => m.id === 'm9'), 'e a mensagem aparece');
+
+    // Uma amizade mudada também.
+    marcas.amizades = '2026-11-11T10:06:00Z';
+    antes = { ...c, perguntas };
+    await voltar(4);
+    assert.equal(c.inbox - antes.inbox, 1, 'uma amizade mudada relê');
+    parar();
+  }
+
   // --- PC: a presença de um amigo com a janela escondida -----------------------
   {
     const { modulo, c, ambiente } = social('web');
@@ -210,6 +300,7 @@ async function main() {
         upsert: async (linhas) => { pedidos.push([tabela, linhas.length]); return { error: null }; },
       }) } },
       '../lib/idDaConta': { idDaConta: async () => conta },
+      '../lib/idsNoCatalogo': { idGuardado: async () => null, guardarId: async () => {}, esquecerId: async () => {} },
       './library': { upsertTrack: async () => { throw Error('um a um, não'); },
         upsertTracks: async (faixas) => { pedidos.push(['upsert_catalog_tracks', faixas.length]);
           return new Map(faixas.map((f) => [`${f.source}:${f.sourceId}`, `id-${f.sourceId}`])); } },
@@ -237,6 +328,206 @@ async function main() {
     assert.deepEqual(pedidos, [], 'um início não muda de conta');
   }
 
+  // --- Os lotes usam os ids do aparelho, e um id recusado esquece-se (11/11) --
+  {
+    const pedidos = [], esquecidos = [], guardados = [];
+    const noDisco = new Map([['youtube:a', 'id-a'], ['youtube:b', 'id-b']]);
+    let erro = null;
+    const plays = load('src/api/plays.ts', {
+      '../lib/supabase': { supabase: { from: (tabela) => ({
+        upsert: async (linhas) => { pedidos.push([tabela, linhas.length]); return { error: erro }; },
+        insert: async (linhas) => { pedidos.push([tabela, linhas.length]); return { error: erro }; },
+      }) } },
+      '../lib/idDaConta': { idDaConta: async () => 'eu' },
+      '../lib/idsNoCatalogo': {
+        idGuardado: async (c) => noDisco.get(c) ?? null,
+        guardarId: async (c, id) => { guardados.push(c); noDisco.set(c, id); },
+        esquecerId: async (c) => { esquecidos.push(c); noDisco.delete(c); },
+      },
+      './library': { upsertTrack: async () => { throw Error('um a um, não'); },
+        upsertTracks: async (faixas) => { pedidos.push(['upsert_catalog_tracks', faixas.length]);
+          return new Map(faixas.map((f) => [`${f.source}:${f.sourceId}`, `id-${f.sourceId}`])); } },
+      '../lib/artistasSemente': {}, '../lib/gostoDoSpotify': {}, '../lib/prefs': {}, '../lib/artistName': {},
+    }, { setTimeout: () => 1, clearTimeout() {}, console: { ...console, error() {}, warn() {} } });
+    const faixa = (id) => ({ source: 'youtube', sourceId: id, title: id, artist: 'A' });
+    assert.equal(plays.INICIOS_ESPERAM_MS, 10 * 60_000, 'as começadas esperam o mesmo que as escutas');
+    await plays.registarInicioDaFaixa(faixa('a'));
+    await plays.registarInicioDaFaixa(faixa('b'));
+    await plays.enviarInicios();
+    assert.deepEqual(pedidos, [['faixas_comecadas', 2]], 'músicas com o id no disco não perguntam ao catálogo');
+    pedidos.length = 0;
+    await plays.registarInicioDaFaixa(faixa('a'));
+    await plays.registarInicioDaFaixa(faixa('c'));
+    await plays.enviarInicios();
+    assert.deepEqual(pedidos, [['upsert_catalog_tracks', 1], ['faixas_comecadas', 2]], 'só a nova vai ao catálogo');
+    assert.deepEqual(guardados, ['youtube:c'], 'e o id dela fica no disco');
+    pedidos.length = 0;
+    const em = new Date(0).toISOString();
+    assert.equal(await plays.enviarEscutasAtrasadas([{ faixa: faixa('a'), em }, { faixa: faixa('c'), em }]), true);
+    assert.deepEqual(pedidos, [['plays', 2]], 'as escutas a seguir às começadas já não perguntam ao catálogo');
+    erro = { code: '42501', message: 'rls' };
+    assert.equal(await plays.enviarEscutasAtrasadas([{ faixa: faixa('a'), em }]), false);
+    assert.deepEqual(esquecidos, [], 'um erro que não é do id não o esquece');
+    erro = { code: '23503', message: 'fk' };
+    await plays.enviarEscutasAtrasadas([{ faixa: faixa('a'), em }]);
+    assert.deepEqual(esquecidos, ['youtube:a'], 'um id que já não existe no catálogo esquece-se');
+    erro = null; pedidos.length = 0;
+    await plays.enviarEscutasAtrasadas([{ faixa: faixa('a'), em }]);
+    assert.deepEqual(pedidos, [['upsert_catalog_tracks', 1], ['plays', 1]], 'e volta a ser pedido');
+  }
+
+  // --- O envio da escuta: um pedido por volta, e os pedidos de antes sem o SQL (11/11)
+  {
+    let ordem = [], lotes = [], resposta = 'feito', falharAntigo = false;
+    const timers = [];
+    let iniciosNaFila = [], contagensNaFila = [], devolvidos = [], avisoDosInicios = null, avisoDasContagens = null;
+    const disco = new Map();
+    const armazenamento = { getItem: async (k) => disco.get(k) ?? null,
+      setItem: async (k, v) => { disco.set(k, v); }, removeItem: async (k) => { disco.delete(k); } };
+    let agora = 1_000_000;
+    const fila = load('src/state/escutasPorEnviar.ts', {
+      '@react-native-async-storage/async-storage': { default: armazenamento, ...armazenamento },
+      'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
+      '../api/plays': {
+        enviarInicios: async () => { ordem.push('começadas'); },
+        enviarEscutasAtrasadas: async (lote) => { ordem.push(`escutas:${lote.length}`); return !falharAntigo; },
+        registarLoteDaEscuta: async (lote) => { lotes.push(lote); return resposta; },
+        tirarIniciosPorEnviar: () => { const l = iniciosNaFila; iniciosNaFila = []; return l; },
+        devolverInicios: (_conta, l) => { devolvidos.push(...l); },
+        definirAvisoDosInicios: (f) => { avisoDosInicios = f; },
+      },
+      '../lib/playCounts': {
+        enviarContagensPendentes: async () => { ordem.push('contagens'); },
+        contagensPorEnviar: async () => ({ uid: 'eu', contagens: contagensNaFila }),
+        contagensEnviadas: async (_uid, foram) => { contagensNaFila = contagensNaFila.filter((c) => !foram.includes(c)); },
+        definirAvisoDasContagens: (f) => { avisoDasContagens = f; },
+      },
+      '../lib/escutasPendentes': load('src/lib/escutasPendentes.ts'),
+      './auth': { useAuth: { getState: () => ({ session: { user: { id: 'eu' } } }), subscribe: () => () => {} } },
+      './connectivity': { useConnectivity: { getState: () => ({ offline: false }), subscribe: () => () => {} } },
+    }, {
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
+      Date: class extends Date { static now() { return agora; } },
+    });
+    const faixa = { source: 'youtube', sourceId: 'a', title: 'a', artist: 'A' };
+    const naFila = async () => JSON.parse(disco.get('plays:pendentes:v1:eu') ?? '[]');
+    const ouvir = async () => { fila.guardarEscutaPorEnviar(faixa, new Date(agora++), new Date(agora)); await esperar(5); };
+
+    // Um relógio só para as três: as começadas e as contagens avisam o envio.
+    const desligar = fila.instalarEnvioDeEscutas();
+    await esperar(5);
+    assert.equal(lotes.length, 0, 'nada à espera: o arranque não faz pedidos');
+    timers.length = 0;
+    avisoDosInicios(false); avisoDasContagens(); avisoDosInicios(false);
+    assert.equal(timers.length, 1, 'as começadas e as contagens armam o mesmo relógio, uma vez');
+    assert.equal(timers[0].ms, fila.ESCUTAS_ESPERAM_MS);
+
+    // Tudo num pedido.
+    iniciosNaFila = [{ track: faixa, em: 'x' }];
+    contagensNaFila = [{ operationDevice: 'd', operationSequence: 1 }];
+    await ouvir();
+    timers[0].fn();
+    await esperar(10);
+    assert.equal(lotes.length, 1, 'um pedido');
+    assert.equal(lotes[0].escutas.length, 1); assert.equal(lotes[0].comecadas.length, 1); assert.equal(lotes[0].contagens.length, 1);
+    assert.deepEqual(ordem, [], 'nenhum dos pedidos de antes');
+    assert.equal((await naFila()).length, 0, 'as escutas saem da fila');
+    assert.equal(contagensNaFila.length, 0, 'e as contagens');
+
+    // Um lote que falha: tudo fica para a próxima, e não se tenta pelos pedidos de antes.
+    lotes = []; resposta = 'falhou';
+    iniciosNaFila = [{ track: faixa, em: 'y' }];
+    contagensNaFila = [{ operationDevice: 'd', operationSequence: 2 }];
+    await ouvir();
+    await fila.enviarEscutasPorEnviar();
+    assert.equal(lotes.length, 1);
+    assert.deepEqual(ordem, [], 'uma falha não gasta os pedidos de antes');
+    assert.equal(devolvidos.length, 1, 'as começadas voltam à fila');
+    assert.equal((await naFila())[0].tentativas, 1, 'a escuta fica, com mais uma tentativa');
+    assert.equal(contagensNaFila.length, 1, 'as contagens ficam');
+
+    // Sem a função no servidor: os pedidos de antes, e só se volta a tentar ao fim de 6 h.
+    lotes = []; resposta = 'sem-funcao'; devolvidos = [];
+    iniciosNaFila = [{ track: faixa, em: 'z' }];
+    await fila.enviarEscutasPorEnviar();
+    assert.equal(lotes.length, 1);
+    assert.equal(devolvidos.length, 1, 'as começadas voltam, para irem pelo caminho de antes');
+    assert.deepEqual(ordem, ['começadas', 'escutas:1', 'contagens'],
+      'as começadas primeiro (deixam os ids na memória), depois as escutas e as contagens');
+    ordem = []; lotes = [];
+    await ouvir();
+    await fila.enviarEscutasPorEnviar();
+    assert.equal(lotes.length, 0, 'não se pergunta outra vez pela função logo a seguir');
+    assert.deepEqual(ordem, ['começadas', 'escutas:1', 'contagens']);
+    ordem = [];
+    falharAntigo = true;
+    await ouvir();
+    await fila.enviarEscutasPorEnviar();
+    assert.deepEqual(ordem, ['começadas', 'escutas:1'], 'uma escuta que falhou não gasta outro pedido nas contagens');
+    falharAntigo = false; ordem = [];
+    agora += fila.SEM_FUNCAO_ESPERA_MS + 1; resposta = 'feito';
+    await fila.enviarEscutasPorEnviar();
+    assert.equal(lotes.length, 1, 'ao fim de 6 h volta a experimentar a função');
+    assert.deepEqual(ordem, []);
+    assert.equal((await naFila()).length, 0);
+
+    // Com muitas começadas, vai já.
+    lotes = [];
+    iniciosNaFila = [{ track: faixa, em: 'w' }];
+    avisoDosInicios(true);
+    await esperar(5);
+    assert.equal(lotes.length, 1, 'o teto das começadas manda logo');
+    desligar();
+    assert.equal(avisoDosInicios, null); assert.equal(avisoDasContagens, null);
+  }
+
+  // --- O lote da escuta no plays.ts: o que vai no pedido (11/11) --------------
+  {
+    const chamadas = [];
+    let erro = null;
+    const timers = [];
+    const plays = load('src/api/plays.ts', {
+      '../lib/supabase': { supabase: { rpc: async (nome, args) => { chamadas.push([nome, args]); return { error: erro }; } } },
+      '../lib/idDaConta': { idDaConta: async () => 'eu' },
+      '../lib/idsNoCatalogo': { idGuardado: async () => null, guardarId: async () => {}, esquecerId: async () => {} },
+      './library': {}, '../lib/artistasSemente': {}, '../lib/gostoDoSpotify': {}, '../lib/prefs': {}, '../lib/artistName': {},
+    }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
+      console: { ...console, error() {} } });
+    const f = (id, extra = {}) => ({ source: 'youtube', sourceId: id, title: ` ${id} `, artist: 'A', durationSeconds: 200.6, ...extra });
+    assert.equal(await plays.registarLoteDaEscuta({
+      escutas: [{ faixa: f('a'), em: 'e1' }, { faixa: f('a'), em: 'e2' }, { faixa: f('mau', { title: '   ' }), em: 'e3' }],
+      comecadas: [{ track: f('b', { artworkUrl: 'x'.repeat(3000), durationSeconds: 99999 }), em: 'c1' }],
+      contagens: [{ operationSequence: 1 }],
+    }), 'feito');
+    assert.equal(chamadas.length, 1);
+    const [nome, { p_lote }] = chamadas[0];
+    assert.equal(nome, 'registar_escutas');
+    assert.deepEqual(p_lote.faixas.map((x) => x.sourceId), ['a', 'b'], 'cada faixa uma vez; a que o catálogo recusava fica de fora');
+    assert.equal(p_lote.faixas[0].title, 'a'); assert.equal(p_lote.faixas[0].durationSeconds, 201);
+    assert.equal(p_lote.faixas[1].artworkUrl, null); assert.equal(p_lote.faixas[1].durationSeconds, null);
+    assert.deepEqual(p_lote.escutas, [{ source: 'youtube', sourceId: 'a', em: 'e1' }, { source: 'youtube', sourceId: 'a', em: 'e2' }]);
+    assert.deepEqual(p_lote.comecadas, [{ source: 'youtube', sourceId: 'b', em: 'c1' }]);
+    assert.deepEqual(p_lote.contagens, [{ operationSequence: 1 }]);
+    erro = { code: 'PGRST202', message: 'not found' };
+    assert.equal(await plays.registarLoteDaEscuta({ escutas: [], comecadas: [], contagens: [] }), 'sem-funcao');
+    erro = { code: '57014', message: 'timeout' };
+    assert.equal(await plays.registarLoteDaEscuta({ escutas: [], comecadas: [], contagens: [] }), 'falhou');
+
+    // Os inícios: com o envio da escuta instalado não têm relógio próprio.
+    const avisos = [];
+    plays.definirAvisoDosInicios((ja) => avisos.push(ja));
+    await plays.registarInicioDaFaixa(f('a'));
+    assert.deepEqual(avisos, [false]); assert.equal(timers.length, 0, 'sem relógio próprio');
+    const tirados = plays.tirarIniciosPorEnviar('eu');
+    assert.equal(tirados.length, 1); assert.equal(plays.tirarIniciosPorEnviar('eu').length, 0, 'saíram da fila');
+    plays.devolverInicios('eu', tirados);
+    assert.equal(plays.tirarIniciosPorEnviar('outra').length, 0, 'os de outra conta não vão');
+    plays.devolverInicios('eu', tirados);
+    for (let i = 0; i < plays.INICIOS_POR_LOTE; i++) await plays.registarInicioDaFaixa(f(`x${i}`));
+    assert.equal(avisos.at(-1), true, 'no teto do lote, avisa que é para ir já');
+    plays.definirAvisoDosInicios(null);
+  }
+
   // --- A conversa aberta (lida no código: é um efeito de um componente) --------
   {
     const hub = fs.readFileSync(path.join(__dirname, '../src/components/SocialHub.tsx'), 'utf8');
@@ -251,10 +542,12 @@ async function main() {
   // --- Os ajustes e os presets do EQ não releem com a app escondida -----------
   for (const f of ['src/state/presets.ts', 'src/state/trackAdjustments.ts']) {
     const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    assert.match(s, /intervaloComAppVisivel\(\s*\(\)\s*=>\s*recuperar\(10\s*\*\s*60_000\)\s*,\s*120000\)/, `${f}: a recuperação só com a app à vista`);
+    // 20/11: com o canal vivo pergunta ao "o que mudou?" por meia hora do relógio (adjustmentSync.comoRecuperar).
+    assert.match(s, /intervaloComAppVisivel\(\s*\(\)\s*=>\s*\{[\s\S]{0,120}?comoRecuperar\(\s*aoVivo,\s*fatiaVista,\s*agora\s*\)[\s\S]{0,220}?\}\s*,\s*120000\)/, `${f}: a recuperação só com a app à vista`);
+    assert.doesNotMatch(s, /recuperar\(10\s*\*\s*60_000\)/, `${f}: já não relê a tabela de dez em dez minutos com o canal vivo`);
     assert.doesNotMatch(s, /setInterval\(\s*\(\)\s*=>\s*recuperar/, `${f}: sem setInterval a correr no tabuleiro`);
   }
 
-  console.log('Pedidos ao Supabase: Social, chat, Jam e músicas começadas passaram.');
+  console.log('Pedidos ao Supabase: Social, chat, Jam, músicas começadas e o lote da escuta passaram.');
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

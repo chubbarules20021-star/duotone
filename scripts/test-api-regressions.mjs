@@ -13,6 +13,8 @@ const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Duplos para quando um módulo importa outro que só o aparelho tem. */
 const POR_OMISSAO = {
   'src/lib/playCounts.ts': { contagensNoAparelho: async () => [] },
+  // As capas à escolha (26/11) vão ao Storage e ao seletor de imagens: aqui ficam as das músicas.
+  'src/api/capasDasPlaylists.ts': { assinarCapas: async (lista) => lista, apagarCapas: async () => {} },
 };
 
 function ambiente(fetch, substituicoes = {}) {
@@ -96,6 +98,8 @@ const resposta = (corpo) => ({ ok: true, json: async () => corpo });
       'src/api/ytMusic.ts': {
         reproducoesConhecidas: () => null,
         pesquisarCancoesCru: async (query) => { procuradas.push(query); return semCanal ? null : fixture('ytmusic-isak-telescopio.json'); },
+        // A pesquisa de álbuns da página do artista (11/11): aqui não traz nada.
+        pesquisarNoYtMusicCru: async () => null,
         lerNoYtMusic: async (id) => { canais.push(id); return id.startsWith('UC') ? fixture('ytmusic-artista-isak.json') : null; },
         radioJaLido: () => null,
       },
@@ -163,6 +167,7 @@ const resposta = (corpo) => ({ ok: true, json: async () => corpo });
     'src/api/ytMusic.ts': {
       reproducoesConhecidas: () => null,
       pesquisarCancoesCru: async () => null,
+      pesquisarNoYtMusicCru: async () => null,
       lerNoYtMusic: async () => null,
       lerRadioPeloYtMusic: async (mix) => { radios.push(mix); return [semente, futebol, ...parecidas]; },
       radioJaLido: () => null,
@@ -187,6 +192,8 @@ const pesquisa = ambiente(async () => {}, {
     continuarPesquisaFree: async () => ({ resultados: [], continuacao: null }),
   },
   'src/api/youtube.ts': { searchYouTube: async () => { pagas++; return ['alternativa']; } },
+  // As versões clean (9/11) têm o teste delas (test-versoes-clean.ts): aqui passam como vêm.
+  'src/state/versoesClean.ts': { semClean: async (faixas) => faixas },
 }).carregar('src/api/search.ts');
 assert.equal((await pesquisa.pesquisarMusica('sem resultados')).faixas.length, 0);
 assert.equal(pagas, 0, 'Uma pesquisa livre vazia não gasta quota');
@@ -676,6 +683,24 @@ console.log('Perfil: biblioteca anterior à migração, falhas independentes e e
   console.log('Sincronização: o eco não relê, e com Realtime a recuperação espera pela janela.');
 }
 
+// 20/11 (logs do Supabase): com o canal vivo, a rede de segurança dos ajustes e
+// dos presets pergunta ao "o que mudou?" uma vez por meia hora do relógio, e os
+// dois viram de fatia no mesmo instante (o porteiro junta as perguntas).
+{
+  const {comoRecuperar,fatiaDaRecuperacao,RECUPERACAO_AO_VIVO_MS}=ambiente(async()=>{}).carregar('src/lib/adjustmentSync.ts');
+  assert.equal(RECUPERACAO_AO_VIVO_MS,30*60_000);
+  const T=1_800_000_000_000;// múltiplo de 30 min: o início de uma fatia
+  assert.equal(fatiaDaRecuperacao(T),fatiaDaRecuperacao(T+RECUPERACAO_AO_VIVO_MS-1),'a mesma meia hora');
+  assert.equal(fatiaDaRecuperacao(T+RECUPERACAO_AO_VIVO_MS),fatiaDaRecuperacao(T)+1);
+  assert.equal(comoRecuperar(false,fatiaDaRecuperacao(T),T),'ler','sem o canal, relê como antes');
+  assert.equal(comoRecuperar(true,fatiaDaRecuperacao(T),T+29*60_000),'nada','com o canal, na mesma meia hora não faz nada');
+  assert.equal(comoRecuperar(true,fatiaDaRecuperacao(T),T+30*60_000),'perguntar','na meia hora seguinte, pergunta');
+  // Dois aparelhos-parte arrancados em instantes diferentes perguntam no mesmo tique.
+  const a=fatiaDaRecuperacao(T+3*60_000),b=fatiaDaRecuperacao(T+17*60_000);
+  assert.equal(comoRecuperar(true,a,T+30*60_000+1000),comoRecuperar(true,b,T+30*60_000+1000));
+  console.log('Recuperação com o canal vivo: uma pergunta por meia hora, à mesma hora para todos.');
+}
+
 {
   const {acceptsCubeSwipe,cubeDirection,cubeProgress,cubeDestination}=ambiente(async()=>{}).carregar('src/lib/lyricsCubeGesture.ts');
   assert.equal(acceptsCubeSwipe(4,0),false);assert.equal(acceptsCubeSwipe(30,60),false);assert.equal(acceptsCubeSwipe(60,10),true);
@@ -760,7 +785,9 @@ console.log('Perfil: biblioteca anterior à migração, falhas independentes e e
   assert.equal(remote.get('youtube:one').play_count,1,'repetir a mesma operação não volta a somar');
   const antesDosIncrementos = pulls;
   for (let i=0;i<10;i++) await counts.incrementPlayCount(track);
-  assert.equal(remote.get('youtube:one').play_count,11,'os incrementos continuam a chegar imediatamente');
+  assert.equal(remote.get('youtube:one').play_count,1,'os incrementos esperam pelo lote, e não um pedido por música (11/11)');
+  await counts.enviarContagensPendentes();
+  assert.equal(remote.get('youtube:one').play_count,11,'o lote leva os dez, e a operação repetida não volta a somar');
   assert.equal(pulls,antesDosIncrementos,'ouvir dez músicas não relê o histórico inteiro dez vezes');
   assert.equal((await counts.getMostPlayed())[0].count,11,'a cache local inclui os novos incrementos');
   for(let i=0;i<1004;i++)remote.set(`youtube:bulk-${String(i).padStart(4,'0')}`,{
@@ -1358,6 +1385,83 @@ console.log('Perfil: biblioteca anterior à migração, falhas independentes e e
   assert.deepEqual(curta.get('bruma lenta').map((t) => t.sourceId), ['ja-validada'],
     'sem candidatas validadas, conserva a mistura mais curta');
   console.log('Misturas da Search: playlists do YouTube só acrescentam faixas com afinidade, identidade e duração confirmadas.');
+}
+
+{
+  // O ✓ do menu do PC remove a gravação, não um ID possivelmente diferente
+  // do usado na playlist. A base é isolada; executa-se a API verdadeira.
+  const dados = {
+    tracks: [
+      { id: 'video-a', source: 'youtube', source_id: 'video' },
+      { id: 'video-b', source: 'youtube', source_id: 'video' },
+      { id: 'outra-faixa', source: 'youtube', source_id: 'outro-video' },
+      { id: 'outra-fonte', source: 'spotify', source_id: 'video' },
+    ],
+    playlist_tracks: [
+      { playlist_id: 'escolhida', track_id: 'video-a' },
+      { playlist_id: 'escolhida', track_id: 'video-b' },
+      { playlist_id: 'outra-playlist', track_id: 'video-b' },
+      { playlist_id: 'escolhida', track_id: 'outra-faixa' },
+      { playlist_id: 'escolhida', track_id: 'outra-fonte' },
+    ],
+  };
+  let falhaLeitura = false, falhaRemocao = false, invalidacoes = 0;
+  const mundo = ambiente(() => { throw new Error('Este teste não usa rede'); }, {
+    'src/api/library.ts': {},
+    'src/api/afinidade.ts': { esquecerAfinidade: () => { invalidacoes++; } },
+    'src/lib/cacheDaBiblioteca.ts': { esquecerAlargada: () => {} },
+    'src/lib/supabase.ts': { supabase: {
+      from: (tabela) => {
+        const filtros = [];
+        let apagar = false;
+        const corresponde = (row) => filtros.every((f) => f(row));
+        const q = {
+          select: () => q,
+          match: (valores) => { filtros.push(row => Object.entries(valores).every(([k, v]) => row[k] === v)); return q; },
+          eq: (coluna, valor) => { filtros.push(row => row[coluna] === valor); return q; },
+          in: (coluna, valores) => { filtros.push(row => valores.includes(row[coluna])); return q; },
+          delete: () => { apagar = true; return q; },
+          then: (ok, falha) => Promise.resolve().then(() => {
+            if (tabela === 'tracks' && falhaLeitura) return { data: null, error: new Error('Leitura recusada') };
+            if (apagar && falhaRemocao) return { data: null, error: new Error('Remoção recusada') };
+            const rows = dados[tabela].filter(corresponde);
+            if (apagar) dados[tabela] = dados[tabela].filter(row => !corresponde(row));
+            return { data: apagar ? null : rows, error: null };
+          }).then(ok, falha),
+        };
+        return q;
+      },
+    } },
+  });
+  const playlists = mundo.carregar('src/api/playlists.ts');
+  const faixa = { id: 'id-de-outro-contexto', source: 'youtube', sourceId: 'video' };
+  assert.equal((await playlists.playlistsComAFaixa(faixa)).ids.has('escolhida'), true);
+  await playlists.removeTrackFromPlaylistBySource('escolhida', faixa);
+  assert.deepEqual(dados.playlist_tracks, [
+    { playlist_id: 'outra-playlist', track_id: 'video-b' },
+    { playlist_id: 'escolhida', track_id: 'outra-faixa' },
+    { playlist_id: 'escolhida', track_id: 'outra-fonte' },
+  ], 'só remove a gravação da playlist escolhida, incluindo IDs duplicados');
+  assert.equal(dados.tracks.length, 4, 'o catálogo das músicas não é alterado');
+  const reaberta = await playlists.playlistsComAFaixa(faixa);
+  assert.equal(reaberta.ids.has('escolhida'), false, 'ao reabrir, o ✓ desapareceu');
+  assert.equal(reaberta.ids.has('outra-playlist'), true, 'o ✓ da outra playlist mantém-se');
+  assert.equal(invalidacoes, 1, 'a descoberta sabe que a playlist mudou');
+
+  dados.playlist_tracks.push({ playlist_id: 'escolhida', track_id: 'video-b' });
+  const antes = structuredClone(dados);
+  falhaLeitura = true;
+  await assert.rejects(() => playlists.removeTrackFromPlaylistBySource('escolhida', faixa), /Leitura recusada/);
+  falhaLeitura = false;
+  falhaRemocao = true;
+  await assert.rejects(() => playlists.removeTrackFromPlaylistBySource('escolhida', faixa), /Remoção recusada/);
+  assert.deepEqual(dados, antes, 'uma falha conserva a associação');
+  assert.equal(invalidacoes, 1, 'uma falha não publica uma mudança que não ocorreu');
+
+  falhaRemocao = false;
+  await playlists.removeTrackFromPlaylistBySource('escolhida', { source: 'youtube', sourceId: 'inexistente' });
+  assert.deepEqual(dados, antes, 'sem correspondência no catálogo não remove outra música');
+  console.log('Playlist marcada: remove a gravação, atualiza o ✓ e preserva outras músicas e playlists.');
 }
 
 {

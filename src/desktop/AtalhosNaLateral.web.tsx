@@ -1,21 +1,25 @@
+import { useSaida } from './useSaida.web';
+import { SAIDA_MS } from './Saida.web';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { MenuDeContexto, pontoDoEvento, type LinhaDoMenu, type PontoNoEcra } from './MenuDeContexto.web';
 import { MenuDoArtista } from './MenuDoArtista.web';
 import { refDoAlvo } from './Arrastar.web';
 import { alvoDaPlaylist, alvoDoAmigo } from './alvosDeLargar.web';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { getLibrary } from '../api/library';
 import { listPlaylists } from '../api/playlists';
 import { FriendAvatar } from '../components/FriendAvatar';
-import { agruparPorArtista, displayArtist, tituloDaFaixa } from '../lib/artistName';
+import { agruparPorArtista, displayArtist, eListaDeUploads, tituloDaFaixa } from '../lib/artistName';
 import { chaveDoAtalho, estaFixado, MAXIMO_DE_ATALHOS, type Atalho } from '../lib/atalhosDaLateral';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { capaComBarras, molduraSemBarras } from '../lib/modoLimpo';
 import { useAtalhosDaLateral } from '../state/atalhosDaLateral';
 import { useMisturaDoDia } from '../state/misturaDoDia';
+import { usePlaylists } from '../state/playlists';
 import { usePlayer } from '../state/player';
 import { useSocial } from '../state/social';
+import { carregarAlbunsGuardados, useAlbunsGuardados } from '../state/albunsGuardados';
 import type { Playlist, Track } from '../types';
 import type { Route } from './rotas';
 import { COR, ESP, ESTADO, FONT, RAIO, TIPO } from './tokens.web';
@@ -64,9 +68,10 @@ export function AtalhosNaLateral({ navigate, notify, compacta = false }: { navig
   const abrir = (a: Atalho) => {
     switch (a.tipo) {
       case 'playlist': navigate({ name: 'playlist', id: a.id, title: a.nome }); break;
+      case 'album': navigate({ name: 'album', id: a.id, titulo: a.nome, capa: a.capa ?? null, artista: a.artista ?? null }); break;
       case 'artista': navigate({ name: 'artist', value: a.nome }); break;
       case 'amigo': navigate({ name: 'social', friendId: a.id }); break;
-      case 'faixa': void usePlayer.getState().tocarMusica(a.faixa as Track, [a.faixa as Track], false, undefined, null); break;
+      case 'faixa': void usePlayer.getState().tocarMusica(a.faixa as Track, [a.faixa as Track], false, undefined, { tipo: 'prateleira', nome: 'Pinned' }); break;
       case 'mistura-do-dia': void tocarMisturaDoDia(); break;
     }
   };
@@ -103,7 +108,7 @@ export function AtalhosNaLateral({ navigate, notify, compacta = false }: { navig
             <Ionicons name="add" size={18} color={COR.textoMedio} />
           </Pressable>
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ alignItems: 'center', gap: 4, paddingBottom: ESP.md }}>
+        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 4, paddingBottom: ESP.md }}>
           {lista.map((a) => (
             <Pressable key={chaveDoAtalho(a)} onPress={() => abrir(a)}
               {...comDica(`${nomeDoAtalho(a)} · ${subtituloDoAtalho(a, online)}`, undefined, 'atalho')}
@@ -177,7 +182,10 @@ export function AtalhosNaLateral({ navigate, notify, compacta = false }: { navig
  * portal para o `body`, por cima da janela inteira.
  */
 function PorCimaDeTudo({ aberto, children }: { aberto: boolean; children: React.ReactNode }) {
-  if (!aberto || typeof document === 'undefined') return <>{children}</>;
+  // Fechado, o diálogo de dentro ainda SAI (22/11): o portal fica esse tempo, senão a
+  // saída desenhava-se dentro da lateral.
+  const { montado } = useSaida(aberto, SAIDA_MS);
+  if (!montado || typeof document === 'undefined') return <>{children}</>;
   return createPortal(
     <View style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 200 } as any}>{children}</View>,
     document.body,
@@ -193,7 +201,7 @@ async function tocarMisturaDoDia(): Promise<void> {
 
 function nomeDoAtalho(a: Atalho): string {
   switch (a.tipo) {
-    case 'playlist': case 'artista': case 'amigo': return a.nome;
+    case 'playlist': case 'artista': case 'amigo': case 'album': return a.nome;
     case 'faixa': return tituloDaFaixa(a.faixa as Track);
     case 'mistura-do-dia': return 'Daily mix';
   }
@@ -202,6 +210,7 @@ function nomeDoAtalho(a: Atalho): string {
 function subtituloDoAtalho(a: Atalho, online: ReadonlySet<string>): string {
   switch (a.tipo) {
     case 'playlist': return 'Playlist';
+    case 'album': return eListaDeUploads(a.id) ? 'Channel' : a.artista ? `Album · ${a.artista}` : 'Album';
     case 'artista': return 'Artist';
     case 'amigo': return online.has(a.id) ? 'Friend · Online' : 'Friend';
     case 'faixa': return `Song · ${displayArtist(a.faixa as Track)}`;
@@ -211,13 +220,17 @@ function subtituloDoAtalho(a: Atalho, online: ReadonlySet<string>): string {
 
 function capaDoAtalho(a: Atalho): string | null {
   switch (a.tipo) {
-    case 'playlist': case 'artista': return a.capa ?? null;
+    case 'playlist': case 'artista': case 'album': return a.capa ?? null;
     case 'faixa': return a.faixa.artworkUrl ?? (a.faixa.source === 'youtube' ? `https://i.ytimg.com/vi/${a.faixa.sourceId}/mqdefault.jpg` : null);
     default: return null;
   }
 }
 
 function Miniatura({ a, online }: { a: Atalho; online: boolean }) {
+  // A capa de uma playlist vem da lista atual quando ela lá está (26/11): uma
+  // capa escolhida é um link assinado que caduca numa semana, e o atalho guarda
+  // a do dia em que se fixou.
+  const daLista = usePlaylists((s) => (a.tipo === 'playlist' ? s.items.find((p) => p.id === a.id)?.artworks?.[0] ?? null : null));
   if (a.tipo === 'amigo') {
     return <View style={{ width: 32, height: 32 }}>
       <FriendAvatar avatarUrl={a.avatar ?? null} name={a.nome} size={32} />
@@ -229,19 +242,22 @@ function Miniatura({ a, online }: { a: Atalho; online: boolean }) {
       <Ionicons name="sparkles" size={15} color={COR.texto} />
     </View>;
   }
-  const capa = capaDoAtalho(a);
+  const capa = daLista ?? capaDoAtalho(a);
   const redondo = a.tipo === 'artista';
-  const icone = a.tipo === 'playlist' ? 'musical-notes' : a.tipo === 'artista' ? 'person' : 'musical-note';
+  const icone = a.tipo === 'playlist' ? 'musical-notes' : a.tipo === 'artista' ? 'person' : a.tipo === 'album' ? 'albums' : 'musical-note';
   return <View style={{ width: 32, height: 32, borderRadius: redondo ? 16 : 6, overflow: 'hidden', backgroundColor: COR.elevado, alignItems: 'center', justifyContent: 'center' }}>
+    {/* Sem Referer (1/12): as capas dos álbuns e das playlists do YouTube Music vêm do
+        googleusercontent, que recusa (429) o Referer da app, e o `Image` do RNW não
+        deixa mudar a política. Ver o `ImagemSemReferer` em paginas/comum.web.tsx. */}
     {capa ? (capaComBarras(capa)
-      ? (() => { const m = molduraSemBarras(32); return <Image source={{ uri: capa }} style={{ position: 'absolute', width: m.largura, height: m.altura, left: m.esquerda, top: m.topo }} />; })()
-      : <Image source={{ uri: capa }} style={{ width: 32, height: 32 }} />)
+      ? (() => { const m = molduraSemBarras(32); return <img src={capa} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false} style={{ position: 'absolute', width: m.largura, height: m.altura, left: m.esquerda, top: m.topo, objectFit: 'cover' }} />; })()
+      : <img src={capa} alt="" referrerPolicy="no-referrer" decoding="async" draggable={false} style={{ width: 32, height: 32, objectFit: 'cover', display: 'block' }} />)
       : <Ionicons name={icone} size={14} color={COR.textoFraco} />}
   </View>;
 }
 
-type Filtro = 'tudo' | 'playlist' | 'faixa' | 'artista' | 'amigo';
-const FILTROS: [Filtro, string][] = [['tudo', 'All'], ['playlist', 'Playlists'], ['faixa', 'Songs'], ['artista', 'Artists'], ['amigo', 'Friends']];
+type Filtro = 'tudo' | 'playlist' | 'album' | 'faixa' | 'artista' | 'amigo';
+const FILTROS: [Filtro, string][] = [['tudo', 'All'], ['playlist', 'Playlists'], ['album', 'Albums'], ['faixa', 'Songs'], ['artista', 'Artists'], ['amigo', 'Friends']];
 /** Por categoria, sem pesquisa: o resto encontra-se escrevendo. */
 const POR_CATEGORIA = 40;
 
@@ -254,6 +270,8 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
   const lista = useAtalhosDaLateral((s) => s.lista);
   const amigos = useSocial((s) => s.friends);
   const [texto, setTexto] = useState('');
+  // Os álbuns guardados (1/12): os mesmos da pasta Albums das Playlists.
+  const albuns = useAlbunsGuardados((s) => s.albuns);
   const [filtro, setFiltro] = useState<Filtro>('tudo');
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [faixas, setFaixas] = useState<Track[]>([]);
@@ -264,6 +282,7 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
     let vivo = true;
     setTexto(''); setAviso('');
     void listPlaylists().then((p) => { if (vivo) setPlaylists(p); }).catch(() => {});
+    void carregarAlbunsGuardados();
     void lerFaixas(getLibrary).then((f) => { if (vivo) setFaixas(f); }).catch(() => {});
     return () => { vivo = false; };
   }, [aberto]);
@@ -279,6 +298,10 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
     if (filtro === 'tudo' || filtro === 'playlist') {
       saida.push(...playlists.filter((p) => casa(p.name)).slice(0, POR_CATEGORIA)
         .map((p): Atalho => ({ tipo: 'playlist', id: p.id, nome: p.name, capa: p.artworks?.[0] ?? null })));
+    }
+    if (filtro === 'tudo' || filtro === 'album') {
+      saida.push(...albuns.filter((a) => casa(a.titulo, a.artista)).slice(0, POR_CATEGORIA)
+        .map((a): Atalho => ({ tipo: 'album', id: a.id, nome: a.titulo, capa: a.capa ?? null, artista: a.artista ?? null })));
     }
     if (filtro === 'tudo' || filtro === 'artista') {
       saida.push(...artistas.filter((g) => casa(g.nome)).slice(0, POR_CATEGORIA)
@@ -296,7 +319,7 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
         })));
     }
     return saida;
-  }, [texto, filtro, playlists, artistas, amigos, faixas]);
+  }, [texto, filtro, playlists, albuns, artistas, amigos, faixas]);
 
   const alternar = (a: Atalho) => {
     const ok = useAtalhosDaLateral.getState().alternar(a);
@@ -306,7 +329,7 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
   return (
     <Dialog open={aberto} title="Pin to sidebar" width={520} onClose={aoFechar}>
       <View style={{ paddingHorizontal: ESP.lg, gap: ESP.md }}>
-        <Field icon="search" placeholder="Playlists, songs, artists, friends" value={texto} onChangeText={setTexto} autoFocus />
+        <Field icon="search" placeholder="Playlists, albums, songs, artists, friends" value={texto} onChangeText={setTexto} autoFocus />
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           {FILTROS.map(([id, nome]) => (
             <Pressable key={id} onPress={() => setFiltro(id)}

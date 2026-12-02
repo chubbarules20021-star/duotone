@@ -11,12 +11,17 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
   Keyboard,
+  Linking,
 } from 'react-native';
+import { ENDERECO_DA_PRIVACIDADE, ROTULOS } from '../lib/rotulosDasDefinicoes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Input } from '../components/Input';
+import { SeletorDeTexto } from '../components/SeletorDeTexto';
+import { RecuperarPassword } from '../components/RecuperarPassword';
 import { useAuth } from '../state/auth';
 import { hapticImpact, hapticNotification, hapticSelection } from '../lib/haptics';
 import { colors, radii, spacing, type } from '../theme';
@@ -36,6 +41,8 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // O "Forgot password?" (22/11): a recuperação por código no lugar do formulário.
+  const [aRecuperar, setARecuperar] = useState(false);
 
   // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -47,6 +54,10 @@ export function AuthScreen() {
   // incluído) ficar visível. 'keyboardWillShow' anima em sincronia com o
   // teclado no iOS; noutras plataformas só existe o 'Did'.
   const scrollRef = useRef<ScrollView>(null);
+  // O "next" do teclado passa ao campo seguinte, e o "go" da password entra
+  // (28/11, B6 da análise do iPhone: o return não fazia nada).
+  const emailRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
   useEffect(() => {
     const evt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const sub = Keyboard.addListener(evt, () => {
@@ -120,7 +131,11 @@ export function AuthScreen() {
   };
 
   return (
-    <Pressable onPress={Keyboard.dismiss} style={styles.root}>
+    // `accessible={false}` (28/11, B0 da análise do iPhone): um Pressable é um
+    // elemento de acessibilidade por omissão e juntava o ecrã inteiro num só. O
+    // VoiceOver (e o Maestro, que vê o mesmo) não chegava ao Email, à Password nem
+    // ao "Sign in". O toque fora continua a fechar o teclado.
+    <Pressable accessible={false} onPress={Keyboard.dismiss} style={styles.root}>
       {/* Background Gradient */}
       <LinearGradient
         colors={['#0F0F12', '#060608']}
@@ -165,35 +180,19 @@ export function AuthScreen() {
               },
             ]}
           >
-            {/* Custom Tab Switcher matching the screenshot exactly */}
-            <View style={styles.customTabs}>
-              <Pressable
-                onPress={() => {
-                  hapticSelection();
-                  setMode(0);
-                  setError(null);
-                  setInfo(null);
-                }}
-                style={[styles.tabButton, mode === 0 && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, mode === 0 && styles.tabTextActive]}>
-                  Sign in
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  hapticSelection();
-                  setMode(1);
-                  setError(null);
-                  setInfo(null);
-                }}
-                style={[styles.tabButton, mode === 1 && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, mode === 1 && styles.tabTextActive]}>
-                  Create account
-                </Text>
-              </Pressable>
-            </View>
+            {aRecuperar ? <>
+              <Text style={styles.recuperarTitulo}>Reset your password</Text>
+              <RecuperarPassword emailInicial={identifier} aoVoltar={() => setARecuperar(false)} />
+            </> : <>
+            {/* Entrar ou criar conta: texto com a linha de luz (28/11, E6 da análise
+                do iPhone), o seletor da gaveta; era uma pílula. */}
+            <SeletorDeTexto
+              rotulo="Sign in or create an account"
+              opcoes={[{ id: 0, label: 'Sign in' }, { id: 1, label: 'Create account' }]}
+              valor={mode}
+              aoEscolher={(m) => { setMode(m); setError(null); setInfo(null); }}
+              style={styles.seletor}
+            />
 
             {/* Inputs Section */}
             <View style={styles.inputsWrap}>
@@ -207,37 +206,52 @@ export function AuthScreen() {
                     autoCapitalize="none"
                     autoCorrect={false}
                     textContentType="username"
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => emailRef.current?.focus()}
                     containerStyle={styles.inputCustom}
                   />
+                  {/* Criar conta pede um email (28/11, B5: dizia "Email or username"). */}
                   <Input
+                    ref={emailRef}
                     icon="mail-outline"
-                    placeholder="Email or username"
+                    placeholder="Email"
                     value={email}
                     onChangeText={setEmail}
                     autoCapitalize="none"
                     keyboardType="email-address"
                     textContentType="emailAddress"
                     autoComplete="email"
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
                     containerStyle={styles.inputCustom}
                   />
                 </>
               ) : (
+                // Entrar aceita o email OU o username (`identifier`; 28/11, B5: dizia só "Email").
                 <Input
                   icon="person-outline"
-                  placeholder="Email"
+                  placeholder="Email or username"
                   value={identifier}
                   onChangeText={setIdentifier}
                   autoCapitalize="none"
                   autoCorrect={false}
                   textContentType="username"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => passwordRef.current?.focus()}
                   containerStyle={styles.inputCustom}
                 />
               )}
               <Input
+                ref={passwordRef}
                 icon="lock-closed-outline"
                 placeholder="Password"
                 value={password}
                 onChangeText={setPassword}
+                returnKeyType="go"
+                onSubmitEditing={() => { if (!loading) void submit(); }}
                 secureTextEntry={!showPassword}
                 textContentType={mode === 1 ? 'newPassword' : 'password'}
                 containerStyle={[styles.inputCustom, error ? styles.inputError : null]}
@@ -264,6 +278,9 @@ export function AuthScreen() {
               <Pressable
                 onPress={() => {
                   hapticSelection();
+                  setError(null);
+                  setInfo(null);
+                  setARecuperar(true);
                 }}
                 style={styles.forgotBtn}
                 hitSlop={6}
@@ -293,6 +310,20 @@ export function AuthScreen() {
                 </Text>
               )}
             </Pressable>
+            </>}
+
+            {/* O que a app guarda e as regras (11/11), antes de criar a conta. */}
+            <Text style={styles.legalText}>
+              By continuing, you agree to the{' '}
+              <Text
+                accessibilityRole="link"
+                style={styles.legalLink}
+                onPress={() => { void Linking.openURL(ENDERECO_DA_PRIVACIDADE).catch(() => {}); }}
+              >
+                {ROTULOS.privacidade}
+              </Text>
+              .
+            </Text>
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -331,39 +362,7 @@ const styles = StyleSheet.create({
   formContainer: {
     width: '100%',
   },
-  customTabs: {
-    flexDirection: 'row',
-    backgroundColor: '#111116',
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: '#242430',
-    padding: 4,
-  },
-  tabButton: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    backgroundColor: 'transparent',
-  },
-  tabButtonActive: {
-    backgroundColor: '#202028',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#8E8E93',
-  },
-  tabTextActive: {
-    color: '#FFFFFF',
-  },
+  seletor: { justifyContent: 'center' },
   inputsWrap: {
     gap: spacing.md,
     marginTop: spacing.lg,
@@ -381,6 +380,12 @@ const styles = StyleSheet.create({
   },
   eyeBtn: {
     paddingLeft: spacing.sm,
+  },
+  recuperarTitulo: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textAlign: 'center',
   },
   forgotBtn: {
     alignSelf: 'flex-end',
@@ -402,6 +407,17 @@ const styles = StyleSheet.create({
     color: colors.spotify,
     marginTop: spacing.md,
     textAlign: 'center',
+  },
+  legalText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textTertiary,
+    marginTop: spacing.md,
+    textAlign: 'center',
+  },
+  legalLink: {
+    color: colors.textSecondary,
+    textDecorationLine: 'underline',
   },
   submitBtn: {
     backgroundColor: colors.text,

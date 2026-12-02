@@ -59,7 +59,8 @@ caso('a lista de entrada e as prateleiras não se alteram', () => {
   assert.deepEqual(prateleira.map((t) => t.sourceId), ['x', 'y']);
 });
 caso('só se mostram numa playlist em que se pode mexer, sem pesquisa, depois da tabela', () => {
-  assert.match(PLAYLISTS, /\{canEdit && !query\.trim\(\) \? <SugestoesDaPlaylist faixas=\{tracks\} aoJuntar=\{juntarSugestao\} \/> : null\}<\/>\}<\/ContentScroll>/);
+  // Com a lista carregada (28/11: o cabeçalho desenha-se já a carregar, a lista não).
+  assert.match(PLAYLISTS, /\{canEdit && !query\.trim\(\) \? <SugestoesDaPlaylist faixas=\{tracks\} aoJuntar=\{juntarSugestao\} \/> : null\}<\/>\}<\/>\}<\/ContentScroll>/);
   assert.ok(PLAYLISTS.indexOf('<SugestoesDaPlaylist') > PLAYLISTS.indexOf('<TrackTable'));
 });
 caso('juntar é o `addTracksToPlaylist` de sempre, e relê-se por baixo (a lista e a contagem acertam)', () => {
@@ -97,6 +98,27 @@ caso('a casca lê-a ao arrancar, e as Definições mudam-na ao vivo e guardam-na
   assert.match(NAVEGADOR, /useEffect\(\(\) => \{ void getDoisTons\(\)\.then\(definirDoisTons\); \}, \[\]\);/);
   assert.match(DEFINICOES, /<ToggleLine label="Two-tone covers" description="[^"]+" value=\{doisTons\} onChange=\{\(v\) => \{ setDoisTonsState\(v\); definirDoisTons\(v\); void setDoisTons\(v\); \}\} \/>/);
   assert.match(DEFINICOES, /useEffect\(\(\) => \{ void getDoisTons\(\)\.then\(setDoisTonsState\); \}, \[\]\);/);
+});
+
+console.log('\no layout e o fundo do Now Playing (5/11)');
+caso('escolhem-se em Appearance, com o Classic e a capa de origem', () => {
+  assert.match(DEFINICOES, /useState<DisposicaoEscolhida>\('classico'\)/);
+  assert.match(DEFINICOES, /useState<FundoDoLeitor>\('capa'\)/);
+  assert.match(DEFINICOES, /<ChoiceLine label="Now Playing layout"[^\n]*choices=\{\[\['classico', 'Classic'\], \['cinema', 'Cinema'\]\]\}/);
+  assert.match(DEFINICOES, /<ChoiceLine label="Now Playing background"[^\n]*choices=\{\[\['capa', 'Artwork'\], \['artista', 'Artist photo'\]\]\}/);
+});
+caso('mudam ao vivo e ficam guardados, e a casca lê-os ao arrancar', () => {
+  assert.match(DEFINICOES, /definirDisposicaoDoLeitor\(d\); void setDisposicaoDoLeitor\(d\);/);
+  assert.match(DEFINICOES, /definirFundoDoLeitor\(f\); void setFundoDoLeitor\(f\);/);
+  assert.match(NAVEGADOR, /getDisposicaoDoLeitor\(\)\.then\(definirDisposicaoDoLeitor\)/);
+  assert.match(NAVEGADOR, /getFundoDoLeitor\(\)\.then\(definirFundoDoLeitor\)/);
+});
+caso('no Cinema somem as opções da capa grande, que lá não fariam nada', () => {
+  // Num Revelar (22/11): o lugar fecha-se e o resto sobe com ele, em vez de saltar.
+  for (const rotulo of ['ChoiceLine label="Now Playing effect"', 'ToggleLine label="3D cover"']) {
+    assert.ok(DEFINICOES.includes(`<Revelar aberto={disposicao !== 'cinema'}>{() => <${rotulo}`), rotulo);
+  }
+  assert.ok(DEFINICOES.includes(`<Revelar aberto={disposicao !== 'cinema' && glitch !== 'off'}>{() => <ChoiceLine label="Effect strength"`));
 });
 
 if (falhas) { console.log(`\n${falhas} falha(s)`); process.exit(1); }

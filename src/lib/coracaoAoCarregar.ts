@@ -15,7 +15,7 @@
  *   outro aparelho mudam o estado sem animação: o `pulso` é que a dispara.
  *
  * Sem imports: os números das duas versões vêm daqui
- * (`scripts/test-coracao-ao-carregar.ts`).
+ * (`scripts/test-coracao-e-menus.ts`).
  */
 
 export type AnimacaoDoCoracao = 'por' | 'tirar';
