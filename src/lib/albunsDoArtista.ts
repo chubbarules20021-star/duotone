@@ -29,6 +29,7 @@ export type CancaoComArtistas = {
   reproducoes?: string | null;
   /** E o álbum (o link `MPREb_...`): é por ele que se sabe o ano da música. */
   album?: string | null;
+  capa?: string;
 };
 export type Prova = { videoId: string | null; titulo: string };
 
@@ -112,6 +113,15 @@ export function fotoDoCanal(resposta: unknown): string | null {
   return null;
 }
 
+function capaDaCancao(lista: unknown): string | undefined {
+  if (!Array.isArray(lista)) return undefined;
+  const melhor = lista.filter(t => typeof t?.url === 'string'
+    && /^https:\/\/(?:[\w-]+\.)?(?:googleusercontent\.com|ggpht\.com)\//i.test(t.url)
+    && Number(t.width) > 0 && t.width === t.height)
+    .sort((a, b) => b.width - a.width)[0];
+  return melhor ? quadrada(melhor.url) : undefined;
+}
+
 function quadrada(url: string): string {
   return /=w\d+-h\d+/.test(url) ? url.replace(/=w\d+-h\d+(-p)?/, '=w600-h600-p') : url;
 }
@@ -142,7 +152,8 @@ export function lerRadioDoYtMusic(resposta: unknown): CancaoComArtistas[] {
     // faixa de áudio traz o álbum e o ano, e fica sem número (16/10).
     const reproducoes = texto(v.longBylineText).split('•').map((p) => p.trim())
       .find((p) => /^[\d.,]+\s*[KMB]?\s+(?:views|plays)$/i.test(p)) ?? null;
-    fora.push({ videoId, titulo, artistas, duracaoSec: segundos(texto(v.lengthText).trim()), ...(reproducoes ? { reproducoes } : {}) });
+    const capa = capaDaCancao(v.thumbnail?.thumbnails);
+    fora.push({ videoId, titulo, artistas, duracaoSec: segundos(texto(v.lengthText).trim()), ...(reproducoes ? { reproducoes } : {}), ...(capa ? { capa } : {}) });
   }
   return fora;
 }
@@ -198,7 +209,8 @@ export function lerCancoesComArtistas(resposta: unknown): CancaoComArtistas[] {
       const doAlbum = (Array.isArray(t?.runs) ? t.runs : []).find((r: any) => /^MPREb_/.test(r?.navigationEndpoint?.browseEndpoint?.browseId ?? ''));
       if (!album && typeof doAlbum?.text === 'string') album = doAlbum.text;
     }
-    fora.push({ videoId, titulo, artistas, duracaoSec: segundos(tempo), reproducoes, album });
+    const capa = capaDaCancao(it.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails);
+    fora.push({ videoId, titulo, artistas, duracaoSec: segundos(tempo), reproducoes, album, ...(capa ? { capa } : {}) });
   }
   return fora;
 }
