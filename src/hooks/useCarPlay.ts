@@ -3,6 +3,8 @@ import { cachedAlbumArtwork } from '../api/albumArtwork';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
+import { displayArtist, tituloDaFaixa } from '../lib/artistName';
+import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { getLikedSongs } from '../api/library';
 import { getPlaylistTracks } from '../api/playlists';
 import { pesquisarFaixas } from '../api/search';
@@ -39,7 +41,7 @@ export function useCarPlay() {
         const token = String(++serial);
         tracks.set(token, { track, queue: list, account: owner });
         if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
-        return { title: track.title, detail: track.artist ?? '', token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
+        return { title: tituloDaFaixa(track), detail: displayArtist(track), token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
       });
     }
     const sub = native.addListener('onRequest', async (req: Request) => {
@@ -47,7 +49,7 @@ export function useCarPlay() {
       let rows: Row[] = [];
       try {
         if (owner && req.action === 'liked') {
-          const list = await getLikedSongs();
+          const list = await lerFaixas(getLikedSongs);
           if (active && account() === owner) rows = rowsFor(list, owner);
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
@@ -58,7 +60,7 @@ export function useCarPlay() {
             const token = String(++serial);
             tracks.set(token, { track, queue: player.queue, account: owner });
             if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
-            return { title: track.title, detail: track.artist ?? '', token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
+            return { title: tituloDaFaixa(track), detail: displayArtist(track), token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
           });
         } else if (owner && req.action === 'playlists') {
           await usePlaylists.getState().carregar();
