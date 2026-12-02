@@ -131,7 +131,14 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       menu("Playlists", "Your library", symbol: "square.stack") { [weak self] in self?.open("playlists", title: "Playlists") },
       menu("Search", "Find music", symbol: "magnifyingglass") { [weak self] in self?.showSearch() }
     ]
-    interfaceController.setRootTemplate(CPListTemplate(title: "Duotone", sections: [CPListSection(items: items)]), animated: false, completion: nil)
+    let root = CPListTemplate(title: "Duotone", sections: [CPListSection(items: items)])
+    interfaceController.setRootTemplate(root, animated: false, completion: nil)
+    let currentConnection = connection
+    CarPlayRequests.shared.request("recent") { [weak self, weak root] rows in
+      guard let self = self, self.connection == currentConnection, let root = root,
+            let shelf = self.coverShelf(rows, title: "Recently Played", action: "recent") else { return }
+      root.updateSections([CPListSection(items: [shelf]), CPListSection(items: items)])
+    }
   }
 
   public func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnect interfaceController: CPInterfaceController) {
@@ -163,7 +170,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     controller?.pushTemplate(loading, animated: true, completion: nil)
     CarPlayRequests.shared.request(action, value: value) { [weak self, weak loading] rows in
       guard let self = self, self.connection == currentConnection, let loading = loading else { return }
-      var items = rows.prefix(CPListTemplate.maximumItemCount).map { row in
+      var items = rows.prefix(max(1, CPListTemplate.maximumItemCount - 1)).map { row in
         let item = self.menu(row["title"] ?? "Untitled", row["detail"]) { [weak self] in
           guard let self = self, let token = row["token"] else { return }
           if action == "playlists" {
