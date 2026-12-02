@@ -4,13 +4,12 @@ on:
 jobs:
   update:
     name: Publish compatible iOS update
+    type: update
     environment: production
-    image: sdk-57
-    steps:
-      - uses: eas/checkout
-        with:
-          ref: carplay-midnight
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: Publish update
-        run: npx --yes eas-cli@latest update --channel midnight --platform ios --environment production --message "Midnight iOS update" --non-interactive
+    params:
+      channel: midnight
+      platform: ios
+      message: Midnight iOS update
+    hooks:
+      after_checkout:
+        - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
