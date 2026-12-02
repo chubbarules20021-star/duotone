@@ -1,3 +1,4 @@
+import * as Updates from 'expo-updates';
 import { PainelDeSaude } from '../components/PainelDeSaude';
 import { souAdministrador } from '../api/painelDeSaude';
 import { loadCapaIOS, useCapaIOS } from '../state/capaIOS';
@@ -98,6 +99,34 @@ export function SettingsScreen({ navigation }: Props) {
   const [painelAberto, setPainelAberto] = useState(false);
   useEffect(() => { let vivo = true; void souAdministrador(contaDoPainel).then((v) => { if (vivo) setAdministrador(v); }); return () => { vivo = false; }; }, [contaDoPainel]);
   const offline=useOfflineMode();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const updateState = Updates.useUpdates();
+  const checkForAppUpdate = async () => {
+    if (checkingUpdate) return;
+    if (!Updates.isEnabled) {
+      Alert.alert('Updates unavailable', 'This build does not support over-the-air updates.');
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      if (updateState.isUpdatePending) {
+        Alert.alert('Update ready', 'Close and reopen Duotone when you have finished listening.');
+        return;
+      }
+      const result = await Updates.checkForUpdateAsync();
+      if (!result.isAvailable) {
+        Alert.alert('Up to date', 'No compatible update is available.');
+        return;
+      }
+      const downloaded = await Updates.fetchUpdateAsync();
+      Alert.alert(downloaded.isNew ? 'Update ready' : 'Update checked',
+        'Close and reopen Duotone when you have finished listening to apply any downloaded update.');
+    } catch (error) {
+      Alert.alert('Unable to check for updates', error instanceof Error ? error.message : 'Please try again later.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
   // O título encolhe ao rolar (3/10, lib/tituloQueEncolhe.ts).
   const cab = useCabecalhoQueEncolhe();
   const coverStyle = useCapaIOS(s => s.style);
@@ -622,6 +651,10 @@ export function SettingsScreen({ navigation }: Props) {
 
         {/* O relatório vai pela folha de partilha: quem precisa dele é quem o
             vai mandar a alguém. */}
+        {Platform.OS === 'ios' && <Grupo titulo="Software Update" rodape="Compatible updates download automatically on launch and apply the next time you open Duotone.">
+          <Linha icone="refresh-outline" rotulo="Check for Updates" valor={checkingUpdate ? 'Checking…' : updateState.isUpdatePending ? 'Ready to install' : null} chevron aoTocar={() => { void checkForAppUpdate(); }} />
+          <Linha icone="information-circle-outline" rotulo="Update channel" valor={Updates.channel || 'Not enabled'} />
+        </Grupo>}
         <Grupo titulo="About" rodape="If a song won't play, send this so it can be fixed.">
           <Linha icone="information-circle" rotulo={ROTULOS.versao} valor={APP_VERSION} />
           <Linha
