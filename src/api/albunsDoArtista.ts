@@ -128,7 +128,8 @@ async function procurar(nome: string, alvo: string, provas: Prova[], escolhido: 
   const daLista = todas ? lerCancoesComArtistas(await lerNoYtMusic(todas)) : [];
   const albuns = lidos.map(paraLista);
   const recente = maisRecente(lidos);
-  const cancoes = daLista.length ? daLista : topo;
+  const capasDoTopo = new Map(topo.filter(c => c.capa).map(c => [c.videoId, c.capa]));
+  const cancoes = (daLista.length ? daLista : topo).map(c => c.capa ? c : { ...c, capa: capasDoTopo.get(c.videoId) });
   return {
     albuns,
     maisRecente: recente ? albuns.find((a) => a.id === recente.id) ?? null : null,
@@ -176,8 +177,8 @@ function paraFaixa(c: CancaoComArtistas, nome: string): Track {
     sourceId: c.videoId,
     title: c.titulo,
     artist: nomes.length ? nomes.join(' & ') : nome,
-    album: null,
-    artworkUrl: `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
+    album: c.album ?? null,
+    artworkUrl: c.capa ?? `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
     durationSeconds: c.duracaoSec,
   };
 }
