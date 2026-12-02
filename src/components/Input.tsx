@@ -17,9 +17,10 @@ interface Props extends TextInputProps {
   onClear?: () => void;
   containerStyle?: StyleProp<ViewStyle>;
   right?: React.ReactNode;
+  inputRef?: React.Ref<TextInput>;
 }
 
-export function Input({ icon, onClear, containerStyle, right, ...rest }: Props) {
+export function Input({ icon, onClear, containerStyle, right, inputRef, ...rest }: Props) {
   const theme = useTheme((s) => s.theme);
   return (
     <View style={[styles.wrap, containerStyle]}>
@@ -27,6 +28,7 @@ export function Input({ icon, onClear, containerStyle, right, ...rest }: Props) 
         <Ionicons name={icon} size={17} color={colors.textTertiary} />
       ) : null}
       <TextInput
+        ref={inputRef}
         placeholderTextColor={colors.textTertiary}
         selectionColor={theme.color}
         style={styles.input}
