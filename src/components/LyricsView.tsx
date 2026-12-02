@@ -70,17 +70,17 @@ export function LyricsView({track,visible,escala=1}:{track:Track;visible:boolean
     if(manual||!synced)return;
     const y=offsets.current[index];
     if(index>=0&&y===undefined)return;
-    scroll.current?.scrollTo({y:Math.max(0,(y??0)-height*0.28),animated:!reduced&&previous.current>=0&&Math.abs(index-previous.current)<5});
+    scroll.current?.scrollTo({y:Math.max(0,(y??0)-height*0.32),animated:!reduced&&previous.current>=0&&Math.abs(index-previous.current)<5});
     previous.current=index;
   },[index,manual,height,revision,synced,reduced]);
-  const pauseFollowing=()=>{setManual(true);if(resume.current)clearTimeout(resume.current);resume.current=setTimeout(()=>setManual(false),5000);};
+  const pauseFollowing=()=>{setManual(true);if(resume.current)clearTimeout(resume.current);resume.current=setTimeout(()=>setManual(false),8000);};
   const retry=()=>void ensureLyrics(track,true);
   return <View style={styles.root}>
     {!entry||entry.status==='loading'?<View style={styles.center}><ActivityIndicator color="#fff" /><Text style={styles.note}>Loading lyrics…</Text></View>:
       entry.status==='error'||entry.status==='missing'||data?.instrumental?
         <SemLetra tipo={data?.instrumental?'instrumental':entry.status==='missing'?'semLetra':'letraFalhou'} mensagem={entry.message} visible={visible} aoRepetir={retry} />:
       <>
-        <View style={{flex:1,overflow:'hidden'}}><ScrollView ref={scroll} onLayout={e=>setHeight(e.nativeEvent.layout.height)} onContentSizeChange={()=>setRevision(v=>v+1)} {...({onWheel:pauseFollowing,style:{touchAction:'pan-y'}} as any)} onScrollBeginDrag={pauseFollowing} onTouchStart={pauseFollowing} showsVerticalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:24,paddingTop:height*0.28,paddingBottom:height*0.65}}>
+        <View style={{flex:1,overflow:'hidden'}}><ScrollView ref={scroll} onLayout={e=>setHeight(e.nativeEvent.layout.height)} onContentSizeChange={()=>setRevision(v=>v+1)} {...({onWheel:pauseFollowing,style:{touchAction:'pan-y'}} as any)} onScrollBeginDrag={pauseFollowing}  showsVerticalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:24,paddingTop:height*0.28,paddingBottom:height*0.65}}>
           {synced?lines.map((line,i)=><LinhaDaLetra key={`${key}:${i}`} text={line.text} timeMs={line.timeMs} index={i} estado={estadoDaLinha(i,index)} refrao={i===linhaDoRefrao} reduced={reduced} visible={visible} tamanho={tamanho.linha} onLayout={guardarAltura} onPress={tocarDaLinha} />):<Text style={[styles.words,tamanho.texto]}>{data?.plainLyrics}</Text>}
         </ScrollView>
         </View>
@@ -88,7 +88,7 @@ export function LyricsView({track,visible,escala=1}:{track:Track;visible:boolean
             o "LRCLIB" em baixo emolduravam a letra sem acrescentar nada, e os
             dois degradês sobre o scroll liam-se como barras em vez de desvanecer. */}
         {manual&&synced&&<View style={styles.footer}>
-          <Pressable disabled={!visible} accessibilityRole="button" onPress={()=>setManual(false)} hitSlop={8}><Text style={styles.follow}>Follow lyrics</Text></Pressable>
+          <Pressable disabled={!visible} accessibilityRole="button" onPress={()=>setManual(false)} hitSlop={8}><View style={{flexDirection:'row',alignItems:'center',gap:6}}><Ionicons name="locate-outline" size={16} color="#fff"/><Text style={styles.follow}>Resume synced lyrics</Text></View></Pressable>
         </View>}
       </>}
   </View>;
@@ -104,5 +104,5 @@ const styles=StyleSheet.create({
     backgroundColor:'rgba(255,255,255,0.12)',borderWidth:StyleSheet.hairlineWidth,borderColor:'rgba(255,255,255,0.18)'},
   retryTexto:{color:'#fff',fontSize:14,fontWeight:'600'},
   line:{paddingVertical:9},words:{color:'#fff',fontSize:23,lineHeight:31,fontWeight:'700'},
-  footer:{paddingHorizontal:24,paddingTop:6,flexDirection:'row',alignItems:'center',justifyContent:'flex-end'},follow:{color:'#fff',fontSize:11,fontWeight:'600'},
+  footer:{paddingHorizontal:24,paddingTop:6,flexDirection:'row',alignItems:'center',justifyContent:'flex-end'},follow:{color:'#fff',fontSize:13,fontWeight:'700',paddingVertical:9},
 });
