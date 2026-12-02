@@ -1,10 +1,11 @@
-import 'react-native-url-polyfill/auto';
 import { useCarPlay } from './src/hooks/useCarPlay';
-import { startConnectivity,useConnectivity } from './src/state/connectivity';
+import 'react-native-url-polyfill/auto';
+import { confirmarLigacao,desconfirmarLigacao,startConnectivity,useConnectivity } from './src/state/connectivity';
+import { aoChegarRespostaDoSupabase } from './src/lib/fetchDoSupabase';
 import { loadRecommendationFeedback,useRecommendationFeedback } from './src/state/recommendationFeedback';
 import { refreshSuggestionPreferences } from './src/state/recomendacoes';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {useLyricsPrefetch} from './src/hooks/useLyricsPrefetch';
 import { useComandosDoAparelho } from './src/lib/connectSync';
 import { esquecerCapasAquecidas, useAquecerCapas } from './src/hooks/useAquecerCapas';
@@ -17,10 +18,15 @@ import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { UpdateSheet } from './src/components/UpdateSheet';
+import { AtividadeAoVivo } from './src/hooks/useAtividadeAoVivo';
+import { ProvedorDoTeclado } from './src/components/Teclado';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { definirEstiloDaCapaDoEcraBloqueado } from './modules/duotone-remote-commands';
 import {
   getAutoplayRadio,
+  getCapaDoEcraBloqueadoADoisTons,
   getKeepAwake,
+  getPreAmpAutomaticoGuardado,
   getRepeatMode,
   getShowRewindButton,
   getShuffle,
@@ -32,20 +38,23 @@ import {
   getCrossfadeSegundos,
   getIntensidadeDoSmartShuffle,
   getVolumeNormalization,
+  getLimiteDoAudio,
   loadPrefsCache,
 } from './src/lib/prefs';
 import { activateKeepAwakeAsync } from 'expo-keep-awake';
-import { carregarFixados, idsProtegidos, podeLimpar } from './src/lib/downloadsFixados';
+import { carregarFixados, esquecerPedidos, podeLimpar, useDownloadsFixados } from './src/lib/downloadsFixados';
 import { loadLoudnessCache } from './src/lib/loudnessCache';
 import { supabase } from './src/lib/supabase';
 import {
   invalidateStaleAudioCache,
   loadCachedAudioIndex,
   migrateAudioCacheToDocuments,
-  pruneAudioCacheLRU,
+  iniciarLimpezaAutomaticaDoAudio,
+  pedirLimpezaDoAudio,
   limparParciaisEsquecidos,
   listarDescarregados,
   definirDescarregadorNativo,
+  definirLimiteDoAudioGuardado,
 } from './src/lib/youtubeCache';
 import { retireBackgroundInboxCheck } from './src/lib/backgroundInbox';
 import { registarAntesDeSair, useAuth } from './src/state/auth';
@@ -54,19 +63,21 @@ import { startTrackAdjustmentSync } from './src/state/trackAdjustments';
 import { iniciarPresets } from './src/state/presets';
 import { iniciarModoCarro } from './src/state/carro';
 import { iniciarRecomendado } from './src/state/recomendado';
-import { definirEmSegundoPlano, definirGuardarEscutaPorEnviar, definirPodeTocarSemRede, usePlayer } from './src/state/player';
+import { definirEmSegundoPlano, definirGuardarEscutaPorEnviar, definirPodeTocarSemRede, definirScrobbler, usePlayer } from './src/state/player';
+import { carregarScrobbling, scrobblerDoListenBrainz } from './src/state/scrobbling';
 import { guardarEscutaPorEnviar, instalarEnvioDeEscutas } from './src/state/escutasPorEnviar';
-import { tocaSemRede } from './src/lib/descarregarFaixa';
+import { ouveSemRedeNesteAparelho, tocaSemRede } from './src/lib/descarregarFaixa';
 import { descarregadorNativo } from './modules/duotone-download';
 import { useTheme } from './src/state/theme';
 import { useAcompanharCapa } from './src/hooks/useAcompanharCapa';
-import { useRecomendacoes } from './src/state/recomendacoes';
+import { iniciarCopiaDaHome, useRecomendacoes } from './src/state/recomendacoes';
 import { useMisturaDoDia } from './src/state/misturaDoDia';
 import { usePlaylists } from './src/state/playlists';
 import { useOuvirJuntos } from './src/state/ouvirJuntos';
 import { useSeguirAmigo } from './src/state/seguirAmigo';
-import { aquecerPerfilProprio, limparCachePerfil } from './src/lib/cachePerfil';
+import { aquecerPerfilProprio, hidratarPerfilProprio, limparCachePerfil } from './src/lib/cachePerfil';
 import { sincronizarPreferencias } from './src/lib/prefsSync';
+import { reporOQueEDaConta } from './src/state/prefsDaConta';
 import { ResumoDoMes } from './src/components/ResumoDoMes';
 import { Abertura } from './src/components/Abertura';
 import { iniciarEventos } from './src/lib/eventos';
@@ -75,9 +86,11 @@ import { limparPerfisPublicos } from './src/state/perfisPublicos';
 import { iniciarArtistasFavoritos, useArtistasFavoritos } from './src/state/artistasFavoritos';
 import { iniciarNovosLancamentos } from './src/state/novosLancamentos';
 import { useAparencia } from './src/state/aparencia';
+import { lerPermitirExplicitas } from './src/state/explicitas';
 import { carregarArtistasDosVideos } from './src/state/artistasDosVideos';
 import { limparVerificacao } from './src/state/verificacaoDaBiblioteca';
 import { useSaved } from './src/state/saved';
+import { lerDescarregarGostadas } from './src/state/gostadasNoAparelho';
 import { instalarSaudeDaApp } from './src/state/saudeDaApp';
 import { ligarMedicoes } from './src/state/medicoes';
 import { ligarTempoAteAoSom } from './src/state/tempoAteAoSom';
@@ -87,6 +100,10 @@ import { iniciarMedidorDoFolego } from './src/state/folego';
 import { iniciarEnergiaEmSegundoPlano } from './src/state/energiaEmSegundoPlano';
 import { carregarRecentes, instalarRecentes } from './src/state/recentes';
 import { BarreiraDeErros } from './src/components/BarreiraDeErros';
+
+// Uma resposta do Supabase prova que há internet, mesmo com o teste do NetInfo a
+// falhar (26/11, `confirmarLigacao`). Antes de qualquer pedido: a sessão é o primeiro.
+aoChegarRespostaDoSupabase(confirmarLigacao, desconfirmarLigacao);
 
 // Antes de qualquer ecrã: o handler global dos erros, o que ficou da abertura
 // anterior e o relógio do arranque. Ver `state/saudeDaApp.ts`.
@@ -110,8 +127,12 @@ vigiarOLeitor();
 // escutas sem rede ficam guardadas e seguem quando ela volta; e no iPhone a
 // fila sem rede só pára no que está no telemóvel.
 definirGuardarEscutaPorEnviar(guardarEscutaPorEnviar);
+// O scrobbling (16/11): direto ao ListenBrainz, só com o token deste aparelho.
+definirScrobbler(scrobblerDoListenBrainz);
+void carregarScrobbling();
 instalarEnvioDeEscutas();
-if (Platform.OS === 'ios') definirPodeTocarSemRede(tocaSemRede);
+// No PC (25/11) também, com a casca em Tauri: os downloads e o que tocou inteiro.
+if (Platform.OS === 'ios' || ouveSemRedeNesteAparelho()) definirPodeTocarSemRede(tocaSemRede);
 // O download do áudio fora do JavaScript (4/10, auditoria 4.1): os bocados vão
 // do URLSession direto para o disco e o Opus converte-se no Swift. Sem o
 // módulo no binário (uma build anterior), o download continua pelo JS.
@@ -185,16 +206,24 @@ export default function App() {
 
   useEffect(() => {
     if (!userId||offline) return;
-    // Personal edition: do not publish social listening presence.
+
     // As preferências passam a viver na conta: reinstalar deixa de as apagar.
     const pararPrefs = sincronizarPreferencias(userId, (chaves) => {
+      // No PC a casca lê no arranque a capa 3D, os dois tons, o layout, o fundo, a cor e o
+      // Discord: num aparelho novo eles chegam da conta DEPOIS, e só valiam no arranque
+      // seguinte (22/11: a Preview com "3D cover" ligado mostrava a capa plana). Volta a lê-los.
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('duotone:prefs-restauradas', { detail: chaves }));
+      }
+      // Os "Pinned" e a gaveta desta conta chegaram: aparecem já (28/11).
+      reporOQueEDaConta(chaves);
       // O EQ padrão desta plataforma chegou da conta (a app foi reinstalada): passa a valer já, a
       // partir da faixa seguinte, e não só no próximo arranque.
       if (!chaves.some((chave) => chave.startsWith('pref:eqPadrao'))) return;
       void getEqPadrao().then((ganhos) => usePlayer.setState({ padraoGanhos: ganhos })).catch(() => {});
-    });
+    // Os da conta anterior saíram do aparelho (28/11): a lateral e a gaveta largam-nos.
+    }, reporOQueEDaConta);
     const pararEventos = iniciarEventos(userId);
-    // Personal edition: no friend polling or shared sessions.
     // Fechar a app nao e sair de uma sessao de escuta: se ficou uma aberta,
     // volta-se a entrar nela em silencio. Sair e uma decisao, e faz-se pela
     // barra.
@@ -205,11 +234,33 @@ export default function App() {
     return () => {
       pararPrefs(); pararEventos();
       useOuvirJuntos.getState().desligar();
+    };
+  }, [userId,offline]);
+
+  // O Social e as cópias do perfil são da CONTA, não da rede (10/11). Estavam no
+  // efeito de cima, e perder a rede no comboio corria a limpeza de quem sai da
+  // conta: o Social ficava vazio, a mensagem a meio de escrever perdia-se e o
+  // perfil deixava de ter cópia. Sem rede ficam como estavam (com a faixa "No
+  // internet connection"), e as leituras falhadas não apagam nada.
+  useEffect(() => {
+    if (!userId) return;
+    void hidratarPerfilProprio(userId);
+
+    return () => {
+
       limparCachePerfil();
       esquecerCapasAquecidas();
       limparPerfisPublicos();
     };
-  }, [userId,offline]);
+  }, [userId]);
+  // Ao voltar a rede, o Social relê (as leituras sem rede falharam e ficaram assim).
+  const estavaSemRede = useRef(false);
+  useEffect(() => {
+    if (offline) { estavaSemRede.current = true; return; }
+    if (!estavaSemRede.current || !userId) return;
+    estavaSemRede.current = false;
+
+  }, [offline, userId]);
 
   // O relatório do Library check é da biblioteca de quem sai. Só a conta o
   // apaga: com o efeito de cima, uma quebra de rede levava-o a meio.
@@ -231,8 +282,14 @@ export default function App() {
     if (!userId||offline) return;
     let active=true;
     void loadRecommendationFeedback(userId).then(()=>{if(active)void useRecomendacoes.getState().carregar();});
-    return () => {active=false;useRecomendacoes.getState().limpar();useMisturaDoDia.getState().limpar();};
+    return () => {active=false;};
   }, [userId,offline]);
+  // As prateleiras da Home são da conta (10/11): perder a rede deixava-as vazias.
+  useEffect(() => {
+    if (!userId) return;
+    const pararCopia = iniciarCopiaDaHome(userId);
+    return () => {pararCopia();useRecomendacoes.getState().limpar();useMisturaDoDia.getState().limpar();};
+  }, [userId]);
 
   /**
    * As playlists saem com a conta.
@@ -262,6 +319,12 @@ export default function App() {
   },[offline]);
 
   useEffect(() => {
+    let saiu = false;
+    let pararLimpeza: (() => void) | undefined;
+    const hidratacoes: (() => void)[] = [];
+    const regresso = AppState.addEventListener('change', (estado) => {
+      if (estado === 'active') pedirLimpezaDoAudio();
+    });
     acompanharDownloads(); // também os downloads feitos antes de abrir o leitor
     init();
     // Hidrata preferências persistidas no arranque da app.
@@ -273,38 +336,49 @@ export default function App() {
       // precisa de espaço — era por isso que os downloads desapareciam.
       // Passaram para Documents; isto muda de sítio o que já estava lá.
       .then(() => migrateAudioCacheToDocuments())
-      // Os downloads pedidos TÊM de estar em memória antes da limpeza: sem
-      // eles, ela só protegeria a fila e apagava o que foi guardado de
-      // propósito. Na primeira abertura desta versão, o que já está em disco
-      // fica uma semana protegido (lib/downloadsExplicitos.ts).
+      // O teto escolhido nas Definições (11/11) tem de estar lido antes da
+      // primeira limpeza: com os 300 MB de origem, quem escolheu 2 GB perdia
+      // músicas ao abrir a app.
+      .then(() => getLimiteDoAudio().then(definirLimiteDoAudioGuardado))
+      // Lê os pedidos antes da limpeza, para retirar do registo os ficheiros
+      // antigos que saírem com o teto.
       .then(() => carregarFixados(() => listarDescarregados().map((f) => f.id)))
       .then(() => {
+      if (saiu) return;
       // Índice em memória dos downloads (badges "offline" nas listas).
       loadCachedAudioIndex();
+      // "Download Liked Songs" (15/11): ligada, junta as que faltam ao lote de
+      // downloads. Depois do registo dos pedidos, que é o que diz quais já estão.
+      lerDescarregarGostadas();
       // Arranque sem rede com a sessão restaurada numa faixa que não está no
       // telemóvel: passa, em pausa, para a primeira da fila que está. Só depois
       // do índice, que é o que diz o que está no disco.
       const ajustarSemRede = () => { usePlayer.getState().ajustarSessaoSemRede(); };
       if (usePlayer.persist.hasHydrated()) ajustarSemRede();
-      else usePlayer.persist.onFinishHydration(ajustarSemRede);
+      else hidratacoes.push(usePlayer.persist.onFinishHydration(() => { if (!saiu) ajustarSemRede(); }));
       // O que ficou a meio de tocar enquanto descarregava, noutra sessão.
       limparParciaisEsquecidos();
-      // Pruning LRU do cache de áudio — só no arranque, nunca durante a
-      // reprodução, e protegendo a fila restaurada da sessão anterior.
-      // Sem os pedidos lidos não se sabe o que proteger: fica para a próxima.
-      const prune = () => {
-        if (!podeLimpar()) return;
-        pruneAudioCacheLRU([
-          ...usePlayer.getState().queue.map((t) => t.sourceId),
-          ...idsProtegidos(),
-        ]);
+      // A fila inteira já não bloqueia a limpeza. Mantêm-se a faixa atual,
+      // a que o segundo motor pode ter preparada e as descargas em curso.
+      const ligarLimpeza = () => {
+        if (saiu || !podeLimpar()) return;
+        pararLimpeza = iniciarLimpezaAutomaticaDoAudio({
+          protegidos: () => {
+            const leitor = usePlayer.getState();
+            return [leitor.current?.sourceId, leitor.proximaFaixa()?.sourceId,
+              ...useDownloadsFixados.getState().aDescarregar].filter((id): id is string => !!id);
+          },
+          aoRemover: esquecerPedidos,
+        });
       };
-      if (usePlayer.persist.hasHydrated()) {if(!useConnectivity.getState().offline)prune();}
-      else usePlayer.persist.onFinishHydration(()=>{if(!useConnectivity.getState().offline)prune();});
+      if (usePlayer.persist.hasHydrated()) ligarLimpeza();
+      else hidratacoes.push(usePlayer.persist.onFinishHydration(ligarLimpeza));
     });
     useTheme.getState().loadTheme();
     // A personalização (10/10, state/aparencia.ts): o fundo, as listas e o leitor.
     void useAparencia.getState().carregar();
+    // "Allow explicit content" (1/12, state/explicitas.ts): antes do primeiro lote do Radio.
+    lerPermitirExplicitas();
     // Os artistas de cada vídeo (11/10): corrigem as músicas guardadas com o artista da página.
     void carregarArtistasDosVideos();
     // A escuta privada tem de estar lida antes de alguém publicar: a presença
@@ -352,11 +426,24 @@ export default function App() {
     // "Manter o ecrã ligado" só era aplicado pelo useEffect do ecrã de
     // Definições. Depois de reiniciar a app o interruptor aparecia ligado
     // mas o ecrã apagava na mesma, até se visitar esse ecrã.
+    // O "Auto pre-amp" (2/12): antes da primeira música, para ela já vir com a margem.
+    void getPreAmpAutomaticoGuardado().then((ligado) => { if (ligado) usePlayer.getState().setPreAmpAutomatico(true); });
     getKeepAwake().then((on) => {
       // No desktop isto assenta na Wake Lock API do browser, que pode
       // recusar; falhar a manter o ecrã ligado não pode partir o arranque.
       if (on) activateKeepAwakeAsync().catch(() => {});
     });
+    // A capa do ecrã bloqueado a dois tons (10/11): o módulo desenha a próxima
+    // capa (e a de agora) no estilo escolhido. Sem o módulo, nada.
+    if (Platform.OS === 'ios') {
+      void getCapaDoEcraBloqueadoADoisTons().then((sim) => definirEstiloDaCapaDoEcraBloqueado(sim ? 'duotone' : 'original'));
+    }
+    return () => {
+      saiu = true;
+      pararLimpeza?.();
+      hidratacoes.forEach((parar) => parar());
+      regresso.remove();
+    };
   }, [init]);
 
   // Renovação automática do token do Supabase ligada ao ciclo de vida da app.
@@ -399,6 +486,8 @@ export default function App() {
     // Os gestos do leitor correm na thread da interface (3/10, Gesture Handler):
     // seguem o dedo mesmo com o JavaScript ocupado.
     <GestureHandlerRootView style={{ flex: 1 }}>
+    {/* O teclado que anda com o dedo (16/11, components/Teclado.tsx). */}
+    <ProvedorDoTeclado>
     <SafeAreaProvider>
       <StatusBar style="light" />
       {/* A última rede: cada ecrã tem a sua (ver os navegadores), esta apanha
@@ -413,10 +502,14 @@ export default function App() {
           `components/ResumoDoMes.tsx`. */}
       <ResumoDoMes />
       <UpdateSheet />
+      {/* A Live Activity (26/11, item 8 do plano): a Jam, o temporizador e o AutoMix no
+          ecrã bloqueado, só quando os há. Num componente só dela, para não redesenhar a raiz. */}
+      <AtividadeAoVivo />
       {/* O eclipse do arranque, por cima de tudo e por isso em último. A app
           arranca por baixo enquanto ele toca. Ver `components/Abertura.tsx`. */}
       <Abertura />
     </SafeAreaProvider>
+    </ProvedorDoTeclado>
     </GestureHandlerRootView>
   );
 }

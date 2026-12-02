@@ -4,10 +4,13 @@ import { GRAFITE_DAS_FOLHAS } from '../lib/aparencia';
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import { CommonActions } from '@react-navigation/native';
 import { rotaNoIphone, type Destino } from '../lib/destinos';
+import { eLinkDeControlo } from '../lib/atalhosDoIcone';
+import { eLinkDaPlaylist } from '../lib/linkDaPlaylist';
 import { DestinosProvider } from './destinos';
 import { registarToque } from '../lib/ultimoToque';
 import {useReducedMotion} from '../hooks/useReducedMotion';
 import { OfflineNotice,withInternet } from '../components/OfflineNotice';
+import { FaixaSemRede } from '../components/FaixaSemRede';
 import { useConnectivity } from '../state/connectivity';
 import { useSocial } from '../state/social';
 import { naoLidasPorAmigo } from '../lib/social';
@@ -23,17 +26,23 @@ import {
   getFocusedRouteNameFromRoute,
 } from '@react-navigation/native';
 import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
+import { useSaltoDeSeparador } from '../state/saltoDeSeparador';
 import { BarraDeSeparadores } from './BarraDeSeparadores';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Image } from 'expo-image';
-import React, { useEffect } from 'react';
-import { Animated, StyleSheet, View, ActivityIndicator } from 'react-native';
-import { escalaDoFundo, raioDoFundo, veuDoFundo } from '../state/transicaoDoLeitor';
+import React, { useEffect, useMemo } from 'react';
+import { Animated, StyleSheet, View, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { veuDoFundo } from '../state/transicaoDoLeitor';
+import { Gaveta } from '../components/Gaveta';
+import { BordaDaGaveta, CosturaDaGaveta, VeuDaGaveta } from '../components/BordaDaGaveta';
+import { aberturaVista, larguraDaGaveta, useEcraAtual, useGaveta } from '../state/gaveta';
+import { raioDosCantosDoEcra } from '../lib/gaveta';
+import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { HandoffBanner } from '../components/HandoffBanner';
 import { FolhaDoOutroAparelho } from '../components/OutroAparelho';
 import { PlayerRoot } from '../components/PlayerRoot';
 import { PreEscutaDoRefrao } from '../components/PreEscutaDoRefrao';
 import { Doca } from '../components/Doca';
+import { FundoDasPaginas } from '../components/FundoDasPaginas';
 import { atualizarDoca } from '../state/doca';
 import { ArtistsScreen } from '../screens/ArtistsScreen';
 import { AuthScreen } from '../screens/AuthScreen';
@@ -46,6 +55,8 @@ import { LibraryGroupScreen } from '../screens/LibraryGroupScreen';
 import { PrateleiraScreen } from '../screens/PrateleiraScreen';
 import type { NomeDaPrateleira } from '../state/recomendacoes';
 import { PlaylistDetailScreen } from '../screens/PlaylistDetailScreen';
+import { AlbunsGuardadosScreen } from '../screens/AlbunsGuardadosScreen';
+import { AlbumScreen, type ParametrosDoAlbum } from '../screens/AlbumScreen';
 import { VocesOsDoisScreen } from '../screens/VocesOsDoisScreen';
 import { PlaylistsScreen } from '../screens/PlaylistsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
@@ -65,8 +76,10 @@ import { useInAppNotifications } from '../hooks/useInAppNotifications';
 import { NotificationBanner } from '../components/NotificationBanner';
 import { AvisoDeRemocao } from '../components/AvisoDeRemocao';
 import { FolhaDoAmigo } from '../components/FolhaDoAmigo';
+import { FolhaDoPresetPartilhado } from '../components/FolhaDoPresetPartilhado';
 import { AvisoDaReproducao } from '../components/AvisoDaReproducao';
 import { ProgressoDaImportacao } from '../components/ProgressoDaImportacao';
+import { LeitorDoSpotifyPartilhado } from '../components/LeitorDoSpotifyPartilhado';
 import { BoasVindas } from '../components/BoasVindas';
 import { usePlayer } from '../state/player';
 import { closeNotificationOverlays } from '../lib/notificationOverlays';
@@ -74,16 +87,18 @@ import type { NotificationTarget } from '../lib/inAppNotifications';
 import { PersonalizarScreen } from '../screens/PersonalizarScreen';
 
 import { CamadaDaOrbita } from '../components/CamadaDaOrbita';
+import { CamadaDoQuadrado } from '../components/CamadaDoQuadrado';
+import { PaginaDoQuadrado } from '../components/PaginaDoQuadrado';
 const OnlineArtists=withInternet(ArtistsScreen,'Artists');
 const OnlineImportYouTube=withInternet(ImportYouTubeScreen,'ImportYouTube');
 const OnlineListeningStats=withInternet(ListeningStatsScreen,'ListeningStats');
 const OnlineRetrospetiva=withInternet(RetrospetivaScreen,'Retrospetiva');
+const OnlineAlbum=withInternet(AlbumScreen,'Album');
 const OnlineLibraryGroup=withInternet(LibraryGroupScreen,'LibraryGroup');
 const OnlinePrateleira=withInternet(PrateleiraScreen,'Prateleira');
-const OnlineProfile=withInternet(ProfileScreen,'Profile');
-const OnlineSearch=withInternet(SearchScreen,'Search');
-const OnlineSocial=withInternet(SocialScreen,'Social');
-const OnlineFriendProfile=withInternet(FriendProfileScreen,'Profile');
+// A Home, o perfil e o Social já não se escondem sem rede (10/11): ficam com o que
+// tinham, com a faixa "No internet connection" (FaixaSemRede). Escondê-los apagava
+// o que se estava a ver, e era isso que o utilizador do comboio contava.
 const OnlineVocesOsDois=withInternet(VocesOsDoisScreen,'Profile');
 
 /**
@@ -109,12 +124,19 @@ export type PilhaParamList = {
   /** A pagina sobre ti e um amigo. Ver `screens/VocesOsDoisScreen.tsx`. */
   VocesOsDois: { userId: string; nome?: string };
   Playlists: undefined;
+  /** Os álbuns guardados (15/11): a grelha que a pasta das Playlists abre. */
+  AlbunsGuardados: undefined;
+  /** Um álbum numa página (26/11, item 15 do plano de melhorias): era uma folha. */
+  Album: ParametrosDoAlbum;
+  /** Uma pasta de playlists (16/11): o ecrã das Playlists, só com as dela. */
+  PastaDePlaylists: { nome: string; voo?: string };
   /** `editar`: abre já na edição (o "Edit playlist" do toque longo, 28/9). */
-  PlaylistDetail: { id: string; name: string; editar?: boolean; pessoas?: boolean };
+  /** `voo` (24/11): abriu por um quadrado, e a página espera a capa pousar (`PaginaDoQuadrado`). */
+  PlaylistDetail: { id: string; name: string; editar?: boolean; pessoas?: boolean; voo?: string };
   ImportYouTube: undefined;
   Artists: undefined;
   /** `capa`: a imagem que se tocou para abrir o artista; a página abre com ela (23/10). */
-  LibraryGroup: { type: 'album' | 'artist'; name: string; capa?: string | null };
+  LibraryGroup: { type: 'album' | 'artist'; name: string; capa?: string | null; voo?: string };
   /**
    * A lista completa de uma prateleira de recomendações ou de uma mistura.
    *
@@ -129,6 +151,7 @@ export type PilhaParamList = {
       | { tipo: 'mistura'; id: string }
       /** A Daily mix do iPhone. Ver `state/misturaDoDia.ts`. */
       | { tipo: 'doDia' };
+    voo?: string;
   };
 };
 
@@ -181,9 +204,27 @@ const stackScreenOptions = { headerShown: false } as const;
  * Cada ecrã leva a sua barreira de erros: um que rebente mostra "Reload" e os
  * outros (e o leitor, que vive fora deles) continuam. Ver `BarreiraDeErros`.
  */
-function envolverEcra({ route, children }: { route: { name: string }; children: React.ReactElement }) {
-  return <BarreiraDeErros onde={`ecra:${route.name}`}>{children}</BarreiraDeErros>;
+function envolverEcra({ route, navigation, children }: {
+  route: { name: string; params?: object };
+  navigation: { goBack: () => void; setOptions: (o: object) => void };
+  children: React.ReactElement;
+}) {
+  // Abriu por um quadrado (24/11): espera escondida que a capa pouse (`PaginaDoQuadrado`).
+  const voo = (route.params as { voo?: string } | undefined)?.voo;
+  return (
+    <BarreiraDeErros onde={`ecra:${route.name}`}>
+      {voo ? <PaginaDoQuadrado voo={voo} navigation={navigation}>{children}</PaginaDoQuadrado> : children}
+    </BarreiraDeErros>
+  );
 }
+
+/**
+ * As páginas que abrem por um quadrado (24/11): sem animação nativa quando trazem
+ * `voo`, porque quem as mostra é a camada do voo. Depois de abertas, a
+ * `PaginaDoQuadrado` volta a pôr a de sempre (o deslizar da borda).
+ */
+const abrePorUmQuadrado = ({ route }: { route: { params?: object } }) =>
+  ((route.params as { voo?: string } | undefined)?.voo ? { animation: 'none' as const } : {});
 
 /**
  * Os ecrãs que entram POR CIMA de uma secção. Vivem em TODAS as pilhas dos
@@ -202,10 +243,13 @@ function ecrasDaPilha() {
     <>
       {/* Sem withInternet desde 16/10 (auditoria 29): sem rede abre com a
           última cópia e toca o que está no iPhone. */}
-      <Stack.Screen name="PlaylistDetail" component={PlaylistDetailScreen} />
-      <Stack.Screen name="LibraryGroup" component={OnlineLibraryGroup} />
-      <Stack.Screen name="Prateleira" component={OnlinePrateleira} />
-      <Stack.Screen name="FriendProfile" component={OnlineFriendProfile} />
+      <Stack.Screen name="PlaylistDetail" component={PlaylistDetailScreen} options={abrePorUmQuadrado} />
+      <Stack.Screen name="AlbunsGuardados" component={AlbunsGuardadosScreen} />
+      <Stack.Screen name="Album" component={OnlineAlbum} options={abrePorUmQuadrado} />
+      <Stack.Screen name="PastaDePlaylists" component={PlaylistsScreen} options={abrePorUmQuadrado} />
+      <Stack.Screen name="LibraryGroup" component={OnlineLibraryGroup} options={abrePorUmQuadrado} />
+      <Stack.Screen name="Prateleira" component={OnlinePrateleira} options={abrePorUmQuadrado} />
+      <Stack.Screen name="FriendProfile" component={FriendProfileScreen} />
       <Stack.Screen name="VocesOsDois" component={OnlineVocesOsDois} />
       <Stack.Screen name="ListeningStats" component={OnlineListeningStats} />
       <Stack.Screen name="Retrospetiva" component={OnlineRetrospetiva} />
@@ -237,12 +281,12 @@ function pilhaDoSeparador(raiz: RaizDaPilha, componente: React.ComponentType<any
   return Pilha;
 }
 
-const PilhaDaHome = pilhaDoSeparador('Search', OnlineSearch);
+const PilhaDaHome = pilhaDoSeparador('Search', SearchScreen);
 const PilhaDasSongs = pilhaDoSeparador('Songs', SongsScreen);
 const PilhaDosArtists = pilhaDoSeparador('Artists', OnlineArtists);
 const PilhaDasPlaylists = pilhaDoSeparador('Playlists', PlaylistsScreen);
-const PilhaDoPerfil = pilhaDoSeparador('Profile', OnlineProfile);
-const PilhaDoSocial = pilhaDoSeparador('Social', OnlineSocial);
+const PilhaDoPerfil = pilhaDoSeparador('Profile', ProfileScreen);
+const PilhaDoSocial = pilhaDoSeparador('Social', SocialScreen);
 
 /** O dedo só muda de separador com a pilha na raiz: dentro de um detalhe, o
  *  arrasto lateral é o "voltar" da página. */
@@ -268,11 +312,16 @@ function naRaiz(route: Parameters<typeof getFocusedRouteNameFromRoute>[0] & { na
  */
 function Tabs() {
   const reducedMotion = useReducedMotion();
+  // Um salto de mais de um separador troca sem deslizar (28/11, `state/saltoDeSeparador.ts`).
+  const saltando = useSaltoDeSeparador((s) => s.saltando);
 
   return (
     <Tab.Navigator
       screenLayout={envolverEcra}
-      initialRouteName={useConnectivity.getState().offline ? 'Songs' : 'Search'}
+      // Abre sempre na Home (11/11, João). Abria nas Liked Songs sem rede, mas
+      // ao arrancar a ligação ainda não foi vista e o `offline` começa a true:
+      // abria lá quase sempre. Desde 10/11 a Home também serve sem rede.
+      initialRouteName="Search"
       tabBarPosition="bottom"
       tabBar={(props) => <BarraDeSeparadores {...props} />}
       screenOptions={({ route }) => ({
@@ -281,7 +330,7 @@ function Tabs() {
         // Quem pediu menos animação continua a poder tocar nos separadores; o
         // que se lhe tira é a página a correr por baixo do dedo.
         swipeEnabled: !reducedMotion && naRaiz(route),
-        animationEnabled: !reducedMotion,
+        animationEnabled: !reducedMotion && !saltando,
       })}
     >
       <Tab.Screen name="Search" component={PilhaDaHome} />
@@ -311,6 +360,10 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 // deixava-o na página onde já estava.
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: ['duotone://'],
+  // Os botões do ecrã bloqueado (10/11) não são páginas: tocam, pelo
+  // `useAtalhosDoIcone`. Sem isto a navegação procurava um ecrã "controlo".
+  // O link de uma playlist (24/11, o QR) também é dele: abre a página da playlist.
+  filter: (url) => !eLinkDeControlo(url) && !eLinkDaPlaylist(url),
   config: {
     screens: {
       // O Social passou a viver DENTRO dos separadores, por isso o caminho
@@ -341,8 +394,10 @@ function visibleConversation(): string | null {
  * de uma folha da raiz (a fila) não encontrava o ecrã e não fazia nada. O foco
  * que a navegação pede fecha a folha pelo caminho.
  */
-export function irParaNoIphone(destino: Destino): boolean {
-  const alvo = rotaNoIphone(destino);
+export function irParaNoIphone(destino: Destino, extra?: { voo?: string }): boolean {
+  const rota = rotaNoIphone(destino);
+  // `voo` (24/11): a página abre por um quadrado (`entrarPeloQuadrado`).
+  const alvo = rota && extra?.voo && rota.onde === 'pilha' ? { ...rota, params: { ...(rota.params as object), voo: extra.voo } } : rota;
   if (!alvo || !navigationRef.isReady()) return false;
   if (alvo.onde === 'separador') {
     navigationRef.dispatch(CommonActions.navigate({ name: 'Tabs', params: { screen: alvo.ecra, params: alvo.params }, pop: true }));
@@ -363,7 +418,7 @@ export function irParaNoIphone(destino: Destino): boolean {
   }
   return true;
 }
-const irPara = (d: Destino) => { irParaNoIphone(d); };
+const irPara = (d: Destino, extra?: { voo?: string }) => { irParaNoIphone(d, extra); };
 
 async function openNotification(target: NotificationTarget) {
   const userId = useAuth.getState().session?.user.id;
@@ -379,6 +434,23 @@ async function openNotification(target: NotificationTarget) {
   else irParaNoIphone({ tipo: 'social' });
 }
 
+/**
+ * A app que desliza com a gaveta (6.0.4), recortada com os cantos do ecrã só
+ * enquanto a gaveta está aberta ou a mexer (28/11, A2 da análise do iPhone).
+ * Sozinho a ouvir o `recorte`: ligá-lo não volta a desenhar a navegação (os
+ * filhos chegam já feitos).
+ */
+function RecorteDaGaveta({ raio, deslize, children }: {
+  raio: number; deslize: Animated.AnimatedInterpolation<number>; children: React.ReactNode;
+}) {
+  const recorte = useGaveta((s) => s.recorte);
+  return (
+    <Animated.View style={[{ flex: 1, transform: [{ translateX: deslize }] }, recorte ? { overflow: 'hidden', borderRadius: raio } : null]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 export function RootNavigator() {
   const session = useAuth((s) => s.session);
   const offlineUserId=useAuth(s=>s.offlineUserId);
@@ -392,6 +464,24 @@ export function RootNavigator() {
   useEffect(()=>{ useNotifications.setState({hasNotification:false,hasSocialNotification:false}); },[]);
 
   useInAppNotifications(visibleConversation);
+
+  // A gaveta da Home (6.0.4, components/Gaveta.tsx): a app inteira e o leitor
+  // deslizam para a direita com a abertura, e ela aparece por baixo.
+  const { width: larguraDoEcra } = useWindowDimensions();
+  const largura = larguraDaGaveta(larguraDoEcra);
+  // Os cantos da Home com a gaveta aberta (16/11, João: "ficam retos"): o raio
+  // animado no motor nativo não chegava ao recorte, e a Home abria com os cantos
+  // retos. Agora é fixo, do tamanho dos cantos do ecrã: fechada não se vê (o
+  // ecrã corta mais), aberta é o mesmo canto do iPhone.
+  const raioDoEcra = raioDosCantosDoEcra(larguraDoEcra, initialWindowMetrics?.insets.bottom ?? 0);
+  const gaveta = useMemo(() => {
+    const visto = aberturaVista(largura);
+    return {
+      visto,
+      deslize: visto.interpolate({ inputRange: [0, 1], outputRange: [0, largura] }),
+      raio: raioDoEcra,
+    };
+  }, [largura, raioDoEcra]);
   // Os atalhos do ícone (7/10): Resume, Daily mix, Shuffle Liked Songs.
   useAtalhosDoIcone(session?.user.id ?? null);
 
@@ -417,8 +507,8 @@ export function RootNavigator() {
       // NUNCA abre sozinha nos Downloads (João, 24/9): a 3.8.1 fazia-o com e sem
       // rede, porque o estado da rede chega depois da navegação. Os Downloads
       // estão onde sempre estiveram, e sem rede as Songs já só mostram o que toca.
-      onReady={() => { anotarEcra(navigationRef.getCurrentRoute()?.name); atualizarDoca(navigationRef.getRootState()); }}
-      onStateChange={() => { anotarEcra(navigationRef.getCurrentRoute()?.name); atualizarDoca(navigationRef.getRootState()); }}
+      onReady={() => { anotarEcra(navigationRef.getCurrentRoute()?.name); atualizarDoca(navigationRef.getRootState()); useEcraAtual.setState({ nome: navigationRef.getCurrentRoute()?.name }); }}
+      onStateChange={() => { anotarEcra(navigationRef.getCurrentRoute()?.name); atualizarDoca(navigationRef.getRootState()); useEcraAtual.setState({ nome: navigationRef.getCurrentRoute()?.name }); }}
     >
       {/* O `irPara` de toda a app (5/10, lib/destinos.ts). */}
       <DestinosProvider value={irPara}>
@@ -428,34 +518,19 @@ export function RootNavigator() {
       <View style={{ flex: 1, backgroundColor: colors.bg }} onStartShouldSetResponderCapture={(e) => { registarToque(e.nativeEvent.pageX, e.nativeEvent.pageY); return false; }}>
         {session || offlineUserId ? (
           <View style={{ flex: 1, backgroundColor: '#000' }}>
+            {/* A gaveta fica POR BAIXO da app: vê-se quando ela desliza (6.0.4). */}
+            <Gaveta largura={largura} abertura={gaveta.visto} />
             {/* A app recua quando o leitor abre (2/10): encolhe, ganha os cantos
                 redondos e escurece, e volta para a frente com o gesto de o
                 fechar. O preto à volta é o que se vê entre ela e o ecrã. Ver
                 state/transicaoDoLeitor.ts. */}
-            <Animated.View style={{ flex: 1, overflow: 'hidden', borderRadius: raioDoFundo, transform: [{ scale: escalaDoFundo }] }}>
-            {/* Imagem de fundo abstrata global (renderizada apenas uma vez na app inteira) */}
-            {/* O desfoque vem na PRÓPRIA imagem, calculado uma vez quando ela
-                carrega. Era um BlurView de ecrã inteiro por cima dela: um
-                desfoque ao vivo que o iPhone recalculava sempre que alguma
-                coisa mexia no ecrã (a capa a flutuar, as listas a deslizar), e
-                que quase não se via -- está tapado a 88% pela camada preta. */}
-            {/* Com o fundo OLED (10/10, personalização) não há imagem: preto puro. */}
-            {fundoApp === 'dark' ? <Image
-              source={require('../../assets/login_bg.png')}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              transition={300}
-              blurRadius={12}
-            /> : null}
-
-            {/* Camada preta semi-transparente para alto contraste e legibilidade */}
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: fundoApp === 'oled' ? '#000' : 'rgba(6, 6, 8, 0.88)' }
-              ]}
-            />
-
+            {/* Sem zoom por trás do leitor (16/11, João): a app de trás já não
+                encolhe quando ele abre nem cresce quando fecha -- só escurece
+                (o véu de baixo). Encolhida, deixava ver o que estava por trás. */}
+            <RecorteDaGaveta raio={gaveta.raio} deslize={gaveta.deslize}>
+            {/* O fundo das páginas (a imagem desfocada, a camada escura e a cor da
+                música): o mesmo que a barra de cima delas tapa ao rolar. */}
+            <FundoDasPaginas />
             <Stack.Navigator screenOptions={stackScreenOptions} screenLayout={envolverEcra}>
               <Stack.Screen name="Tabs" component={Tabs} />
               {/* A fila numa folha NATIVA (3/10): abre a meio e sobe toda; a
@@ -485,16 +560,26 @@ export function RootNavigator() {
                 })}
               />
             </Stack.Navigator>
+            {/* Entrar pelo quadrado (24/11): por cima das páginas, por baixo da base. */}
+            <CamadaDoQuadrado />
             {/* A base de baixo: o vidro do mini-player e dos separadores (3/10).
                 Por cima dos ecrãs e dentro da app de trás: recua com ela. */}
             <Doca />
+            {/* A linha de luz na borda da Home, até a gaveta se abrir (6.0.4). */}
+            <CosturaDaGaveta />
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: veuDoFundo }]} />
-            </Animated.View>
+            </RecorteDaGaveta>
             {/* O leitor contém o motor: se rebentar, volta a montar sozinho
                 (e a faixa retoma), sem aviso por cima da app. */}
-            <BarreiraDeErros onde="leitor" discreta>
-              <PlayerRoot />
-            </BarreiraDeErros>
+            {/* O mini-player desliza com a Home quando a gaveta abre. */}
+            <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { transform: [{ translateX: gaveta.deslize }] }]}>
+              <BarreiraDeErros onde="leitor" discreta>
+                <PlayerRoot />
+              </BarreiraDeErros>
+            </Animated.View>
+            {/* Com a gaveta aberta: a Home escurece, e um toque ou um arrasto fecham-na. */}
+            <VeuDaGaveta largura={largura} deslize={gaveta.deslize} visto={gaveta.visto} raio={gaveta.raio} />
+            <BordaDaGaveta largura={largura} />
             {/* O refrão primeiro (25/10): 15 s por cima do que estiver a tocar. */}
             <BarreiraDeErros onde="refrao" discreta>
               <PreEscutaDoRefrao />
@@ -509,6 +594,8 @@ export function RootNavigator() {
             <FolhaDoOutroAparelho />
             {/* O que um amigo está a ouvir (9/10): aberta do Social e da Home. */}
             <FolhaDoAmigo />
+            {/* Um preset da Customise mandado por um amigo (28/11): ver, usar, guardar. */}
+            <FolhaDoPresetPartilhado />
             {/* O que se tirou, com "Undo" (3/10, lib/avisoDeRemocao.ts). */}
             <AvisoDeRemocao />
             <NotificationBanner onOpen={openNotification} />
@@ -517,6 +604,9 @@ export function RootNavigator() {
             <AvisoDaReproducao />
             {/* As playlists a entrar por link, em segundo plano (26/9). */}
             <ProgressoDaImportacao />
+            {/* O leitor do Spotify escondido, só enquanto um link lê para lá das 100 (20/11). */}
+            <LeitorDoSpotifyPartilhado />
+            <FaixaSemRede />
             {/* O questionário da primeira vez (26/9): uma vez por conta. */}
             <BoasVindas />
             {/* REATIVADO (ago 2026). A condição que este comentário previa
