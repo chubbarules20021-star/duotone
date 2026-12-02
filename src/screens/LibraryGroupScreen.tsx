@@ -1,3 +1,4 @@
+import { resolveAlbumArtwork } from '../api/albumArtwork';
 import {
   alturaDaCapaDoArtista, BolaDeVidro, BotaoDeTocar, CabecalhoDaSeccao, CapaDoArtista, DiscosDoArtista, FundoDaCorDoArtista,
   GrelhaDeMusicas, LancamentoEmDestaque, ParecidosDoArtista, PilulaDeVidro, SobreOArtista,
@@ -214,8 +215,31 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
   // As tuas primeiro (o coração da linha marca-as), depois as outras dele --
   // só quando a fonte certa responder: a pesquisa pelo nome chega antes do
   // canal, e mostrá-la para a trocar a seguir mudava a lista debaixo do dedo.
-  const musicas = useMemo(() => musicasDoArtista(tracksDaAba, aCarregarOutras ? [] : otherTracks),
+  const musicasBase = useMemo(() => musicasDoArtista(tracksDaAba, aCarregarOutras ? [] : otherTracks),
     [tracksDaAba, otherTracks, aCarregarOutras]);
+  const [resolvedCovers, setResolvedCovers] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (type !== 'artist' || aCarregarOutras) return;
+    let active = true;
+    const visible = musicasBase.slice(0, MUSICAS_NA_GRELHA).filter(t =>
+      t.source === 'youtube' && (!t.artworkUrl || /^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl)));
+    let next = 0;
+    const worker = async () => {
+      while (active && next < visible.length) {
+        const t = visible[next++];
+        const corrected = { ...t, artist: name, title: tituloDaFaixa({ ...t, artist: name }) };
+        const cover = await resolveAlbumArtwork(corrected).catch(() => null);
+        if (active && cover) setResolvedCovers(old => ({ ...old, [t.sourceId]: cover }));
+      }
+    };
+    void Promise.all([worker(), worker()]);
+    return () => { active = false; };
+  }, [type, name, aCarregarOutras, musicasBase]);
+  const musicas = useMemo(() => musicasBase.map(t => {
+    const cover = t.source === 'youtube' ? resolvedCovers[t.sourceId] : null;
+    return cover && (!t.artworkUrl || /^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))
+      ? { ...t, artworkUrl: cover } : t;
+  }), [musicasBase, resolvedCovers]);
   // O botão só aparece quando muda alguma coisa na lista (ou ainda a chegar).
   const mostrarOrdem = type === 'artist' && (aCarregarOutras
     || modosComDados(musicas, infoDaFaixa).length > 0);
