@@ -291,7 +291,7 @@ function Tabs() {
       <Tab.Screen name="Profile" component={PilhaDoPerfil} />
       {/* Depois do Perfil, e escondido da barra: e o destino do arrastar para
           la da ultima seccao. Ver o `TabsParamList`. */}
-      <Tab.Screen name="Social" component={PilhaDoSocial} />
+
     </Tab.Navigator>
   );
 }
@@ -389,14 +389,7 @@ export function RootNavigator() {
   const initialized = useAuth((s) => s.initialized);
   const theme = useTheme((s) => s.destino);
 
-  const socialReceived=useSocial(s=>s.received);
-  const socialSeen=useSocial(s=>s.seen);
-  const socialFriends=useSocial(s=>s.friends);
-  useEffect(()=>{
-    const unread=naoLidasPorAmigo(socialReceived,socialSeen).size>0;
-    const pending=socialFriends.some(f=>f.status==='pending'&&!f.isSender);
-    useNotifications.setState({hasNotification:unread||pending,hasSocialNotification:unread||pending});
-  },[socialReceived,socialSeen,socialFriends]);
+  useEffect(()=>{ useNotifications.setState({hasNotification:false,hasSocialNotification:false}); },[]);
 
   useInAppNotifications(visibleConversation);
   // Os atalhos do ícone (7/10): Resume, Daily mix, Shuffle Liked Songs.
