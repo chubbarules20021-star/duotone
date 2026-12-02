@@ -281,7 +281,7 @@ function metadadosDoEcraBloqueado(track: Track) {
     // um ecrã sem capa é muito pior do que uma capa com as barras do YouTube.
     // O módulo escreve a versão recortada por cima, e reafirma-a, por isso o
     // pior caso passa a ser cosmético em vez de não haver imagem.
-    artwork: track.artworkUrl ?? undefined,
+    artwork: urlsDaCapa(track.artworkUrl)[0] ?? undefined,
   };
 }
 
@@ -446,6 +446,7 @@ export function YouTubePlayerView({ track }: { track: Track }) {
    */
   const comTapRef = useRef(new WeakMap<object, string>());
   /** Onde ia a faixa no último `timeUpdate`: o ritmo da posição precisa de saber quanto falta. */
+  const remoteTimeRef = useRef<{run:number; time:number; at:number} | null>(null);
   const pontoDaPosicaoRef = useRef<{ sourceId: string; posicao: number; duracao: number | null } | null>(null);
   /** O último ritmo escrito, e em que motor e faixa: não se repete a mesma escrita a cada evento. */
   const intervaloAplicadoRef = useRef<{ motor: unknown; sourceId: string; passo: number } | null>(null);
@@ -2291,6 +2292,18 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     // onde é que a música ia.
     baterSessao();
     if (backend !== 'native' || nativeTrackIdRef.current !== track.sourceId) return;
+    // Remote CarPlay/lock-screen seeks go straight to AVPlayer, not our JS seek callback.
+    // Detect discontinuities before advancing a crossfade or AutoMix plan.
+    if (motorActivo() !== player || !Number.isFinite(currentTime)) return;
+    const now = Date.now();
+    const last = remoteTimeRef.current;
+    remoteTimeRef.current = {run: runIdRef.current, time: currentTime, at: now};
+    const maxAdvance = Math.max(3, (now - (last?.at ?? now)) / 1000 * Math.max(1, Math.abs(player.playbackRate || 1)) + 2);
+    if (last && last.run === runIdRef.current &&
+        (currentTime < last.time - 1 || currentTime - last.time > maxAdvance)) {
+      abortarPassagem();
+      registarNaFila(`${track.sourceId}: playback position jumped ${last.time.toFixed(1)}s -> ${currentTime.toFixed(1)}s`);
+    }
     // Regista avanço real da posição (para o watchdog de stream preso).
     if (currentTime !== lastProgressRef.current.time) {
       lastProgressRef.current = { time: currentTime, at: Date.now() };
@@ -2847,7 +2860,7 @@ export function YouTubePlayerView({ track }: { track: Track }) {
           // `abortar`: a posição deixa de estar no fim, a razão da passagem
           // desapareceu -- e a faixa atual continua.
           abortarPassagem();
-          player.currentTime = ms / 1000;
+          motorActivo().currentTime = ms / 1000;
         },
         motorParado: () => {
           // Pronto e sem tocar: não está à espera de dados, ninguém o vai pôr
