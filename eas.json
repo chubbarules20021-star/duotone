@@ -29,7 +29,9 @@
         "simulator": false,
         "buildConfiguration": "Release",
         "config": "carplay-wax.yml"
-      }
+      },
+      "channel": "midnight",
+      "environment": "production"
     }
   },
   "submit": {
