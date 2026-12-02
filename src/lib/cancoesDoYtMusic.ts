@@ -32,6 +32,7 @@ export type CancaoDoYtMusic = {
   album: string | null;
   duracaoSec: number | null;
   explicita: boolean;
+  capa?: string;
 };
 
 export function corpoDaPesquisa(pergunta: string): Record<string, unknown> {
@@ -77,8 +78,14 @@ export function lerCancoes(resposta: unknown): CancaoDoYtMusic[] {
     if (duracaoSec !== null) partes.pop();
     const artista = partes[0] ?? '';
     const album = partes.length > 1 ? partes[1] : null;
+    const thumbnails = it?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails;
+    const square = (Array.isArray(thumbnails) ? thumbnails : [])
+      .filter((t: any) => typeof t?.url === 'string' && /^https:\/\/(?:[\w-]+\.)?(?:googleusercontent\.com|ggpht\.com)\//i.test(t.url)
+        && typeof t.width === 'number' && t.width > 0 && t.width === t.height)
+      .sort((a: any, b: any) => b.width - a.width)[0];
     vistas.add(videoId);
     fora.push({
+      ...(square ? { capa: square.url as string } : {}),
       videoId,
       titulo,
       artista,
