@@ -1879,7 +1879,7 @@ export function PlayerRoot() {
 
             <PlayerControlRow>
               <View />
-              {ap.botoes.map(botaoDeBaixo)}
+              {[...new Set(ap.botoes.map(b => b === 'visibilidade' ? 'letras' as const : b))].map(botaoDeBaixo)}
               <View />
             </PlayerControlRow>
           </Animated.View>
