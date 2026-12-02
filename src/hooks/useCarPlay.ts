@@ -63,6 +63,7 @@ export function useCarPlay() {
     const unsubscribeAuth = useAuth.subscribe((now, before) => {
       if ((now.session?.user.id ?? now.offlineUserId) !== (before.session?.user.id ?? before.offlineUserId)) {
         tracks.clear(); playlistIds.clear(); groups.clear(); searchAbort?.abort(); publishControls();
+        native.invalidateHome?.();
       }
     });
     publishControls();
