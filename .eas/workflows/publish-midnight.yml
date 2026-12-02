@@ -1,0 +1,16 @@
+name: Publish Midnight iOS update
+on:
+  workflow_dispatch:
+jobs:
+  update:
+    name: Publish compatible iOS update
+    environment: production
+    image: sdk-57
+    steps:
+      - uses: eas/checkout
+        with:
+          ref: carplay-midnight
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Publish update
+        run: npx --yes eas-cli@latest update --channel midnight --platform ios --environment production --message "Midnight iOS update" --non-interactive
