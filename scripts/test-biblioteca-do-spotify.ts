@@ -28,6 +28,7 @@ assert.equal(linhaDaFaixa({ ...faixaDaApi('Zero', ['X']), duration_ms: 0 })!.dur
 const itens = [{ track: faixaDaApi('A', ['X']) }, { track: null }, { track: faixaDaApi('B', ['Y']) }, null];
 assert.deepEqual(linhasDosItens(itens).map((l) => l.title), ['A', 'B'], 'pela ordem, sem os itens vazios');
 assert.deepEqual(linhasDosItens('lixo'), []);
+assert.deepEqual(linhasDosItens([{ item: faixaDaApi('New API', ['X']) }, { track: faixaDaApi('Legacy API', ['Y']) }, { item: faixaDaApi('Local', ['Z']), is_local: true }]).map(l => l.title), ['New API', 'Legacy API']);
 
 const playlists = playlistsDosItens([
   { id: 'p1', name: 'Minha', images: [{ url: 'https://capa' }], tracks: { total: 30 }, owner: { id: 'eu' } },
@@ -79,7 +80,7 @@ await assert.rejects(importarLinhas({ nome: 'X', linhas: [], cortada: false, des
 const conta = readFileSync(new URL('../src/api/spotifyConta.ts', import.meta.url), 'utf8');
 assert.match(conta, /ESCOPOS_DA_BIBLIOTECA = \['playlist-read-private', 'playlist-read-collaborative', 'user-library-read'\]/);
 assert.match(conta, /\/me\/tracks\?limit=50&offset=/);
-assert.match(conta, /\/playlists\/\$\{encodeURIComponent\(lista\.id\)\}\/tracks\?limit=100&offset=/);
+assert.match(conta, /\/playlists\/\$\{encodeURIComponent\(lista\.id\)\}\/items\?limit=50&offset=/);
 const ecra = readFileSync(new URL('../src/screens/ImportYouTubeScreen.tsx', import.meta.url), 'utf8');
 assert.match(ecra, /<ImportarDaContaDoSpotify aoComecar=/);
 const loja = readFileSync(new URL('../src/state/importacoes.ts', import.meta.url), 'utf8');
