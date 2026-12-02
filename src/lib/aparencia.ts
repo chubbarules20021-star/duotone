@@ -24,8 +24,8 @@ export type SecaoDaHome =
   | 'voltar' | 'misturaDoDia' | 'lancamentos' | 'descobrir' | 'raros' | 'estilos' | 'radios'
   | 'generos' | 'decadas' | 'playlists' | 'amigos' | 'ouvirDeNovo' | 'maisTocadas' | 'esquecidas';
 export const SECOES_DA_HOME: readonly SecaoDaHome[] = [
-  'voltar', 'misturaDoDia', 'lancamentos', 'descobrir', 'raros', 'estilos', 'radios',
-  'generos', 'decadas', 'playlists', 'amigos', 'ouvirDeNovo', 'maisTocadas', 'esquecidas',
+  'voltar', 'misturaDoDia', 'ouvirDeNovo', 'maisTocadas', 'lancamentos', 'descobrir', 'raros', 'estilos', 'radios',
+  'generos', 'decadas', 'playlists', 'esquecidas',
 ];
 export const NOMES_DAS_SECOES: Record<SecaoDaHome, string> = {
   voltar: 'Jump back in', misturaDoDia: 'Daily mix', lancamentos: 'New releases', descobrir: 'Discover daily',
@@ -197,7 +197,7 @@ export function ordemDasSecoes(guardada: unknown): SecaoDaHome[] {
 
 /** As secções que a Home mostra, pela ordem escolhida. */
 export function secoesVisiveis(a: Pick<Aparencia, 'secoesDaHome' | 'escondidasDaHome'>): SecaoDaHome[] {
-  return a.secoesDaHome.filter((s) => !a.escondidasDaHome.includes(s));
+  return a.secoesDaHome.filter((s) => s !== 'amigos' && !a.escondidasDaHome.includes(s));
 }
 
 export function alternarSecao(escondidas: readonly SecaoDaHome[], s: SecaoDaHome): SecaoDaHome[] {
