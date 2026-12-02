@@ -63,7 +63,6 @@ import { useAcompanharCapa } from './src/hooks/useAcompanharCapa';
 import { useRecomendacoes } from './src/state/recomendacoes';
 import { useMisturaDoDia } from './src/state/misturaDoDia';
 import { usePlaylists } from './src/state/playlists';
-import { iniciarPresenca } from './src/lib/presenceSync';
 import { useOuvirJuntos } from './src/state/ouvirJuntos';
 import { useSeguirAmigo } from './src/state/seguirAmigo';
 import { aquecerPerfilProprio, limparCachePerfil } from './src/lib/cachePerfil';
@@ -71,7 +70,6 @@ import { sincronizarPreferencias } from './src/lib/prefsSync';
 import { ResumoDoMes } from './src/components/ResumoDoMes';
 import { Abertura } from './src/components/Abertura';
 import { iniciarEventos } from './src/lib/eventos';
-import { iniciarSocial } from './src/state/social';
 import { garantirPrivacidade } from './src/state/privacidade';
 import { limparPerfisPublicos } from './src/state/perfisPublicos';
 import { iniciarArtistasFavoritos, useArtistasFavoritos } from './src/state/artistasFavoritos';
@@ -187,7 +185,7 @@ export default function App() {
 
   useEffect(() => {
     if (!userId||offline) return;
-    const pararPresenca = iniciarPresenca(userId);
+    // Personal edition: do not publish social listening presence.
     // As preferências passam a viver na conta: reinstalar deixa de as apagar.
     const pararPrefs = sincronizarPreferencias(userId, (chaves) => {
       // O EQ padrão desta plataforma chegou da conta (a app foi reinstalada): passa a valer já, a
@@ -196,16 +194,16 @@ export default function App() {
       void getEqPadrao().then((ganhos) => usePlayer.setState({ padraoGanhos: ganhos })).catch(() => {});
     });
     const pararEventos = iniciarEventos(userId);
-    const pararSocial = iniciarSocial(userId);
+    // Personal edition: no friend polling or shared sessions.
     // Fechar a app nao e sair de uma sessao de escuta: se ficou uma aberta,
     // volta-se a entrar nela em silencio. Sair e uma decisao, e faz-se pela
     // barra.
-    void useOuvirJuntos.getState().ligar(userId);
+
     // O perfil fica lido antes de alguem la tocar. Ao sair da conta a cache
     // e esquecida: os dados de quem sai nao podem aparecer a quem entra.
     void aquecerPerfilProprio(userId);
     return () => {
-      pararPresenca(); pararSocial(); pararPrefs(); pararEventos();
+      pararPrefs(); pararEventos();
       useOuvirJuntos.getState().desligar();
       limparCachePerfil();
       esquecerCapasAquecidas();
