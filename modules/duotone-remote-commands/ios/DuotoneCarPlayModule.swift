@@ -174,8 +174,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     shelf.listImageRowHandler = { [weak self] _, index, done in
       defer { done() }
       guard let self = self, self.connection == currentConnection, covers.indices.contains(index), let token = covers[index]["token"] else { return }
-      if action == "playlists" { self.open("playlist", title: covers[index]["title"] ?? "Playlist", value: token) }
-      else if action == "artists" || action == "albums" { self.open("group", title: covers[index]["title"] ?? "Music", value: token) }
+      if action == "playlists" { self.open("playlist", title: covers[index]["title"] ?? "Playlist", value: token, artwork: covers[index]["artwork"]) }
+      else if action == "artists" || action == "albums" { self.open("group", title: covers[index]["title"] ?? "Music", value: token, artwork: covers[index]["artwork"]) }
       else { self.play(token) }
     }
     for (index, row) in covers.enumerated() {
@@ -460,7 +460,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     }
   }
 
-  private func open(_ action: String, title: String, value: String = "") {
+  private func open(_ action: String, title: String, value: String = "", artwork: String? = nil) {
     let currentConnection = connection
     let loading = CPListTemplate(title: title, sections: [CPListSection(items: [CPListItem(text: "Loading…", detailText: nil)])])
     controller?.pushTemplate(loading, animated: true, completion: nil)
@@ -470,9 +470,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         let item = self.menu(row["title"] ?? "Untitled", row["detail"]) { [weak self] in
           guard let self = self, let token = row["token"] else { return }
           if action == "playlists" {
-            self.open("playlist", title: row["title"] ?? "Playlist", value: token)
+            self.open("playlist", title: row["title"] ?? "Playlist", value: token, artwork: row["artwork"])
           } else if action == "artists" || action == "albums" {
-            self.open("group", title: row["title"] ?? "Music", value: token)
+            self.open("group", title: row["title"] ?? "Music", value: token, artwork: row["artwork"])
           } else { self.play(token) }
         }
         self.attachArtwork(row["artwork"], to: item)
@@ -488,6 +488,21 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         sections.insert(CPListSection(items: [shelf]), at: 0)
       }
       loading.updateSections(sections)
+      if #available(iOS 26.0, *), ["playlist", "group", "daily", "liked"].contains(action),
+         let token = rows.first?["token"] {
+        let playButton = CPButton(image: UIImage(systemName: "play.fill") ?? UIImage()) { [weak self] _ in
+          guard let self = self, self.connection == currentConnection else { return }
+          self.play(token)
+        }
+        let fallback = self.tileImage(symbol: action == "liked" ? "heart.fill" : "music.note.list", color: .systemIndigo)
+        let subtitle = rows.count >= 100 ? "100+ tracks" : "\(rows.count) tracks"
+        let header = CPListTemplateDetailsHeader(thumbnail: CPThumbnailImage(image: fallback), title: title, subtitle: subtitle, actionButtons: [playButton])
+        loading.listHeader = header
+        self.loadArtwork(artwork ?? rows.first?["artwork"]) { [weak self, weak header] image in
+          guard self?.connection == currentConnection else { return }
+          header?.thumbnail = CPThumbnailImage(image: image)
+        }
+      }
     }
   }
 
