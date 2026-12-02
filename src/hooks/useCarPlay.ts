@@ -8,7 +8,7 @@ import { faixasEmCache, lerFaixas } from '../lib/cacheDaBiblioteca';
 import { getLikedSongs, getLibrary } from '../api/library';
 import { useMisturaDoDia } from '../state/misturaDoDia';
 import { capaEmAltaResolucao } from '../lib/capaGrande';
-import { urlsDaCapa } from '../lib/capaDoEcraBloqueado';
+import { capaGrande } from '../state/capasGrandes';
 import { getEscutasRecentes, getHeavyRotation } from '../api/plays';
 import { pesquisarNaBiblioteca } from '../lib/pesquisaLocal';
 import { getPlaylistTracks } from '../api/playlists';
@@ -28,7 +28,10 @@ function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 const cover = (track: Track) => {
   const uri = comCatalogo(cachedAlbumArtwork(track)).artworkUrl;
-  return uri ? (urlsDaCapa(uri)[0] ?? capaEmAltaResolucao(uri)) : '';
+  const resolved = comCatalogo(cachedAlbumArtwork(track));
+  // Only use a larger video image when prefetch has actually found it.
+  // The native list loader accepts a single URL; don't replace a working thumbnail with a speculative 404.
+  return uri ? (capaGrande(resolved) ?? capaEmAltaResolucao(uri)) : '';
 };
 type Selection = { track: Track; queue: Track[]; account: string };
 const account = () => {
