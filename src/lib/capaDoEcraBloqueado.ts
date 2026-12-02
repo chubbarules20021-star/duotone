@@ -1,3 +1,4 @@
+import { capaEmAltaResolucao } from './capaGrande';
 /**
  * Que imagem mandar para o Lock Screen / CarPlay.
  *
@@ -53,7 +54,7 @@ export function capaParaLista(artworkUrl: string | null | undefined): string | n
 export function urlsDaCapaQuadrada(artworkUrl: string | null | undefined): string[] {
   if (!artworkUrl) return [];
   const m = YTIMG_RE.exec(artworkUrl);
-  if (!m) return [artworkUrl];
+  if (!m) return [...new Set([capaEmAltaResolucao(artworkUrl), artworkUrl])];
   const id = m[1];
   return [
     `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
@@ -65,7 +66,7 @@ export function urlsDaCapaQuadrada(artworkUrl: string | null | undefined): strin
 export function urlsDaCapa(artworkUrl: string | null | undefined): string[] {
   if (!artworkUrl) return [];
   const m = YTIMG_RE.exec(artworkUrl);
-  if (!m) return [artworkUrl];
+  if (!m) return [...new Set([capaEmAltaResolucao(artworkUrl), artworkUrl])];
   const id = m[1];
   // maxres primeiro; hq720 existe em muitos casos onde o maxres falta; o
   // original fica como última rede, para nunca ficarmos sem capa nenhuma.
