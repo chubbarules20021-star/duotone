@@ -22,6 +22,7 @@ export const useDoca = create<{
   modo: ModoDaDoca;
   separadores: Separadores | null;
   alturaDosSeparadores: number;
+  pesquisaPedida: boolean;
   /**
    * A música está a sair (o deslize do mini-player, 3/10): o vidro desce JÁ,
    * ao mesmo tempo que a linha, e não depois de o fecho acabar.
@@ -32,6 +33,7 @@ export const useDoca = create<{
   separadores: null,
   alturaDosSeparadores: ALTURA_DOS_SEPARADORES,
   aFechar: false,
+  pesquisaPedida: false,
 }));
 
 /**
