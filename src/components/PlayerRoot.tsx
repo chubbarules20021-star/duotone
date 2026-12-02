@@ -1,3 +1,4 @@
+import { comCatalogo, useCatalogoDeFaixas } from '../state/catalogoDeFaixas';
 import { resolveAlbumArtwork } from '../api/albumArtwork';
 import { CapaComTransicao } from './CapaComTransicao';
 import { sentidoDaTransicao, type Sentido } from '../lib/transicaoDaCapa';
@@ -977,6 +978,27 @@ export function PlayerRoot() {
     });
     return () => { active = false; };
   }, [current?.source, current?.sourceId, current?.artworkUrl, offline]);
+
+  const catalogArtwork = useCatalogoDeFaixas(s => {
+    if (!current) return null;
+    const found = s.porFaixa[current.source + ':' + current.sourceId];
+    return found ? comCatalogo(current).artworkUrl : null;
+  });
+  useEffect(() => {
+    if (!current || !catalogArtwork || catalogArtwork === current.artworkUrl
+      || !/^https:\/\//i.test(catalogArtwork) || /^(https?:\/\/)(?:[^/]+\.)?ytimg\.com\//i.test(catalogArtwork)
+      || (current.artworkUrl && !/^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(current.artworkUrl))) return;
+    const track = current;
+    usePlayer.setState(state => {
+      if (state.current?.source !== track.source || state.current.sourceId !== track.sourceId
+        || state.current.artworkUrl !== track.artworkUrl) return state;
+      return {
+        current: { ...state.current, artworkUrl: catalogArtwork },
+        queue: state.queue.map(t => t.source === track.source && t.sourceId === track.sourceId
+          ? { ...t, artworkUrl: catalogArtwork } : t),
+      };
+    });
+  }, [current?.source, current?.sourceId, current?.artworkUrl, catalogArtwork]);
 
   const artSource = useSyncExternalStore(ouvirCapasGrandes, () => current ? capaGrande(current) : null);
   useEffect(() => {
