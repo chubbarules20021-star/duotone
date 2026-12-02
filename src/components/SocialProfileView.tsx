@@ -64,7 +64,7 @@ export function SocialProfileView({userId,onBack,active=true,scrollRef,aoMenuDaF
   const onStats=()=>irPara({tipo:'estatisticas',userId:own?undefined:userId});
   const onVocesOsDois=podeIrPara('voces-os-dois')?(nome?:string)=>irPara({tipo:'voces-os-dois',userId,nome}):undefined;
   const onSettings=mostrarPorta('definicoes')?()=>irPara({tipo:'definicoes'}):undefined;
-  const onSocial=mostrarPorta('social')?()=>irPara({tipo:'social'}):undefined;
+  const onSocial=undefined;
   const onPlaylist=podeIrPara('playlist')?(id:string,nome:string)=>irPara({tipo:'playlist',id,nome}):undefined;
   const [profile,setProfile]=useState<SocialProfile|null>(null),[most,setMost]=useState<ProfileTrack[]>([]),[recent,setRecent]=useState<ProfileTrack[]>([]);
   const [error,setError]=useState(''),[loading,setLoading]=useState(true),[editing,setEditing]=useState(false),[track,setTrack]=useState<Track|null>(null);
