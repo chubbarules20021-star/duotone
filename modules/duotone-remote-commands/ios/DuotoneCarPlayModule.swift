@@ -225,9 +225,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     ]
     let result: [CPNowPlayingButton] = buttons.compactMap { action, symbol, selected in
       guard let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: selected ? .bold : .regular)) else { return nil }
-      return CPNowPlayingImageButton(image: image) { _ in
+      let button = CPNowPlayingImageButton(image: image) { _ in
         CarPlayRequests.shared.request("control", value: action) { _ in }
       }
+      button.isSelected = selected
+      return button
     }
     CPNowPlayingTemplate.shared.updateNowPlayingButtons(result)
   }
