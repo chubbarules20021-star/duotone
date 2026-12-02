@@ -97,7 +97,7 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-native-7",
+    "runtimeVersion": "midnight-ios-native-8",
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",
