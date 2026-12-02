@@ -1,0 +1,33 @@
+name: V13 CarPlay test build
+on:
+  push:
+    branches: [carplay-v13-upstream]
+    paths: ['.github/workflows/carplay-v13-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate-and-build:
+    if: github.ref == 'refs/heads/carplay-v13-upstream'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install project dependencies
+        run: npm install --no-audit --no-fund
+      - name: Validate TypeScript
+        run: npm run typecheck
+      - name: Install Expo EAS CLI
+        run: npm install --global eas-cli
+      - name: Queue unsigned V13 iOS build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CI: '1'
+        run: |
+          test -n "$EXPO_TOKEN" || { echo 'EXPO_TOKEN secret is missing'; exit 1; }
+          eas build --platform ios --profile carplay-wax --non-interactive --no-wait
