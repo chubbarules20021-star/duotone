@@ -274,14 +274,14 @@ type Backend = 'resolving' | 'native' | 'webview';
  */
 function metadadosDoEcraBloqueado(track: Track) {
   return {
-    title: track.title,
+    title: tituloDaFaixa(track),
     artist: displayArtist(track),
     // A capa vai SEMPRE, mesmo havendo módulo nativo. Tirá-la daqui deixou o
     // ecrã de bloqueio sem imagem nenhuma quando o nosso caminho falhou --
     // um ecrã sem capa é muito pior do que uma capa com as barras do YouTube.
     // O módulo escreve a versão recortada por cima, e reafirma-a, por isso o
     // pior caso passa a ser cosmético em vez de não haver imagem.
-    artwork: urlsDaCapa(track.artworkUrl)[0] ?? undefined,
+    artwork: track.artworkUrl ?? undefined,
   };
 }
 
