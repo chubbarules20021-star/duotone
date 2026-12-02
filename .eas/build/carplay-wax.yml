@@ -24,6 +24,7 @@ build:
           xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/ios/build-carplay" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
           app="$(find ios/build-carplay/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
