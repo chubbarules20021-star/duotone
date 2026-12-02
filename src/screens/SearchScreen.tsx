@@ -564,7 +564,7 @@ export function SearchScreen() {
   // Puxar a Home refaz as prateleiras (o mesmo que o botão de refrescar) e
   // relê quem está online.
   const puxar = usePuxarParaAtualizar(
-    () => Promise.all([recs.carregar(true), useSocial.getState().refresh()]),
+    () => recs.carregar(true),
     cab.espaco,
   );
 
@@ -666,7 +666,7 @@ export function SearchScreen() {
           </View>
         ));
       // Os amigos: a única prateleira daqui que não sai do teu próprio histórico.
-      case 'amigos': return renderRecommendationSection('amigos', "Your friends' favourites", dosAmigos, jaChegou('amigos'), { largas: true });
+      case 'amigos': return null;
       case 'ouvirDeNovo': return renderRecommendationSection('ouvirDeNovo', 'Listen again', listenAgain, jaChegou('ouvirDeNovo'), { largas: true });
       case 'maisTocadas': return renderRecommendationSection('maisTocadas', 'Heavy rotation', heavyRotation, jaChegou('maisTocadas'), { largas: true });
       case 'esquecidas': return renderRecommendationSection('esquecidas', 'Forgotten favourites', forgottenFavorites, jaChegou('esquecidas'), { largas: true });
@@ -736,7 +736,7 @@ export function SearchScreen() {
             <Ionicons name="refresh" size={22} color={colors.textSecondary} />
           </Pressable>
         ) : null}
-        <BotaoDasMensagens onPress={() => irPara({ tipo: 'social' })} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Listening statistics" onPress={() => navigation.navigate('ListeningStats')} hitSlop={10}><Ionicons name="stats-chart-outline" size={22} color={colors.textSecondary} /></Pressable>
       </View>}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -786,7 +786,7 @@ export function SearchScreen() {
               <PillButton label={FRASES_DA_PESQUISA.tentarDeNovo} onPress={pesquisarAgora} />
             </EmptyState>
           </Pressable>
-        ) : query.trim().length < 2 && isFocused && history.length > 0 ? (
+        ) : query.trim().length < 2 && isFocused ? (
           /* Focused Search input - Show Search History */
           <Animated.ScrollView
             onScroll={cab.onScroll}
@@ -796,14 +796,14 @@ export function SearchScreen() {
             keyboardDismissMode="on-drag"
             contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingTop: cab.espaco, paddingBottom: bottomPad }}
           >
-            <View style={styles.historyHeader}>
+            {history.length > 0 && <View style={styles.historyHeader}>
               <Text style={type.micro}>Recent searches</Text>
               <Pressable hitSlop={8} onPress={doClearHistory}>
                 <Text style={[type.caption, { color: colors.text, fontWeight: '700' }]}>
                   Clear
                 </Text>
               </Pressable>
-            </View>
+            </View>}
             {history.map((q) => (
               <Pressable
                 key={q}
@@ -822,6 +822,10 @@ export function SearchScreen() {
                 </Text>
               </Pressable>
             ))}
+            <Text style={[type.micro, {marginTop: 22, marginBottom: 12}]}>EXPLORE MUSIC</Text>
+            <View style={{flexDirection:'row', flexWrap:'wrap', gap:8}}>
+              {['Pop','Hip hop','R&B','Dance','Rock','Country','Indie','Chill'].map(genre => <Pressable key={genre} accessibilityRole="button" onPress={() => {setQuery(genre + ' music'); Keyboard.dismiss();}} style={{width:'48%', padding:18, borderRadius:15, backgroundColor:colors.surface}}><Text style={[type.body,{fontWeight:'700'}]}>{genre}</Text></Pressable>)}
+            </View>
           </Animated.ScrollView>
         ) : query.trim().length < 2 && !isFocused ? (
           /* Default state - Show Recommendations */
@@ -841,7 +845,15 @@ export function SearchScreen() {
                 comeca onde sempre comecou -- e por isso que isto pode viver
                 no sitio mais caro do ecra sem custar nada nos dias em que
                 nao ha ninguem online. */}
-            <AmigosAOuvir />
+            <View style={{ marginHorizontal: spacing.lg, marginTop: 12, marginBottom: 20, padding: 18, borderRadius: 22, backgroundColor: colors.surface, gap: 12 }}>
+              <Text style={[type.micro, {color: corDoTema, letterSpacing: 2}]}>MIDNIGHT • FOR YOU</Text>
+              <Text style={{fontSize: 27, fontWeight: '800', color: colors.text, letterSpacing: -0.8}}>Your music, your mood.</Text>
+              <Text style={type.caption}>Rediscover your favourites or find something new.</Text>
+              <View style={{flexDirection: 'row', gap: 10, flexWrap: 'wrap'}}>
+                <PillButton label="Daily mix" onPress={() => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } })} />
+                <PillButton label="Your listening" variant="ghost" onPress={() => navigation.navigate('ListeningStats')} />
+              </View>
+            </View>
             {/* A grelha de atalhos, a cabeca da pagina.
                 ------------------------------------------------------------
                 Sao os mesmos mixes que estao nas prateleiras la em baixo, e a
