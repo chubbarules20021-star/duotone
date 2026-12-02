@@ -1516,7 +1516,7 @@ export function PlayerRoot() {
           </>
         ) : (
           <LinearGradient
-            colors={['rgba(6,6,8,0.30)', 'rgba(6,6,8,0.72)', colors.bg]}
+            colors={['rgba(32,18,56,0.18)', 'rgba(8,8,17,0.66)', '#07070e']}
             locations={[0, 0.55, 1]}
             style={StyleSheet.absoluteFill}
             pointerEvents="none"
@@ -2354,6 +2354,10 @@ const styles = StyleSheet.create({
   utilityIconBtn: {
     width: 48,
     minHeight: 52,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
@@ -2533,13 +2537,13 @@ const styles = StyleSheet.create({
   // Mais pequeno do que os 27 de antes: ao centro e numa linha só, um título
   // grande enchia a caixa e desvanecia quase sempre.
   trackTitle: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 25,
+    fontWeight: '800',
     color: colors.text,
     letterSpacing: -0.4,
   },
   trackArtist: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
     color: colors.textSecondary,
   },
@@ -2569,9 +2573,13 @@ const styles = StyleSheet.create({
   playBtn: {
     // Um pouco maior do que os 54 que eram: e o alvo principal do ecra e o
     // unico que se carrega sem olhar.
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    shadowColor: '#ffffff',
+    shadowOpacity: 0.20,
+    shadowRadius: 14,
+    shadowOffset: {width: 0, height: 5},
     backgroundColor: colors.text,
     alignItems: 'center',
     justifyContent: 'center',
