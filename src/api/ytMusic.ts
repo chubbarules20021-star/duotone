@@ -124,7 +124,7 @@ export async function lerPlaylistPeloYtMusic(id: string): Promise<{
         videoId: c.videoId,
         title: c.titulo,
         channel: c.artistas.map((a) => a.nome).join(' & '),
-        thumbnail: `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
+        thumbnail: c.capa ?? `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
       });
     }
     if (!pagina.continuacao) { completa = true; break; }
@@ -196,7 +196,7 @@ async function lerRadioSemGuardar(mix: MixDoArtista): Promise<Track[]> {
       title: c.titulo,
       artist: nomes.join(' & '),
       album: null,
-      artworkUrl: `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
+      artworkUrl: c.capa ?? `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
       durationSeconds: c.duracaoSec,
     };
   });
