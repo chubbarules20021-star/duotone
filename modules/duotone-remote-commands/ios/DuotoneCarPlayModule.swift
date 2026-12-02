@@ -2,6 +2,7 @@ import CarPlay
 import ExpoModulesCore
 import Foundation
 import UIKit
+import ImageIO
 
 // All access to this bridge is on the main queue. Requests expire and are
 // cancelled on disconnect. The phone's own player remains the audio engine.
@@ -56,15 +57,79 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private weak var controller: CPInterfaceController?
   private var connection = UUID()
   private var searchVersion = 0
+  private let artworkCache = NSCache<NSURL, UIImage>()
+  private lazy var artworkSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 8
+    config.timeoutIntervalForResource = 12
+    config.httpMaximumConnectionsPerHost = 4
+    config.httpShouldSetCookies = false
+    return URLSession(configuration: config)
+  }()
+
+  private func loadArtwork(_ value: String?, completion: @escaping (UIImage) -> Void) {
+    guard let value = value, let url = URL(string: value), url.scheme == "https", url.host != nil else { return }
+    if let cached = artworkCache.object(forKey: url as NSURL) { completion(cached); return }
+    artworkSession.dataTask(with: url) { [weak self] data, response, _ in
+      guard let data = data, data.count <= 5_000_000,
+            let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: 480
+            ] as CFDictionary) else { return }
+      let image = UIImage(cgImage: cg)
+      DispatchQueue.main.async {
+        guard let self = self else { return }
+        self.artworkCache.setObject(image, forKey: url as NSURL)
+        completion(image)
+      }
+    }.resume()
+  }
+
+  private func attachArtwork(_ value: String?, to item: CPListItem) {
+    let currentConnection = connection
+    loadArtwork(value) { [weak self, weak item] image in
+      guard self?.connection == currentConnection else { return }
+      item?.setImage(image)
+    }
+  }
+
+  private func coverShelf(_ rows: [[String: String]], title: String, action: String) -> CPListImageRowItem? {
+    let covers = Array(rows.filter { !($0["artwork"] ?? "").isEmpty && $0["token"] != nil }.prefix(4))
+    guard !covers.isEmpty else { return nil }
+    let placeholder = UIImage(systemName: "music.note") ?? UIImage()
+    var images = covers.map { _ in placeholder }
+    let shelf = CPListImageRowItem(text: title, images: images)
+    let currentConnection = connection
+    shelf.listImageRowHandler = { [weak self] _, index, done in
+      defer { done() }
+      guard let self = self, self.connection == currentConnection, covers.indices.contains(index), let token = covers[index]["token"] else { return }
+      if action == "playlists" { self.open("playlist", title: covers[index]["title"] ?? "Playlist", value: token) }
+      else { self.play(token) }
+    }
+    for (index, row) in covers.enumerated() {
+      loadArtwork(row["artwork"]) { [weak self, weak shelf] image in
+        guard self?.connection == currentConnection, let shelf = shelf else { return }
+        images[index] = image
+        shelf.update(images)
+      }
+    }
+    return shelf
+  }
 
   public func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
     controller = interfaceController
     connection = UUID()
+    artworkCache.countLimit = 150
     let items = [
-      menu("Now Playing", "Play, pause and skip") { [weak self] in self?.showNowPlaying() },
-      menu("Liked Songs", "Your saved music") { [weak self] in self?.open("liked", title: "Liked Songs") },
-      menu("Playlists", "Your library") { [weak self] in self?.open("playlists", title: "Playlists") },
-      menu("Search", "Find music") { [weak self] in self?.showSearch() }
+      menu("Now Playing", "Play, pause and skip", symbol: "waveform") { [weak self] in self?.showNowPlaying() },
+      menu("Recently Played", "This listening session", symbol: "clock.arrow.circlepath") { [weak self] in self?.open("recent", title: "Recently Played") },
+      menu("Up Next", "Your playback queue", symbol: "list.number") { [weak self] in self?.open("queue", title: "Up Next") },
+      menu("Liked Songs", "Your saved music", symbol: "heart.fill") { [weak self] in self?.open("liked", title: "Liked Songs") },
+      menu("Playlists", "Your library", symbol: "square.stack") { [weak self] in self?.open("playlists", title: "Playlists") },
+      menu("Search", "Find music", symbol: "magnifyingglass") { [weak self] in self?.showSearch() }
     ]
     interfaceController.setRootTemplate(CPListTemplate(title: "Duotone", sections: [CPListSection(items: items)]), animated: false, completion: nil)
   }
@@ -75,8 +140,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CarPlayRequests.shared.cancelAll()
   }
 
-  private func menu(_ title: String, _ detail: String? = nil, action: @escaping () -> Void) -> CPListItem {
-    let item = CPListItem(text: title, detailText: detail)
+  private func menu(_ title: String, _ detail: String? = nil, symbol: String = "music.note", action: @escaping () -> Void) -> CPListItem {
+    let item = CPListItem(text: title, detailText: detail, image: UIImage(systemName: symbol))
     item.handler = { _, done in action(); done() }
     return item
   }
@@ -99,19 +164,25 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CarPlayRequests.shared.request(action, value: value) { [weak self, weak loading] rows in
       guard let self = self, self.connection == currentConnection, let loading = loading else { return }
       var items = rows.prefix(CPListTemplate.maximumItemCount).map { row in
-        self.menu(row["title"] ?? "Untitled", row["detail"]) { [weak self] in
+        let item = self.menu(row["title"] ?? "Untitled", row["detail"]) { [weak self] in
           guard let self = self, let token = row["token"] else { return }
           if action == "playlists" {
             self.open("playlist", title: row["title"] ?? "Playlist", value: token)
           } else { self.play(token) }
         }
+        self.attachArtwork(row["artwork"], to: item)
+        return item
       }
       if items.isEmpty {
         let empty = CPListItem(text: "No music available", detailText: "Open the phone app while parked, then retry.")
         empty.isEnabled = false
         items = [empty]
       }
-      loading.updateSections([CPListSection(items: items)])
+      var sections = [CPListSection(items: items)]
+      if let shelf = self.coverShelf(rows, title: action == "playlists" ? "Playlist Covers" : "Cover Picks", action: action) {
+        sections.insert(CPListSection(items: [shelf]), at: 0)
+      }
+      loading.updateSections(sections)
     }
   }
 
@@ -131,7 +202,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CarPlayRequests.shared.request("search", value: searchText) { [weak self] rows in
       guard let self = self, self.connection == currentConnection, self.searchVersion == version else { completionHandler([]); return }
       completionHandler(rows.prefix(12).map { row in
-        let item = CPListItem(text: row["title"] ?? "Untitled", detailText: row["detail"])
+        let item = CPListItem(text: row["title"] ?? "Untitled", detailText: row["detail"], image: UIImage(systemName: "music.note"))
+        self.attachArtwork(row["artwork"], to: item)
         item.userInfo = row["token"]
         return item
       })
