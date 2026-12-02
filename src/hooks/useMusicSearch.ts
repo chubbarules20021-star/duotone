@@ -58,7 +58,7 @@ export function useMusicSearch(query: string, onFound: (query: string) => void) 
   useEffect(() => {
     const q = query.trim();
     let atual = true;
-    const espera = imediato.current ? 0 : 550;
+    const espera = imediato.current ? 0 : 350;
     imediato.current = false;
     setResults([]);
     setErrorMsg(null);
