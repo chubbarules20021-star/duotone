@@ -10,7 +10,7 @@ import { usePlaylists } from '../state/playlists';
 import type { Track } from '../types';
 
 type Request = { id: string; action: string; value: string };
-type Row = { title: string; detail?: string; token?: string };
+type Row = { title: string; detail?: string; token?: string; artwork?: string };
 type Selection = { track: Track; queue: Track[]; account: string };
 const account = () => {
   const auth = useAuth.getState();
@@ -37,7 +37,7 @@ export function useCarPlay() {
         const token = String(++serial);
         tracks.set(token, { track, queue: list, account: owner });
         if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
-        return { title: track.title, detail: track.artist ?? '', token };
+        return { title: track.title, detail: track.artist ?? '', token, artwork: track.artworkUrl ?? '' };
       });
     }
     const sub = native.addListener('onRequest', async (req: Request) => {
@@ -47,6 +47,17 @@ export function useCarPlay() {
         if (owner && req.action === 'liked') {
           const list = await getLikedSongs();
           if (active && account() === owner) rows = rowsFor(list, owner);
+        } else if (owner && req.action === 'recent') {
+          const history = usePlayer.getState().escutasDaSessao;
+          if (history?.dono === owner) rows = rowsFor(history.faixas, owner);
+        } else if (owner && req.action === 'queue') {
+          const player = usePlayer.getState();
+          rows = player.upcomingQueue().slice(0, 100).map(({ track }) => {
+            const token = String(++serial);
+            tracks.set(token, { track, queue: player.queue, account: owner });
+            if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
+            return { title: track.title, detail: track.artist ?? '', token, artwork: track.artworkUrl ?? '' };
+          });
         } else if (owner && req.action === 'playlists') {
           await usePlaylists.getState().carregar();
           if (active && account() === owner) {
@@ -54,7 +65,7 @@ export function useCarPlay() {
             rows = usePlaylists.getState().items.slice(0, 100).map(p => {
               const token = String(++serial);
               playlistIds.set(token, { id: p.id, account: owner });
-              return { title: p.name, detail: String(p.trackCount) + ' songs', token };
+              return { title: p.name, detail: String(p.trackCount) + ' songs', token, artwork: p.artworks[0] ?? '' };
             });
           }
         } else if (owner && req.action === 'playlist') {
