@@ -11,6 +11,8 @@
  * `scripts/test-capa-grande.ts`.
  */
 
+const YT_THUMBNAIL = /^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i;
+
 type FaixaComCapa = { source: string; sourceId: string; artworkUrl?: string | null };
 
 /**
@@ -30,7 +32,7 @@ export function candidatasDaCapaGrande(t: FaixaComCapa): string[] {
   if (t.source === 'youtube' && t.sourceId) {
     const base = `https://i.ytimg.com/vi/${t.sourceId}`;
     const fallback = [`${base}/maxresdefault.jpg`, `${base}/hq720.jpg`, `${base}/mqdefault.jpg`];
-    return t.artworkUrl && /^https:\/\/(?:[\w-]+\.)?(?:googleusercontent\.com|ggpht\.com)\//i.test(t.artworkUrl)
+    return t.artworkUrl && /^https:\/\//i.test(t.artworkUrl) && !YT_THUMBNAIL.test(t.artworkUrl)
       ? [t.artworkUrl, ...fallback] : fallback;
   }
   return t.artworkUrl ? [t.artworkUrl] : [];
