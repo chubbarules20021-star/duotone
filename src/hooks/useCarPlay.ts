@@ -5,7 +5,9 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
-import { getLikedSongs } from '../api/library';
+import { getLikedSongs, getLibrary } from '../api/library';
+import { getEscutasRecentes } from '../api/plays';
+import { pesquisarNaBiblioteca } from '../lib/pesquisaLocal';
 import { getPlaylistTracks } from '../api/playlists';
 import { pesquisarFaixas } from '../api/search';
 import { useAuth } from '../state/auth';
@@ -53,7 +55,16 @@ export function useCarPlay() {
           if (active && account() === owner) rows = rowsFor(list, owner);
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
-          if (history?.dono === owner) rows = rowsFor(history.faixas, owner);
+          const sessionTracks = history?.dono === owner ? history.faixas : [];
+          const recent = await getEscutasRecentes(30, 100).catch(() => []);
+          if (active && account() === owner) {
+            const unique = new Map<string, Track>();
+            for (const track of [...sessionTracks, ...recent.map(x => x.track)]) {
+              const key = track.source + ':' + track.sourceId;
+              if (!unique.has(key)) unique.set(key, track);
+            }
+            rows = rowsFor([...unique.values()], owner);
+          }
         } else if (owner && req.action === 'queue') {
           const player = usePlayer.getState();
           rows = player.upcomingQueue().slice(0, 100).map(({ track }) => {
@@ -84,8 +95,18 @@ export function useCarPlay() {
           searchAbort = controller;
           const timer = setTimeout(() => controller.abort(), 10000);
           try {
-            const results = await pesquisarFaixas(req.value.trim().slice(0, 150), controller.signal);
-            if (active && !controller.signal.aborted && account() === owner) rows = rowsFor(results, owner);
+            const query = req.value.trim().slice(0,150);
+            const local = lerFaixas(getLibrary).then(list => pesquisarNaBiblioteca(query,list.map(comCatalogo))).catch(() => [] as Track[]);
+            const remote = pesquisarFaixas(query, controller.signal).catch(() => [] as Track[]);
+            const [saved, results] = await Promise.all([local,remote]);
+            if (active && searchAbort === controller && account() === owner) {
+              const unique = new Map<string, Track>();
+              for (const t of [...saved,...results]) {
+                const key=t.source+':'+t.sourceId;
+                if (!unique.has(key)) unique.set(key,t);
+              }
+              rows=rowsFor([...unique.values()],owner);
+            }
           } finally { clearTimeout(timer); }
         } else if (active && owner && req.action === 'play') {
           const selected = tracks.get(req.value);
