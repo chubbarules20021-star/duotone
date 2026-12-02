@@ -56,7 +56,8 @@ public final class DuotoneCarPlayModule: Module {
 public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate {
   private weak var controller: CPInterfaceController?
   private var connection = UUID()
-  private var searchVersion = 0
+  private var activeSearchTemplate: CPSearchTemplate?
+  private var keyboardCallbacks = 0
   private var searchText = ""
   private var sessionConfiguration: CPSessionConfiguration?
   private var searchItem: CPListItem?
@@ -127,7 +128,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     connection = UUID()
     artworkCache.countLimit = 150
     sessionConfiguration = CPSessionConfiguration(delegate: self)
-    let search = menu("Search", "Find music", symbol: "magnifyingglass") { [weak self] in self?.showSearch() }
+    let search = CPListItem(text: "Search", detailText: "Find music", image: UIImage(systemName: "magnifyingglass"))
+    search.handler = { [weak self] _, done in
+      done()
+      DispatchQueue.main.async { self?.showSearch() }
+    }
     searchItem = search
     updateSearchAvailability()
     let items = [
@@ -156,6 +161,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     sessionConfiguration = nil
     searchItem = nil
     searchText = ""
+    activeSearchTemplate = nil
+    keyboardCallbacks = 0
     CarPlayRequests.shared.cancelAll()
   }
 
@@ -176,7 +183,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func updateSearchAvailability() {
     let restricted = sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) == true
-    searchItem?.setDetailText(restricted ? "Keyboard restricted by vehicle" : "Find songs and artists")
+    let detail = restricted ? "Keyboard restricted by vehicle" : (keyboardCallbacks > 0 ? "Keyboard input received" : "Find songs and artists")
+    searchItem?.setDetailText(detail)
   }
 
   private func showSearch() {
@@ -188,11 +196,20 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       controller?.pushTemplate(CPListTemplate(title: "Browse Music", sections: [CPListSection(items: [message, recent, liked])]), animated: true, completion: nil)
       return
     }
+    guard #available(iOS 27.0, *) else { return }
+    guard let controller = controller, !(controller.topTemplate is CPSearchTemplate) else { return }
     searchText = ""
-    searchVersion += 1
+    keyboardCallbacks = 0
+    searchItem?.setDetailText("Waiting for keyboard input")
     let search = CPSearchTemplate()
     search.delegate = self
-    controller?.pushTemplate(search, animated: true, completion: nil)
+    activeSearchTemplate = search
+    controller.pushTemplate(search, animated: true) { [weak self, weak search] success, _ in
+      if !success, let self = self, self.activeSearchTemplate === search {
+        self.activeSearchTemplate = nil
+        self.searchItem?.setDetailText("Search could not open")
+      }
+    }
   }
 
   private func open(_ action: String, title: String, value: String = "") {
@@ -233,31 +250,36 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, updatedSearchText searchText: String, completionHandler: @escaping ([CPListItem]) -> Void) {
+    // Acknowledge every key immediately on the native side. No JS requests,
+    // artwork downloads or stale asynchronous completions while typing.
+    guard activeSearchTemplate === searchTemplate else { completionHandler([]); return }
     self.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    searchVersion += 1
-    let version = searchVersion
-    guard searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { completionHandler([]); return }
-    let currentConnection = connection
-    CarPlayRequests.shared.request("search", value: searchText, timeout: 3) { [weak self] rows in
-      guard let self = self, self.connection == currentConnection, self.searchVersion == version else { completionHandler([]); return }
-      completionHandler(rows.prefix(12).map { row in
-        let item = CPListItem(text: row["title"] ?? "Untitled", detailText: row["detail"], image: UIImage(systemName: "music.note"))
-        self.attachArtwork(row["artwork"], to: item)
-        item.userInfo = row["token"]
-        return item
-      })
+    if !searchText.isEmpty {
+      keyboardCallbacks += 1
+      updateSearchAvailability()
     }
+    guard self.searchText.count >= 2 else { completionHandler([]); return }
+    let item = CPListItem(text: "Search for " + self.searchText, detailText: "Find songs and artists", image: UIImage(systemName: "magnifyingglass"))
+    item.userInfo = self.searchText
+    completionHandler([item])
+  }
+
+  private func submitSearch(_ template: CPSearchTemplate, query: String) {
+    guard activeSearchTemplate === template, controller?.topTemplate === template,
+          sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true, query.count >= 2 else { return }
+    open("search-full", title: "Search Results", value: query)
   }
 
   public func searchTemplateSearchButtonPressed(_ searchTemplate: CPSearchTemplate) {
-    guard searchText.count >= 2 else { return }
-    guard sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true else { return }
-    searchVersion += 1
-    open("search-full", title: "Search Results", value: searchText)
+    submitSearch(searchTemplate, query: searchText)
   }
 
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, selectedResult item: CPListItem, completionHandler: @escaping () -> Void) {
-    if let token = item.userInfo as? String { play(token) }
     completionHandler()
+    guard let query = item.userInfo as? String else { return }
+    DispatchQueue.main.async { [weak self, weak searchTemplate] in
+      guard let template = searchTemplate else { return }
+      self?.submitSearch(template, query: query)
+    }
   }
 }
