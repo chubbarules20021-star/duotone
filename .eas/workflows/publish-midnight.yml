@@ -1,6 +1,6 @@
 name: Publish Midnight iOS update
 on:
-  workflow_dispatch:
+  workflow_dispatch: {}
 jobs:
   update:
     name: Publish compatible iOS update
