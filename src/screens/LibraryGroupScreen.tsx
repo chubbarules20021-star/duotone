@@ -184,7 +184,15 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
     const ids = new Set(tracks.map(t => `${t.source}:${t.sourceId}`));
     return ordenar((doCanal ?? ytTracks).filter(t => !ids.has(`${t.source}:${t.sourceId}`)));
   }, [doCanal, ytTracks, tracks, ordenar]);
-  const tracksDaAba = useMemo(() => ordenar(tracks), [tracks, ordenar]);
+  const tracksDaAba = useMemo(() => {
+    const covers = new Map((doCanal ?? []).filter(t => t.artworkUrl && !/^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))
+      .map(t => [t.sourceId, t.artworkUrl]));
+    return ordenar(tracks.map(t => {
+      const cover = t.source === 'youtube' ? covers.get(t.sourceId) : null;
+      return cover && (!t.artworkUrl || /^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))
+        ? { ...t, artworkUrl: cover } : t;
+    }));
+  }, [tracks, ordenar, doCanal]);
   // As do canal chegam com os álbuns; a pesquisa pelo nome é o recurso.
   const aCarregarOutras = loadingYtAlbums || (!doCanal && loadingYtTracks);
   // As tuas primeiro (o coração da linha marca-as), depois as outras dele --
