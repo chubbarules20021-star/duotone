@@ -5,7 +5,6 @@ import { getLibrary } from '../api/library';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { descobertasDoDia, descobertasPorAncora, flowDoDia, taparBuracosComOYouTube } from '../api/descoberta';
 import { nuncaLancadas } from '../api/naoLancado';
-import { favoritasDeAmigos } from '../api/social';
 import {
   getForgottenFavorites, getHeavyRotation, getProfileRecentlyPlayed,
 } from '../api/plays';
@@ -271,7 +270,7 @@ export const useRecomendacoes = create<Recomendacoes>((set, get) => ({
       // Os amigos. Falha por si como as outras: sem amigos aceites, ou com a
       // leitura a correr mal, a prateleira nao aparece e as vizinhas nem dao
       // por isso.
-      publicar(favoritasDeAmigos(POR_PRATELEIRA), (amigos) => ({ amigos })),
+      publicar(Promise.resolve([] as Track[]), (amigos) => ({ amigos })),
       publicar(getForgottenFavorites(POR_PRATELEIRA), (esquecidas) => ({ esquecidas })),
       // A descoberta e o flow precisam ambos da biblioteca: pede-se uma vez.
       // As misturas saem da biblioteca e de quem se ouve mais -- as duas
