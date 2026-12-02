@@ -1,3 +1,4 @@
+import { cachedAlbumArtwork } from './albumArtwork';
 import { cacheLikedSongs,changeCachedLikes,likedCacheRevision } from '../lib/likedSongsCache';
 import { supabase } from '../lib/supabase';
 import { esquecerBiblioteca, lerFaixas, tipoDaLista, validarLeitor } from '../lib/cacheDaBiblioteca';
@@ -226,7 +227,7 @@ async function getLikedSongsForUser(userId: string): Promise<Track[]> {
 export async function getLikedSongs(): Promise<Track[]> {
   const faixas = await getLikedSongsForUser(await currentUserId());
   confirmarArtistasEmSegundoPlano(faixas);
-  return faixas;
+  return faixas.map(cachedAlbumArtwork);
 }
 
 async function getPlaylistTracksForUser(userId: string): Promise<any[]> {
