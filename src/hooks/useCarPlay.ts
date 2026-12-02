@@ -1,3 +1,4 @@
+import { comCatalogo } from '../state/catalogoDeFaixas';
 import { cachedAlbumArtwork } from '../api/albumArtwork';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect } from 'react';
@@ -38,7 +39,7 @@ export function useCarPlay() {
         const token = String(++serial);
         tracks.set(token, { track, queue: list, account: owner });
         if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
-        return { title: track.title, detail: track.artist ?? '', token, artwork: cachedAlbumArtwork(track).artworkUrl ?? '' };
+        return { title: track.title, detail: track.artist ?? '', token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
       });
     }
     const sub = native.addListener('onRequest', async (req: Request) => {
@@ -57,7 +58,7 @@ export function useCarPlay() {
             const token = String(++serial);
             tracks.set(token, { track, queue: player.queue, account: owner });
             if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
-            return { title: track.title, detail: track.artist ?? '', token, artwork: cachedAlbumArtwork(track).artworkUrl ?? '' };
+            return { title: track.title, detail: track.artist ?? '', token, artwork: comCatalogo(cachedAlbumArtwork(track)).artworkUrl ?? '' };
           });
         } else if (owner && req.action === 'playlists') {
           await usePlaylists.getState().carregar();
