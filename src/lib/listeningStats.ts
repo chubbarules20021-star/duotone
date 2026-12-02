@@ -10,7 +10,7 @@
  * Sem imports de runtime — ver a nota equivalente em lib/radio.ts.
  */
 
-export type StatsPeriod = '30d' | '6m' | 'all';
+export type StatsPeriod = '7d' | '30d' | '6m' | 'all';
 
 export interface PlayRow {
   /** ISO. */
@@ -72,6 +72,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Início do período, ou null para "sempre". */
 export function periodStart(period: StatsPeriod, now: number = Date.now()): number | null {
+  if (period === '7d') return now - 7 * DAY_MS;
   if (period === '30d') return now - 30 * DAY_MS;
   if (period === '6m') return now - 182 * DAY_MS;
   return null;
@@ -198,13 +199,13 @@ export function computeStats(
 
   // Períodos curtos contam-se em dias; longos em meses, senão o gráfico teria
   // centenas de barras de um pixel.
-  const buckets = period === '30d' ? days : months;
+  const buckets = (period === '7d' || period === '30d') ? days : months;
   const timeline: TimelineBucket[] = Array.from(buckets.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, plays]) => ({
       key,
       label:
-        period === '30d'
+        (period === '7d' || period === '30d')
           ? key.slice(8) // dia do mês
           : MONTHS[Number(key.slice(5, 7)) - 1] ?? key,
       plays,
