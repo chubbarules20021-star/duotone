@@ -488,7 +488,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         sections.insert(CPListSection(items: [shelf]), at: 0)
       }
       loading.updateSections(sections)
-      if #available(iOS 26.0, *), ["playlist", "group", "daily", "liked"].contains(action),
+      if #available(iOS 26.4, *), ["playlist", "group", "daily", "liked"].contains(action),
          let token = rows.first?["token"] {
         let playButton = CPButton(image: UIImage(systemName: "play.fill") ?? UIImage()) { [weak self] _ in
           guard let self = self, self.connection == currentConnection else { return }
