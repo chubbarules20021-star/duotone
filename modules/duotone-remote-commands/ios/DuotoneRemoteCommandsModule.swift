@@ -275,7 +275,11 @@ public class DuotoneRemoteCommandsModule: Module {
     // limpa o nowPlayingInfo todo, e sem ela a capa nunca voltaria ao remontar
     // na mesma música.
     let jaTemCapa = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] != nil
-    if chave == capaUrlAtual, jaTemCapa { return }
+    if chave == capaUrlAtual, jaTemCapa, let guardada = capaCache[chave] {
+      escreverCapa(guardada)
+      return
+    }
+    if chave == capaUrlAtual, capaTask != nil { return }
     capaUrlAtual = chave
     capaTask?.cancel()
     capaTask = nil
@@ -291,7 +295,8 @@ public class DuotoneRemoteCommandsModule: Module {
   }
 
   private func descarregar(_ urls: [String], indice: Int, chave: String) {
-    guard indice < urls.count, let url = URL(string: urls[indice]) else { return }
+    guard indice < urls.count else { capaTask = nil; return }
+    guard let url = URL(string: urls[indice]) else { descarregar(urls, indice: indice + 1, chave: chave); return }
 
     let task = URLSession.shared.dataTask(with: url) { [weak self] dados, resposta, _ in
       guard let self = self else { return }
@@ -307,7 +312,15 @@ public class DuotoneRemoteCommandsModule: Module {
         return
       }
 
-      let limpa = self.semBarras(imagem)
+      // Preserve genuine square album art, including intentional solid borders.
+      let limpa = (imagem.cgImage?.width == imagem.cgImage?.height) ? imagem : self.semBarras(imagem)
+      if indice + 1 < urls.count, min(limpa.size.width, limpa.size.height) < 160 {
+        DispatchQueue.main.async {
+          guard self.capaUrlAtual == chave else { return }
+          self.descarregar(urls, indice: indice + 1, chave: chave)
+        }
+        return
+      }
       // O tamanho PEDIDO tem de ser respeitado. Devolver sempre a mesma
       // imagem, como estava aqui, faz o iOS recusar a arte -- e foi por isso
       // que o ecrã de bloqueio e o centro de controlo ficaram sem capa.
@@ -323,7 +336,8 @@ public class DuotoneRemoteCommandsModule: Module {
       DispatchQueue.main.async {
         // A faixa pode ter mudado enquanto isto descarregava.
         guard self.capaUrlAtual == chave else { return }
-        if self.capaCache.count > 40 { self.capaCache.removeAll() }
+        self.capaTask = nil
+        if self.capaCache.count >= 12 { self.capaCache.removeAll() }
         self.capaCache[chave] = arte
         self.escreverCapa(arte)
 
