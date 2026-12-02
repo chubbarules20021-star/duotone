@@ -32,8 +32,8 @@ import { tituloDaFaixa, displayArtist } from '../lib/artistName';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ListeningStats'>;
 
-const PERIODS: StatsPeriod[] = ['30d', '6m', 'all'];
-const PERIOD_LABELS = ['30 days', '6 months', 'All time'];
+const PERIODS: StatsPeriod[] = ['7d', '30d', '6m', 'all'];
+const PERIOD_LABELS = ['7 days', '30 days', '6 months', 'All time'];
 
 export function ListeningStatsScreen({ navigation, route }: Props) {
   // O título encolhe ao rolar (3/10, lib/tituloQueEncolhe.ts).
@@ -44,15 +44,18 @@ export function ListeningStatsScreen({ navigation, route }: Props) {
   const tocarMusica = usePlayer((s) => s.tocarMusica);
 
   const [periodIndex, setPeriodIndex] = useState(0);
+  const request = React.useRef(0);
   const [result, setResult] = useState<StatsResult | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async (period: StatsPeriod) => {
+    const id=++request.current;
     setLoading(true);
     try {
-      setResult(await fetchListeningStats(period,Date.now(),route.params?.userId));
+      const next=await fetchListeningStats(period,Date.now(),route.params?.userId);
+      if(id===request.current)setResult(next);
     } finally {
-      setLoading(false);
+      if(id===request.current)setLoading(false);
     }
   }, [route.params?.userId]);
 
