@@ -12,6 +12,7 @@ private final class CarPlayRequests {
   var controls: [String: Any] = [:]
   var controlsChanged: (() -> Void)?
   var bridgeReady: (() -> Void)?
+  var homeInvalidated: (() -> Void)?
   private var pending: [String: ([[String: String]]) -> Void] = [:]
 
   func request(_ action: String, value: String = "", timeout: TimeInterval = 12, reply: @escaping ([[String: String]]) -> Void) {
@@ -50,6 +51,9 @@ public final class DuotoneCarPlayModule: Module {
         CarPlayRequests.shared.controlsChanged?()
         CarPlayRequests.shared.cancelAll()
       }
+    }
+    Function("invalidateHome") {
+      DispatchQueue.main.async { CarPlayRequests.shared.homeInvalidated?() }
     }
     Function("setPlaybackControls") { (json: String) in
       let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
@@ -144,10 +148,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     var images = covers.map { _ in placeholder }
     let shelf = CPListImageRowItem(text: title, images: images)
     let currentConnection = connection
-    shelf.handler = { [weak self] _, done in
-      done()
-      guard let self = self, self.connection == currentConnection else { return }
-      self.open(action, title: title)
+    if ["recent", "daily", "heavy", "liked"].contains(action) {
+      shelf.handler = { [weak self] _, done in
+        done()
+        guard let self = self, self.connection == currentConnection else { return }
+        self.open(action, title: title)
+      }
     }
     shelf.listImageRowHandler = { [weak self] _, index, done in
       defer { done() }
@@ -211,10 +217,10 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         } else {
           self.homeShelves.removeValue(forKey: action)
         }
+        self.renderHome()
         remaining -= 1
         if remaining == 0 {
           self.homeLoading = false
-          self.renderHome()
           if self.homeShelves.count < 2 && attempt < 2 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(3 + attempt * 5)) { [weak self] in
               guard let self = self, self.connection == session, self.homeGeneration == generation else { return }
@@ -275,6 +281,14 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons() }
     updatePlaybackButtons()
     CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome() }
+    CarPlayRequests.shared.homeInvalidated = { [weak self] in
+      guard let self = self else { return }
+      self.homeGeneration = UUID()
+      self.homeLoading = false
+      self.homeShelves.removeAll()
+      self.renderHome()
+      self.refreshHome()
+    }
     refreshHome()
   }
 
@@ -316,6 +330,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     homeLoading = false
     homeGeneration = UUID()
     CarPlayRequests.shared.bridgeReady = nil
+    CarPlayRequests.shared.homeInvalidated = nil
     CarPlayRequests.shared.controlsChanged = nil
     CPNowPlayingTemplate.shared.updateNowPlayingButtons([])
     keyboardCallbacks = 0
