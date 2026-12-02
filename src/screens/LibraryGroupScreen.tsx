@@ -34,6 +34,7 @@ import { chaveDeArtista, displayArtist, tituloDaFaixa } from '../lib/artistName'
 import { detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../lib/ordemDoArtista';
 import { discografia, fasDoArtista, metaDoAlbum, musicasAVista, musicasDoArtista, MUSICAS_NA_GRELHA } from '../lib/musicasDoArtista';
 import { chaveDoTitulo } from '../lib/albunsDoArtista';
+import { mesmaVersao } from '../lib/catalogoDaFaixa';
 import { getOrdemDoArtista, setOrdemDoArtista, type OrdemDoArtista } from '../lib/prefs';
 import { useAuth } from '../state/auth';
 import type { Track } from '../types';
@@ -188,11 +189,26 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
     const covers = new Map((doCanal ?? []).filter(t => t.artworkUrl && !/^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))
       .map(t => [t.sourceId, t.artworkUrl]));
     return ordenar(tracks.map(t => {
-      const cover = t.source === 'youtube' ? covers.get(t.sourceId) : null;
-      return cover && (!t.artworkUrl || /^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))
-        ? { ...t, artworkUrl: cover } : t;
+      if (t.source !== 'youtube' || (t.artworkUrl && !/^https?:\/\/(?:[^/]+\.)?ytimg\.com\//i.test(t.artworkUrl))) return t;
+      const exact = covers.get(t.sourceId);
+      if (exact) return { ...t, artworkUrl: exact };
+      // Saved video uploads can have a different ID and an uploader name.
+      // On a verified artist page compare the actual recording, not its ID.
+      const title = chaveDoTitulo(tituloDaFaixa({ ...t, artist: name }));
+      const artist = chaveDeArtista(name);
+      if (!title || !artist) return t;
+      const matching = (doCanal ?? []).filter(c => covers.has(c.sourceId)
+        && chaveDeArtista(displayArtist(c)) === artist
+        && chaveDoTitulo(tituloDaFaixa(c)) === title
+        && mesmaVersao(t.title, c.title)
+        && (t.durationSeconds && c.durationSeconds
+          ? Math.abs(t.durationSeconds - c.durationSeconds) <= 4
+          : !!c.album && (!t.album || chaveDoTitulo(t.album) === chaveDoTitulo(c.album))));
+      const unique = [...new Set(matching.map(c => covers.get(c.sourceId)))];
+      const cover = unique.length === 1 ? unique[0] : null;
+      return cover ? { ...t, artworkUrl: cover } : t;
     }));
-  }, [tracks, ordenar, doCanal]);
+  }, [tracks, ordenar, doCanal, name]);
   // As do canal chegam com os álbuns; a pesquisa pelo nome é o recurso.
   const aCarregarOutras = loadingYtAlbums || (!doCanal && loadingYtTracks);
   // As tuas primeiro (o coração da linha marca-as), depois as outras dele --
