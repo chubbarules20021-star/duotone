@@ -1,14 +1,15 @@
 import { comCatalogo } from '../state/catalogoDeFaixas';
-import { cachedAlbumArtwork } from '../api/albumArtwork';
+import { cachedAlbumArtwork, resolveAlbumArtwork } from '../api/albumArtwork';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { faixasEmCache, lerFaixas } from '../lib/cacheDaBiblioteca';
-import { getLikedSongs, getLibrary } from '../api/library';
+import { getLikedSongs, getLibrary, checkIsSaved, saveToLibrary, removeFromLibrary } from '../api/library';
+import { useSaved } from '../state/saved';
 import { useMisturaDoDia } from '../state/misturaDoDia';
-import { capaEmAltaResolucao } from '../lib/capaGrande';
-import { capaGrande } from '../state/capasGrandes';
+import { capaEmAltaResolucao, candidatasDaCapaGrande } from '../lib/capaGrande';
+
 import { getEscutasRecentes, getHeavyRotation } from '../api/plays';
 import { pesquisarNaBiblioteca } from '../lib/pesquisaLocal';
 import { getPlaylistTracks } from '../api/playlists';
@@ -19,7 +20,7 @@ import { usePlaylists } from '../state/playlists';
 import type { Track } from '../types';
 
 type Request = { id: string; action: string; value: string };
-type Row = { title: string; detail?: string; token?: string; artwork?: string };
+type Row = { title: string; detail?: string; token?: string; artwork?: string; fallback?: string };
 function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise(resolve => {
     const timer = setTimeout(() => resolve(fallback), ms);
@@ -27,11 +28,8 @@ function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   });
 }
 const cover = (track: Track) => {
-  const uri = comCatalogo(cachedAlbumArtwork(track)).artworkUrl;
-  const resolved = comCatalogo(cachedAlbumArtwork(track));
-  // Only use a larger video image when prefetch has actually found it.
-  // The native list loader accepts a single URL; don't replace a working thumbnail with a speculative 404.
-  return uri ? (capaGrande(resolved) ?? capaEmAltaResolucao(uri)) : '';
+  const t = comCatalogo(cachedAlbumArtwork(track));
+  return candidatasDaCapaGrande(t).join('|');
 };
 type Selection = { track: Track; queue: Track[]; account: string };
 const account = () => {
@@ -49,11 +47,25 @@ export function useCarPlay() {
     let searchAbort: AbortController | undefined;
     const tracks = new Map<string, Selection>();
     const playlistIds = new Map<string, { id: string; account: string }>();
+    const groups = new Map<string, {list: Track[]; account: string}>();
+    let changingLike = false;
+    function publishControls() {
+      const p = usePlayer.getState();
+      native?.setPlaybackControls?.(JSON.stringify({
+        current: !!p.current && !!account(), liked: !!p.current && useSaved.getState().isSaved(p.current),
+        shuffle: p.shuffle, repeat: p.repeatMode,
+      }));
+    }
+    const offPlayer = usePlayer.subscribe((a,b) => {
+      if (a.current !== b.current || a.shuffle !== b.shuffle || a.repeatMode !== b.repeatMode) publishControls();
+    });
+    const offSaved = useSaved.subscribe(publishControls);
     const unsubscribeAuth = useAuth.subscribe((now, before) => {
       if ((now.session?.user.id ?? now.offlineUserId) !== (before.session?.user.id ?? before.offlineUserId)) {
-        tracks.clear(); playlistIds.clear(); searchAbort?.abort();
+        tracks.clear(); playlistIds.clear(); groups.clear(); searchAbort?.abort(); publishControls();
       }
     });
+    publishControls();
     function rowsFor(list: Track[], owner: string): Row[] {
       return list.slice(0, 100).map(track => {
         const token = String(++serial);
@@ -67,7 +79,7 @@ export function useCarPlay() {
       let rows: Row[] = [];
       try {
         if (owner && req.action === 'liked') {
-          const list = await lerFaixas(getLikedSongs);
+          const list = faixasEmCache(getLikedSongs) ?? await within(lerFaixas(getLikedSongs), 6500, [] as Track[]);
           if (active && account() === owner) rows = rowsFor(list, owner);
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
@@ -96,15 +108,58 @@ export function useCarPlay() {
             return { title: tituloDaFaixa(track), detail: displayArtist(track), token, artwork: cover(track) };
           });
         } else if (owner && req.action === 'playlists') {
-          await usePlaylists.getState().carregar();
+          const work = usePlaylists.getState().carregar();
+          if (!usePlaylists.getState().items.length) await within(work,6500,undefined);
           if (active && account() === owner) {
-            playlistIds.clear();
+            if (playlistIds.size > 1000) playlistIds.clear();
             rows = usePlaylists.getState().items.slice(0, 100).map(p => {
               const token = String(++serial);
               playlistIds.set(token, { id: p.id, account: owner });
-              return { title: p.name, detail: String(p.trackCount) + ' songs', token, artwork: p.artworks[0] ?? '' };
+              return { title: p.name, detail: String(p.trackCount) + ' songs', token, artwork: p.artworks[0] ? [capaEmAltaResolucao(p.artworks[0]),p.artworks[0]].join('|') : '' };
             });
           }
+        } else if (owner && (req.action === 'artists' || req.action === 'albums')) {
+          const list = (faixasEmCache(getLibrary) ?? await within(lerFaixas(getLibrary),6500,[] as Track[])).map(comCatalogo);
+          if (active && account() === owner) {
+            const grouped = new Map<string,{title:string; detail:string; list:Track[]}>();
+            for (const track of list) {
+              const artist = displayArtist(track);
+              const title = req.action === 'artists' ? artist : track.album?.trim();
+              if (!title) continue;
+              const key = (req.action === 'albums' ? artist + '|' : '') + title.toLowerCase();
+              const found = grouped.get(key);
+              if (found) found.list.push(track);
+              else grouped.set(key,{title,detail:req.action==='albums'?artist:'',list:[track]});
+            }
+            rows = [...grouped.values()].sort((a,b)=>a.title.localeCompare(b.title)).slice(0,100).map(g=>{
+              const token=String(++serial);
+              groups.set(token,{list:g.list,account:owner});
+              if(groups.size>1000) groups.delete(groups.keys().next().value!);
+              return {title:g.title, detail:[g.detail,g.list.length+' songs'].filter(Boolean).join(' · '), token, artwork:cover(g.list[0]!)};
+            });
+          }
+        } else if (owner && req.action === 'group') {
+          const g=groups.get(req.value);
+          if(g?.account===owner) rows=rowsFor(g.list,owner);
+        } else if (owner && req.action === 'control') {
+          const p = usePlayer.getState();
+          const current = p.current;
+          if (current) {
+            if (req.value === 'shuffle') p.toggleShuffle();
+            else if (req.value === 'repeat') p.cycleRepeat();
+            else if (req.value === 'like' && !changingLike) {
+              changingLike = true;
+              try {
+                const status = await checkIsSaved(current.source,current.sourceId);
+                if (active && account()===owner) {
+                  if(status.saved && status.trackId) await removeFromLibrary(status.trackId);
+                  else await saveToLibrary(current);
+                  if(active && account()===owner) useSaved.getState().markSaved(current,!status.saved);
+                }
+              } finally { changingLike=false; }
+            }
+          }
+          publishControls();
         } else if (owner && req.action === 'playlist') {
           const entry = playlistIds.get(req.value);
           if (entry?.account === owner) {
@@ -136,7 +191,15 @@ export function useCarPlay() {
         } else if (active && owner && req.action === 'play') {
           const selected = tracks.get(req.value);
           if (selected?.account === owner) {
-            await usePlayer.getState().playTrack(selected.track, selected.queue, false);
+            const track = selected.track;
+            await usePlayer.getState().playTrack(track, selected.queue, false);
+            void resolveAlbumArtwork(track).then(uri=>{
+              if(!uri || !active || account()!==owner) return;
+              const p=usePlayer.getState();
+              if(p.current?.source===track.source && p.current?.sourceId===track.sourceId) {
+                usePlayer.setState({current:{...p.current,artworkUrl:uri}});
+              }
+            }).catch(()=>{});
             if (account() === owner) rows = [{ title: 'Selected' }];
           }
         }
@@ -145,6 +208,6 @@ export function useCarPlay() {
         if (active) native.respond(req.id, JSON.stringify(account() === owner ? rows : []));
       }
     });
-    return () => { active = false; sub.remove(); unsubscribeAuth(); searchAbort?.abort(); tracks.clear(); playlistIds.clear(); };
+    return () => { active = false; sub.remove(); unsubscribeAuth(); offPlayer(); offSaved(); searchAbort?.abort(); tracks.clear(); playlistIds.clear(); groups.clear(); };
   }, []);
 }
