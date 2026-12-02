@@ -11,6 +11,7 @@ private final class CarPlayRequests {
   var emit: (([String: Any]) -> Void)?
   var controls: [String: Any] = [:]
   var controlsChanged: (() -> Void)?
+  var bridgeReady: (() -> Void)?
   private var pending: [String: ([[String: String]]) -> Void] = [:]
 
   func request(_ action: String, value: String = "", timeout: TimeInterval = 12, reply: @escaping ([[String: String]]) -> Void) {
@@ -39,6 +40,7 @@ public final class DuotoneCarPlayModule: Module {
     OnStartObserving { [weak self] in
       DispatchQueue.main.async {
         CarPlayRequests.shared.emit = { [weak self] payload in self?.sendEvent("onRequest", payload) }
+        CarPlayRequests.shared.bridgeReady?()
       }
     }
     OnStopObserving {
@@ -72,6 +74,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private var searchText = ""
   private var sessionConfiguration: CPSessionConfiguration?
   private var searchItem: CPListItem?
+  private weak var homeTemplate: CPListTemplate?
+  private var homeSections: [CPListSection] = []
+  private var homeShelves: [String: CPListImageRowItem] = [:]
+  private var homeGeneration = UUID()
+  private var homeLoading = false
   private let artworkCache = NSCache<NSURL, UIImage>()
   private lazy var artworkSession: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -133,10 +140,15 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private func coverShelf(_ rows: [[String: String]], title: String, action: String) -> CPListImageRowItem? {
     let covers = Array(rows.filter { !($0["artwork"] ?? "").isEmpty && $0["token"] != nil }.prefix(4))
     guard !covers.isEmpty else { return nil }
-    let placeholder = UIImage(systemName: "music.note") ?? UIImage()
+    let placeholder = tileImage(symbol: "music.note", color: UIColor(red: 0.28, green: 0.22, blue: 0.46, alpha: 1))
     var images = covers.map { _ in placeholder }
     let shelf = CPListImageRowItem(text: title, images: images)
     let currentConnection = connection
+    shelf.handler = { [weak self] _, done in
+      done()
+      guard let self = self, self.connection == currentConnection else { return }
+      self.open(action, title: title)
+    }
     shelf.listImageRowHandler = { [weak self] _, index, done in
       defer { done() }
       guard let self = self, self.connection == currentConnection, covers.indices.contains(index), let token = covers[index]["token"] else { return }
@@ -154,9 +166,71 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     return shelf
   }
 
+  private func tileImage(symbol: String, color: UIColor) -> UIImage {
+    let size = CGSize(width: 120, height: 120)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+      color.setFill()
+      ctx.fill(CGRect(origin: .zero, size: size))
+      let config = UIImage.SymbolConfiguration(pointSize: 48, weight: .semibold)
+      if let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+        glyph.draw(in: CGRect(x: (120-glyph.size.width)/2, y: (120-glyph.size.height)/2, width: glyph.size.width, height: glyph.size.height))
+      }
+    }
+    return image.withRenderingMode(.alwaysOriginal)
+  }
+
+  private func feature(_ title: String, _ detail: String, symbol: String, color: UIColor, action: @escaping () -> Void) -> CPListItem {
+    let item = menu(title, detail, symbol: symbol, action: action)
+    item.setImage(tileImage(symbol: symbol, color: color))
+    return item
+  }
+
+  private func renderHome() {
+    guard let home = homeTemplate else { return }
+    let order = ["recent", "daily", "heavy", "liked"]
+    let shelves = order.compactMap { homeShelves[$0] }
+    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem })]
+    home.updateSections(visual + homeSections)
+  }
+
+  private func refreshHome(attempt: Int = 0) {
+    guard homeTemplate != nil, !homeLoading else { return }
+    homeLoading = true
+    let generation = UUID()
+    homeGeneration = generation
+    let session = connection
+    let requests = [("recent", "Recently Played"), ("daily", "Made for You"), ("heavy", "Heavy Rotation"), ("liked", "Liked Songs")]
+    var remaining = requests.count
+    for (action, title) in requests {
+      CarPlayRequests.shared.request(action, timeout: 10) { [weak self] rows in
+        guard let self = self, self.connection == session, self.homeGeneration == generation else { return }
+        if let shelf = self.coverShelf(rows, title: title, action: action) {
+          self.homeShelves[action] = shelf
+        } else {
+          self.homeShelves.removeValue(forKey: action)
+        }
+        remaining -= 1
+        if remaining == 0 {
+          self.homeLoading = false
+          self.renderHome()
+          if self.homeShelves.count < 2 && attempt < 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(3 + attempt * 5)) { [weak self] in
+              guard let self = self, self.connection == session, self.homeGeneration == generation else { return }
+              self.refreshHome(attempt: attempt + 1)
+            }
+          }
+        }
+      }
+    }
+  }
+
   public func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
     controller = interfaceController
     connection = UUID()
+    homeLoading = false
+    homeShelves.removeAll()
     artworkCache.countLimit = 150
     sessionConfiguration = CPSessionConfiguration(delegate: self)
     let search = CPListItem(text: "Search", detailText: "Find music", image: UIImage(systemName: "magnifyingglass"))
@@ -168,10 +242,10 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     updateSearchAvailability()
     artworkCache.totalCostLimit = 32 * 1024 * 1024
     let homeItems = [
-      menu("Now Playing", "Playback controls", symbol: "waveform") { [weak self] in self?.showNowPlaying() },
-      menu("Recently Played", "Continue listening", symbol: "clock.arrow.circlepath") { [weak self] in self?.open("recent", title: "Recently Played") },
-      menu("Daily Mix", "Made for you", symbol: "sparkles") { [weak self] in self?.open("daily", title: "Daily Mix") },
-      menu("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill") { [weak self] in self?.open("heavy", title: "Heavy Rotation") }
+      feature("Continue Listening", "Recently played songs", symbol: "clock.arrow.circlepath", color: .systemIndigo) { [weak self] in self?.open("recent", title: "Recently Played") },
+      feature("Daily Mix", "Made for you", symbol: "sparkles", color: .systemPurple) { [weak self] in self?.open("daily", title: "Daily Mix") },
+      feature("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill", color: .systemTeal) { [weak self] in self?.open("heavy", title: "Heavy Rotation") },
+      feature("Liked Songs", "Your favourites", symbol: "heart.fill", color: .systemPink) { [weak self] in self?.open("liked", title: "Liked Songs") }
     ]
     let libraryItems = [
       menu("Liked Songs", "Your favourites", symbol: "heart.fill") { [weak self] in self?.open("liked", title: "Liked Songs") },
@@ -181,6 +255,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       menu("Up Next", symbol: "list.number") { [weak self] in self?.open("queue", title: "Up Next") }
     ]
     let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
+    homeTemplate = home
+    homeSections = [CPListSection(items: homeItems)]
     home.tabTitle = "Home"
     home.tabImage = UIImage(systemName: "house")
     let library = CPListTemplate(title: "Library", sections: [CPListSection(items: libraryItems)])
@@ -192,21 +268,14 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     if CPTabBarTemplate.maximumTabCount >= 3 {
       interfaceController.setRootTemplate(CPTabBarTemplate(templates: [home, library, searchPage]), animated: false, completion: nil)
     } else {
-      home.updateSections([CPListSection(items: homeItems + [search]), CPListSection(items: libraryItems)])
+      homeSections = [CPListSection(items: homeItems + [search]), CPListSection(items: libraryItems)]
+      home.updateSections(homeSections)
       interfaceController.setRootTemplate(home, animated: false, completion: nil)
     }
     CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons() }
     updatePlaybackButtons()
-    let currentConnection = connection
-    CarPlayRequests.shared.request("recent") { [weak self, weak home] rows in
-      guard let self = self, self.connection == currentConnection, let home = home,
-            let shelf = self.coverShelf(rows, title: "Recently Played", action: "recent") else { return }
-      if CPTabBarTemplate.maximumTabCount >= 3 {
-        home.updateSections([CPListSection(items: [shelf]), CPListSection(items: homeItems)])
-      } else {
-        home.updateSections([CPListSection(items: [shelf]), CPListSection(items: homeItems + [search]), CPListSection(items: libraryItems)])
-      }
-    }
+    CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome() }
+    refreshHome()
   }
 
   private func updatePlaybackButtons() {
@@ -241,6 +310,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     searchItem = nil
     searchText = ""
     activeSearchTemplate = nil
+    homeTemplate = nil
+    homeShelves.removeAll()
+    homeSections.removeAll()
+    homeLoading = false
+    homeGeneration = UUID()
+    CarPlayRequests.shared.bridgeReady = nil
     CarPlayRequests.shared.controlsChanged = nil
     CPNowPlayingTemplate.shared.updateNowPlayingButtons([])
     keyboardCallbacks = 0
