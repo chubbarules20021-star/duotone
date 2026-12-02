@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Duotone",
-    "slug": "duotone",
+    "slug": "duotone-carplay",
     "version": "5.7.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
@@ -90,6 +90,22 @@
       "expo-image",
       "expo-status-bar",
       "expo-web-browser"
-    ]
+    ],
+    "owner": "tyson2002s-team",
+    "extra": {
+      "eas": {
+        "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
+      }
+    },
+    "runtimeVersion": "midnight-ios-native-1",
+    "updates": {
+      "enabled": true,
+      "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "midnight"
+      }
+    }
   }
 }
