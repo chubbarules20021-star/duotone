@@ -146,9 +146,15 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     guard !covers.isEmpty else { return nil }
     let placeholder = tileImage(symbol: "music.note", color: UIColor(red: 0.28, green: 0.22, blue: 0.46, alpha: 1))
     var images = covers.map { _ in placeholder }
-    let shelf = CPListImageRowItem(text: title, images: images)
+    let shelf: CPListImageRowItem
+    if #available(iOS 26.0, *) {
+      let titles = covers.map { $0["title"] ?? "Music" }
+      shelf = CPListImageRowItem(text: title, images: images, imageTitles: titles)
+    } else {
+      shelf = CPListImageRowItem(text: title, images: images)
+    }
     let currentConnection = connection
-    if ["recent", "daily", "heavy", "liked"].contains(action) {
+    if ["recent", "daily", "heavy", "liked", "playlists"].contains(action) {
       shelf.handler = { [weak self] _, done in
         done()
         guard let self = self, self.connection == currentConnection else { return }
@@ -177,8 +183,13 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-      color.setFill()
+      let base = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+      let colors = [base.cgColor, base.withAlphaComponent(0.30).cgColor] as CFArray
+      UIColor(red: 0.06, green: 0.07, blue: 0.13, alpha: 1).setFill()
       ctx.fill(CGRect(origin: .zero, size: size))
+      if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0,1]) {
+        ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 120, y: 120), options: [])
+      }
       let config = UIImage.SymbolConfiguration(pointSize: 48, weight: .semibold)
       if let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
         glyph.draw(in: CGRect(x: (120-glyph.size.width)/2, y: (120-glyph.size.height)/2, width: glyph.size.width, height: glyph.size.height))
@@ -195,7 +206,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func renderHome() {
     guard let home = homeTemplate else { return }
-    let order = ["recent", "daily", "heavy", "liked"]
+    let order = ["recent", "daily", "heavy", "liked", "playlists"]
     let shelves = order.compactMap { homeShelves[$0] }
     let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem })]
     home.updateSections(visual + homeSections)
@@ -207,7 +218,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let generation = UUID()
     homeGeneration = generation
     let session = connection
-    let requests = [("recent", "Recently Played"), ("daily", "Made for You"), ("heavy", "Heavy Rotation"), ("liked", "Liked Songs")]
+    let requests = [("recent", "Recently Played"), ("daily", "Made for You"), ("heavy", "Heavy Rotation"), ("liked", "Liked Songs"), ("playlists", "Your Playlists")]
     var remaining = requests.count
     for (action, title) in requests {
       CarPlayRequests.shared.request(action, timeout: 10) { [weak self] rows in
@@ -254,15 +265,33 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       feature("Liked Songs", "Your favourites", symbol: "heart.fill", color: .systemPink) { [weak self] in self?.open("liked", title: "Liked Songs") }
     ]
     let libraryItems = [
-      menu("Liked Songs", "Your favourites", symbol: "heart.fill") { [weak self] in self?.open("liked", title: "Liked Songs") },
-      menu("Playlists", symbol: "square.stack") { [weak self] in self?.open("playlists", title: "Playlists") },
-      menu("Artists", symbol: "music.mic") { [weak self] in self?.open("artists", title: "Artists") },
-      menu("Albums", symbol: "square.stack.fill") { [weak self] in self?.open("albums", title: "Albums") },
-      menu("Up Next", symbol: "list.number") { [weak self] in self?.open("queue", title: "Up Next") }
+      feature("Liked Songs", "Your favourites", symbol: "heart.fill", color: .systemPink) { [weak self] in self?.open("liked", title: "Liked Songs") },
+      feature("Playlists", "Your collections", symbol: "square.stack", color: .systemIndigo) { [weak self] in self?.open("playlists", title: "Playlists") },
+      feature("Artists", "Browse performers", symbol: "music.mic", color: .systemPurple) { [weak self] in self?.open("artists", title: "Artists") },
+      feature("Albums", "Browse releases", symbol: "square.stack.fill", color: .systemOrange) { [weak self] in self?.open("albums", title: "Albums") },
+      feature("Up Next", "Playback queue", symbol: "list.number", color: .systemTeal) { [weak self] in self?.open("queue", title: "Up Next") }
     ]
     let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
     homeTemplate = home
     homeSections = [CPListSection(items: homeItems)]
+    if #available(iOS 26.0, *), CPTabBarTemplate.maximumTabCount >= 3,
+       CPListTemplate.maximumHeaderGridButtonCount >= 4 {
+      let specs: [(String, String, UIColor, String, String)] = [
+        ("Favourites", "heart.fill", .systemPink, "liked", "Liked Songs"),
+        ("Daily Mix", "sparkles", .systemPurple, "daily", "Daily Mix"),
+        ("Playlists", "square.stack.fill", .systemIndigo, "playlists", "Playlists"),
+        ("Up Next", "list.number", .systemTeal, "queue", "Up Next")
+      ]
+      home.headerGridButtons = specs.map { label, symbol, color, action, title in
+        CPGridButton(titleVariants: [label], image: tileImage(symbol: symbol, color: color)) { [weak self] _ in
+          self?.open(action, title: title)
+        }
+      }
+      // Keep the list compact: the header supplies quick access, and shelves
+      // supply the individual songs. Keep a history and heavy rotation fallback.
+      homeSections = [CPListSection(items: [homeItems[0], homeItems[2]])]
+      home.updateSections(homeSections)
+    }
     home.tabTitle = "Home"
     home.tabImage = UIImage(systemName: "house")
     let library = CPListTemplate(title: "Library", sections: [CPListSection(items: libraryItems)])
