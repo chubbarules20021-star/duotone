@@ -50,7 +50,9 @@ export function linhasDosItens(itens: unknown): LinhaDaPlaylist[] {
   if (!Array.isArray(itens)) return [];
   const linhas: LinhaDaPlaylist[] = [];
   for (const i of itens) {
-    const l = linhaDaFaixa((i as { track?: unknown } | null)?.track);
+    const entrada = i as { item?: unknown; track?: unknown; is_local?: boolean } | null;
+    if (entrada?.is_local) continue;
+    const l = linhaDaFaixa(entrada?.item ?? entrada?.track);
     if (l) linhas.push(l);
   }
   return linhas;
