@@ -1,0 +1,36 @@
+workflows:
+  carplay-v13:
+    name: Duotone V13 CarPlay unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      node: 22
+      cocoapods: default
+      vars:
+        CI: "1"
+    scripts:
+      - name: Install JavaScript dependencies
+        script: npm install --no-audit --no-fund
+      - name: Generate iOS project
+        script: npx expo prebuild --platform ios --clean --no-install
+      - name: Register CarPlay scene
+        script: python3 scripts/register-carplay-scene.py
+      - name: Install CocoaPods
+        script: cd ios && pod install
+      - name: Compile unsigned iPhone app and package IPA
+        script: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$workspace"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/ios/build-carplay" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$(find ios/build-carplay/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
+          mkdir -p ios/wax-output/Payload
+          ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
+          cd ios/wax-output
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V13.ipa
+    artifacts:
+      - ios/wax-output/Duotone-CarPlay-V13.ipa
