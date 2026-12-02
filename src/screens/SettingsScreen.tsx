@@ -654,7 +654,7 @@ export function SettingsScreen({ navigation }: Props) {
         {Platform.OS === 'ios' && <Grupo titulo="Software Update" rodape="Compatible updates download automatically on launch and apply the next time you open Duotone.">
           <Linha icone="refresh-outline" rotulo="Check for Updates" valor={checkingUpdate ? 'Checking…' : updateState.isUpdatePending ? 'Ready to install' : null} chevron aoTocar={() => { void checkForAppUpdate(); }} />
           <Linha icone="information-circle-outline" rotulo="Update channel" valor={Updates.channel || 'Not enabled'} />
-          <Linha icone="checkmark-circle-outline" rotulo="OTA revision" valor={Updates.isEmbeddedLaunch ? 'V5 embedded' : 'Artwork fix 2'} />
+          <Linha icone="checkmark-circle-outline" rotulo="OTA revision" valor={Updates.isEmbeddedLaunch ? 'V5 embedded' : 'Artwork fix 3'} />
         </Grupo>}
         <Grupo titulo="About" rodape="If a song won't play, send this so it can be fixed.">
           <Linha icone="information-circle" rotulo={ROTULOS.versao} valor={APP_VERSION} />
