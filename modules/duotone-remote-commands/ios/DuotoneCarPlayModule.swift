@@ -11,12 +11,12 @@ private final class CarPlayRequests {
   var emit: (([String: Any]) -> Void)?
   private var pending: [String: ([[String: String]]) -> Void] = [:]
 
-  func request(_ action: String, value: String = "", reply: @escaping ([[String: String]]) -> Void) {
+  func request(_ action: String, value: String = "", timeout: TimeInterval = 12, reply: @escaping ([[String: String]]) -> Void) {
     guard let emit = emit else { reply([]); return }
     let id = UUID().uuidString
     pending[id] = reply
     emit(["id": id, "action": action, "value": value])
-    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
       self?.finish(id, rows: [])
     }
   }
@@ -53,10 +53,13 @@ public final class DuotoneCarPlayModule: Module {
 }
 
 @objc(DuotoneCarPlaySceneDelegate)
-public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate {
+public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate {
   private weak var controller: CPInterfaceController?
   private var connection = UUID()
   private var searchVersion = 0
+  private var searchText = ""
+  private var sessionConfiguration: CPSessionConfiguration?
+  private var searchItem: CPListItem?
   private let artworkCache = NSCache<NSURL, UIImage>()
   private lazy var artworkSession: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -123,13 +126,19 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     controller = interfaceController
     connection = UUID()
     artworkCache.countLimit = 150
+    sessionConfiguration = CPSessionConfiguration(delegate: self)
+    let search = menu("Search", "Find music", symbol: "magnifyingglass") { [weak self] in self?.showSearch() }
+    searchItem = search
+    updateSearchAvailability()
     let items = [
       menu("Now Playing", "Play, pause and skip", symbol: "waveform") { [weak self] in self?.showNowPlaying() },
-      menu("Recently Played", "This listening session", symbol: "clock.arrow.circlepath") { [weak self] in self?.open("recent", title: "Recently Played") },
+      menu("Recently Played", "Your listening history", symbol: "clock.arrow.circlepath") { [weak self] in self?.open("recent", title: "Recently Played") },
       menu("Up Next", "Your playback queue", symbol: "list.number") { [weak self] in self?.open("queue", title: "Up Next") },
       menu("Liked Songs", "Your saved music", symbol: "heart.fill") { [weak self] in self?.open("liked", title: "Liked Songs") },
       menu("Playlists", "Your library", symbol: "square.stack") { [weak self] in self?.open("playlists", title: "Playlists") },
-      menu("Search", "Find music", symbol: "magnifyingglass") { [weak self] in self?.showSearch() }
+      menu("Daily Mix", "Made for you", symbol: "sparkles") { [weak self] in self?.open("daily", title: "Daily Mix") },
+      menu("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill") { [weak self] in self?.open("heavy", title: "Heavy Rotation") },
+      search
     ]
     let root = CPListTemplate(title: "Duotone", sections: [CPListSection(items: items)])
     interfaceController.setRootTemplate(root, animated: false, completion: nil)
@@ -144,6 +153,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   public func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnect interfaceController: CPInterfaceController) {
     connection = UUID()
     controller = nil
+    sessionConfiguration = nil
+    searchItem = nil
+    searchText = ""
     CarPlayRequests.shared.cancelAll()
   }
 
@@ -158,7 +170,26 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     controller.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
   }
 
+  public func sessionConfiguration(_ sessionConfiguration: CPSessionConfiguration, limitedUserInterfacesChanged limitedUserInterfaces: CPLimitableUserInterface) {
+    updateSearchAvailability()
+  }
+
+  private func updateSearchAvailability() {
+    let restricted = sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) == true
+    searchItem?.setDetailText(restricted ? "Keyboard restricted by vehicle" : "Find songs and artists")
+  }
+
   private func showSearch() {
+    if sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) == true {
+      let message = CPListItem(text: "Keyboard unavailable", detailText: "Park safely to type a search.")
+      message.isEnabled = false
+      let recent = menu("Recently Played", symbol: "clock") { [weak self] in self?.open("recent", title: "Recently Played") }
+      let liked = menu("Liked Songs", symbol: "heart") { [weak self] in self?.open("liked", title: "Liked Songs") }
+      controller?.pushTemplate(CPListTemplate(title: "Browse Music", sections: [CPListSection(items: [message, recent, liked])]), animated: true, completion: nil)
+      return
+    }
+    searchText = ""
+    searchVersion += 1
     let search = CPSearchTemplate()
     search.delegate = self
     controller?.pushTemplate(search, animated: true, completion: nil)
@@ -202,11 +233,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, updatedSearchText searchText: String, completionHandler: @escaping ([CPListItem]) -> Void) {
+    self.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     searchVersion += 1
     let version = searchVersion
     guard searchText.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { completionHandler([]); return }
     let currentConnection = connection
-    CarPlayRequests.shared.request("search", value: searchText) { [weak self] rows in
+    CarPlayRequests.shared.request("search", value: searchText, timeout: 3) { [weak self] rows in
       guard let self = self, self.connection == currentConnection, self.searchVersion == version else { completionHandler([]); return }
       completionHandler(rows.prefix(12).map { row in
         let item = CPListItem(text: row["title"] ?? "Untitled", detailText: row["detail"], image: UIImage(systemName: "music.note"))
@@ -215,6 +247,13 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         return item
       })
     }
+  }
+
+  public func searchTemplateSearchButtonPressed(_ searchTemplate: CPSearchTemplate) {
+    guard searchText.count >= 2 else { return }
+    guard sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true else { return }
+    searchVersion += 1
+    open("search-full", title: "Search Results", value: searchText)
   }
 
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, selectedResult item: CPListItem, completionHandler: @escaping () -> Void) {
