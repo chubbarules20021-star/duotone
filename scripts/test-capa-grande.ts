@@ -48,5 +48,12 @@ eq('fora do YouTube não mexe', desfoqueLeve('https://img/x.jpg', 64), { uri: 'h
 eq('sem capa, nada', desfoqueLeve(null, 64), null);
 eq('nunca raio zero', desfoqueLeve('https://i.ytimg.com/vi/abc123/maxresdefault.jpg', 1)?.raio, 1);
 
+const low = 'https://yt3.googleusercontent.com/cover=w120-h120-l90-rj';
+const high = 'https://yt3.googleusercontent.com/cover=w1200-h1200-l90-rj';
+const albumTrack = {...yt, artworkUrl:low};
+eq('album cover is requested at high resolution first', candidatasDaCapaGrande(albumTrack).slice(0,2), [high,low]);
+eq('original album cover survives a missing HD variant', capaGrandeDaFaixa(albumTrack,new Set([high])),low);
+eq('unrecognised image URLs are not rewritten', candidatasDaCapaGrande({...yt,artworkUrl:'https://i.scdn.co/image/example'})[0], 'https://i.scdn.co/image/example');
+
 console.log(mau === 0 ? '\n  Todos os casos passaram.\n' : `\n  ${mau} caso(s) a falhar.\n`);
 process.exit(mau === 0 ? 0 : 1);
