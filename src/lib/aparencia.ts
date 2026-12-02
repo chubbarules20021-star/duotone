@@ -16,7 +16,7 @@
 
 // O "Devices" saiu a 1/11 com o Play on another device; guardado de antes, lê-se como desconhecido e cai.
 export type BotaoDoLeitor = 'fila' | 'eq' | 'visibilidade' | 'partilhar' | 'letras';
-export const BOTOES_DO_LEITOR: readonly BotaoDoLeitor[] = ['fila', 'visibilidade', 'eq', 'partilhar', 'letras'];
+export const BOTOES_DO_LEITOR: readonly BotaoDoLeitor[] = ['fila', 'eq', 'partilhar', 'letras'];
 export const MAXIMO_DE_BOTOES = 4;
 
 /** As secções da Home do iPhone, pela ordem de sempre (`SearchScreen`). */
@@ -76,7 +76,7 @@ export type Aparencia = {
 export const PADRAO: Aparencia = {
   fundoApp: 'dark', listas: 'comfortable', rotulos: true,
   topo: 'marca', titulo: 'centro', barra: 'fina', play: 'cheio',
-  botoes: ['fila', 'visibilidade', 'eq'], flutuar: true, fundoLeitor: 'capa', brilho: 50,
+  botoes: ['fila', 'letras', 'eq'], flutuar: true, fundoLeitor: 'capa', brilho: 50,
   titulos: 'padrao', tamanhoDasLetras: 'm', abrirNasLetras: false,
   secoesDaHome: [...SECOES_DA_HOME], escondidasDaHome: [],
 };
@@ -164,7 +164,7 @@ export function lerAparencia(guardado: unknown): Aparencia {
   if (typeof g.brilho === 'number' && Number.isFinite(g.brilho)) fora.brilho = Math.min(100, Math.max(0, Math.round(g.brilho)));
   if (Array.isArray(g.botoes)) {
     const vistos = new Set<BotaoDoLeitor>();
-    fora.botoes = (g.botoes as unknown[]).filter((b): b is BotaoDoLeitor =>
+    fora.botoes = (g.botoes as unknown[]).map(b => b === 'visibilidade' ? 'letras' : b).filter((b): b is BotaoDoLeitor =>
       typeof b === 'string' && (BOTOES_DO_LEITOR as readonly string[]).includes(b) && !vistos.has(b as BotaoDoLeitor) && !!vistos.add(b as BotaoDoLeitor))
       .slice(0, MAXIMO_DE_BOTOES);
   }
