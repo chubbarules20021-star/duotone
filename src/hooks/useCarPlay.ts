@@ -8,6 +8,7 @@ import { faixasEmCache, lerFaixas } from '../lib/cacheDaBiblioteca';
 import { getLikedSongs, getLibrary } from '../api/library';
 import { useMisturaDoDia } from '../state/misturaDoDia';
 import { capaEmAltaResolucao } from '../lib/capaGrande';
+import { urlsDaCapa } from '../lib/capaDoEcraBloqueado';
 import { getEscutasRecentes, getHeavyRotation } from '../api/plays';
 import { pesquisarNaBiblioteca } from '../lib/pesquisaLocal';
 import { getPlaylistTracks } from '../api/playlists';
@@ -27,7 +28,7 @@ function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 const cover = (track: Track) => {
   const uri = comCatalogo(cachedAlbumArtwork(track)).artworkUrl;
-  return uri ? capaEmAltaResolucao(uri) : '';
+  return uri ? (urlsDaCapa(uri)[0] ?? capaEmAltaResolucao(uri)) : '';
 };
 type Selection = { track: Track; queue: Track[]; account: string };
 const account = () => {
@@ -68,7 +69,7 @@ export function useCarPlay() {
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
           const sessionTracks = history?.dono === owner ? history.faixas : [];
-          const recent = await getEscutasRecentes(30, 100).catch(() => []);
+          const recent = await within(getEscutasRecentes(30, 100), 3500, [] as {track:Track;em:number}[]);
           if (active && account() === owner) {
             const unique = new Map<string, Track>();
             for (const track of [...sessionTracks, ...recent.map(x => x.track)]) {
