@@ -1,3 +1,4 @@
+import { resolveAlbumArtwork } from '../api/albumArtwork';
 import { CapaComTransicao } from './CapaComTransicao';
 import { sentidoDaTransicao, type Sentido } from '../lib/transicaoDaCapa';
 import { pausouDeForaHaPouco } from '../lib/pausaDeFora';
@@ -960,6 +961,23 @@ export function PlayerRoot() {
   // capa já está na cache quando se carrega em seguinte (14/9).
   // Derivada da faixa NO render: setState num efeito mostrava primeiro a capa
   // antiga no cubo novo, perdendo a transição e revelando o fundo cinzento.
+  useEffect(() => {
+    if (!current || offline) return;
+    const track = current;
+    let active = true;
+    void resolveAlbumArtwork(track).then(artworkUrl => {
+      if (!active || !artworkUrl) return;
+      usePlayer.setState(state => {
+        if (state.current?.source !== track.source || state.current.sourceId !== track.sourceId
+          || state.current.artworkUrl !== track.artworkUrl) return state;
+        const update = (t: typeof track) => t.source === track.source && t.sourceId === track.sourceId
+          ? { ...t, artworkUrl } : t;
+        return { current: update(state.current), queue: state.queue.map(update) };
+      });
+    });
+    return () => { active = false; };
+  }, [current?.source, current?.sourceId, current?.artworkUrl, offline]);
+
   const artSource = useSyncExternalStore(ouvirCapasGrandes, () => current ? capaGrande(current) : null);
   useEffect(() => {
     if (current && !offline) preCarregarCapasGrandes([current]);
