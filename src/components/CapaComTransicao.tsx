@@ -28,6 +28,8 @@ export function CapaComTransicao({ uri, onError }: { uri: string; onError: () =>
       source={{ uri }}
       style={StyleSheet.absoluteFill}
       contentFit="cover"
+      allowDownscaling={false}
+      enforceEarlyResizing={false}
       // A mesma cache do prefetch das capas grandes (state/capasGrandes.ts).
       cachePolicy="memory-disk"
       transition={mostrou ? { duration: RECUO.cruzarMs, effect: 'cross-dissolve' } : null}
