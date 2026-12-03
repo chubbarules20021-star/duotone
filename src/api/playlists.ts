@@ -5,11 +5,14 @@ import { trackKey, upsertTrack, upsertTracks } from './library';
 import type { Playlist, PlaylistTrack, Track } from '../types';
 import { missingProfilePlaylistColumns } from '../lib/profileSchema';
 import { planearMerge } from '../lib/playlistMerge';
+import { limparNomeDaPasta } from '../lib/pastasDePlaylists';
 // Quem mexe nas playlists muda a co-ocorrência: a descoberta tem de a reler.
 import { esquecerAfinidade } from './afinidade';
 import { esquecerAlargada } from '../lib/cacheDaBiblioteca';
 import { esquecerFaixasDasPlaylists, playlistPropriaEmCache } from './playlistSnapshot';
 import type { PessoaDaPlaylist } from '../lib/playlistColaborativa';
+import { apagarCapas, assinarCapas } from './capasDasPlaylists';
+import { faltaACapa } from '../lib/capasDasPlaylists';
 
 /**
  * Uma playlist ganhou ou perdeu músicas: a co-ocorrência e a biblioteca
@@ -62,7 +65,28 @@ function resumoDaPlaylist(row: any): Pick<Playlist, 'trackCount' | 'artworks'> {
  * do que as playlists desaparecerem. Sem rede ou sem permissão não se repete
  * nada. Uma coluna em falta volta como erro, para quem chama tentar sem ela.
  */
+/**
+ * A capa escolhida (26/11, supabase/capas-das-playlists.sql) vem em todas as
+ * leituras. Sem a migração, a coluna não existe: lê-se sem ela, e não se volta
+ * a pedir até a app reabrir.
+ */
+let semCapas = false;
+/** A coluna das capas existe (até prova em contrário): o menu só oferece a capa assim. */
+export const capasDisponiveis = () => !semCapas;
+
 async function lerComResumo(
+  campos: string,
+  filtrar: (q: any) => any,
+): Promise<{ data: any[] | null; error: any }> {
+  if (!semCapas) {
+    const comCapa = await lerComResumoSemCapa(`${campos}, capa`, filtrar);
+    if (!faltaACapa(comCapa.error)) return comCapa;
+    semCapas = true;
+  }
+  return lerComResumoSemCapa(campos, filtrar);
+}
+
+async function lerComResumoSemCapa(
   campos: string,
   filtrar: (q: any) => any,
 ): Promise<{ data: any[] | null; error: any }> {
@@ -112,8 +136,21 @@ async function lerColaboracoes(eu: string): Promise<{ colaboro: Set<string>; com
   return r;
 }
 
+/**
+ * As pastas (16/11, supabase/pastas-de-playlists.sql) vêm na mesma leitura. Sem
+ * a migração, a coluna não existe: lê-se sem ela, e não se volta a pedir até a
+ * app reabrir (um pedido falhado por leitura seria um pedido a mais por nada).
+ */
+let semPastas = false;
+function faltaAPasta(e: any): boolean {
+  const m = String(e?.message ?? '');
+  return e?.code === '42703' && /pasta/.test(m) || (/playlists\.pasta|'pasta'/.test(m) && /does not exist|Could not find/i.test(m));
+}
+const CAMPOS_DA_LISTA = 'id, name, created_at, owner_id, visible_on_profile, copied_from';
+
 async function lerPlaylistsDe(filtrar: (q: any) => any): Promise<{ lida: { data: any[] | null; error: any }; legacy: boolean }> {
-  let lida = await lerComResumo('id, name, created_at, owner_id, visible_on_profile, copied_from', filtrar);
+  let lida = await lerComResumo(semPastas ? CAMPOS_DA_LISTA : 'id, name, created_at, owner_id, visible_on_profile, copied_from, pasta', filtrar);
+  if (faltaAPasta(lida.error)) { semPastas = true; lida = await lerComResumo(CAMPOS_DA_LISTA, filtrar); }
   // A biblioteca já existia antes da partilha de perfis. Uma migração em falta
   // não pode fazê-la desaparecer; a leitura continua limitada ao próprio dono.
   const legacy = !!missingProfilePlaylistColumns(lida.error);
@@ -146,12 +183,15 @@ export async function listPlaylists(): Promise<Playlist[]> {
     ...resumoDaPlaylist(row),
     visibleOnProfile: minhas.legacy ? undefined : !!row.visible_on_profile,
     copiedFrom: row.copied_from ?? null,
+    // A pasta é só de quem a pôs: numa playlist de outra pessoa, a pasta é a dele.
+    pasta: row.owner_id && row.owner_id !== userId ? null : row.pasta ?? null,
     ownerId: row.owner_id ?? userId,
     souColaborador: !!row.owner_id && row.owner_id !== userId,
     colaborativa: colab.comColaboradores.has(row.id),
+    capa: row.capa ?? null,
   }));
   await corrigirContagensLimitadas(cortadas(playlists, unicas));
-  return playlists;
+  return assinarCapas(playlists);
 }
 
 /** Dono e colaboradores, com nome e cara. Sem a migração, ninguém (só o dono decide). */
@@ -308,9 +348,10 @@ export async function listProfilePlaylists(userId: string): Promise<Playlist[]> 
     ...resumoDaPlaylist(row),
     visibleOnProfile: true,
     copiedFrom: null,
+    capa: row.capa ?? null,
   }));
   await corrigirContagensLimitadas(cortadas(playlists, lida.data ?? []));
-  return playlists;
+  return assinarCapas(playlists);
 }
 
 /**
@@ -387,14 +428,32 @@ export async function renamePlaylist(id: string, name: string): Promise<void> {
   if (error) throw error;
 }
 
+/**
+ * Põe playlists numa pasta (ou tira, com `null`): só as minhas (16/11). É a
+ * mesma escrita de mudar o nome, e sobe a revisão das playlists: o outro
+ * aparelho vê a pasta na próxima verificação, sem pedidos a mais.
+ */
+export async function definirPasta(ids: readonly string[], pasta: string | null): Promise<void> {
+  const eu = await currentUserId();
+  const minhas = [...new Set(ids)].filter(Boolean);
+  if (!minhas.length) return;
+  const { error } = await supabase.from('playlists').update({ pasta: limparNomeDaPasta(pasta) }).in('id', minhas).eq('owner_id', eu);
+  if (error) throw error;
+}
+
 export async function deletePlaylist(id: string): Promise<void> {
   const userId = await currentUserId();
+  // A capa sai com ela (26/11). Lida à parte: um DELETE que devolvesse a
+  // coluna falhava inteiro numa base sem a migração.
+  const capa = semCapas ? null : await supabase.from('playlists').select('capa').eq('id', id).eq('owner_id', userId).maybeSingle()
+    .then((r: any) => (r.error ? null : r.data?.capa ?? null), () => null);
   const { error } = await supabase
     .from('playlists')
     .delete()
     .eq('id', id)
     .eq('owner_id', userId);
   if (error) throw error;
+  if (capa) void apagarCapas([capa]).catch(() => {});
   mudouUmaPlaylist();
 }
 
@@ -488,6 +547,28 @@ export async function removeTrackFromPlaylist(
     .delete()
     .match({ playlist_id: playlistId, track_id: trackId });
   if (error) throw error;
+  mudouUmaPlaylist();
+}
+
+/** Remove esta gravação da playlist, mesmo que tenha IDs repetidos no catálogo. */
+export async function removeTrackFromPlaylistBySource(
+  playlistId: string,
+  track: Pick<Track, 'source' | 'sourceId'>,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from('tracks')
+    .select('id')
+    .match({ source: track.source, source_id: track.sourceId });
+  if (error) throw error;
+  const ids = (data ?? []).map((row: { id: string }) => row.id);
+  if (!ids.length) return;
+
+  const { error: erroAoRemover } = await supabase
+    .from('playlist_tracks')
+    .delete()
+    .eq('playlist_id', playlistId)
+    .in('track_id', ids);
+  if (erroAoRemover) throw erroAoRemover;
   mudouUmaPlaylist();
 }
 
@@ -639,9 +720,10 @@ export async function getPlaylistPreviews(ids: string[]): Promise<Map<string, Pl
     name: row.name,
     createdAt: row.created_at,
     ...resumoDaPlaylist(row),
+    capa: row.capa ?? null,
   } as Playlist));
   await corrigirContagensLimitadas(cortadas(playlists, lida.data ?? []));
-  return new Map(playlists.map((playlist) => [playlist.id, playlist]));
+  return new Map((await assinarCapas(playlists)).map((playlist) => [playlist.id, playlist]));
 }
 
 export async function getPlaylistName(playlistId: string): Promise<string | null> {
