@@ -7,9 +7,39 @@ workflows:
       xcode: latest
       node: 22
       cocoapods: default
+      groups:
+        - duotone_backend
       vars:
         CI: "1"
     scripts:
+      - name: Validate Duotone backend configuration
+        script: |
+          node <<'NODE'
+          const required = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'];
+          const missing = required.filter(name => !process.env[name]?.trim());
+          if (missing.length) {
+            console.error('Missing environment variables: ' + missing.join(', '));
+            process.exit(1);
+          }
+          const url = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL);
+          if (url.protocol !== 'https:' || /placeholder|your-project|example/i.test(url.hostname)) {
+            console.error('Supabase URL must point to the original HTTPS backend.');
+            process.exit(1);
+          }
+          const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+          if (key.startsWith('sb_secret_')) {
+            console.error('Use a public client key, never a secret key.');
+            process.exit(1);
+          }
+          if (key.startsWith('eyJ')) {
+            const claims = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString());
+            if (claims.role !== 'anon') {
+              console.error('Use the anon key, not a privileged service key.');
+              process.exit(1);
+            }
+          }
+          console.log('Required backend environment variables are present.');
+          NODE
       - name: Install JavaScript dependencies
         script: npm install --no-audit --no-fund
       - name: Capture TypeScript compatibility report
