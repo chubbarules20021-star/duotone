@@ -15,8 +15,14 @@
  */
 
 // O "Devices" saiu a 1/11 com o Play on another device; guardado de antes, lê-se como desconhecido e cai.
-export type BotaoDoLeitor = 'fila' | 'eq' | 'visibilidade' | 'partilhar' | 'letras';
-export const BOTOES_DO_LEITOR: readonly BotaoDoLeitor[] = ['fila', 'eq', 'partilhar', 'letras'];
+// 15/11 (pedido do João): o temporizador, o Radio desta música, pôr numa playlist, o
+// download e o modo carro também podem ir para baixo.
+export type BotaoDoLeitor =
+  | 'fila' | 'eq' | 'visibilidade' | 'partilhar' | 'letras'
+  | 'temporizador' | 'radio' | 'playlist' | 'descarregar' | 'carro';
+export const BOTOES_DO_LEITOR: readonly BotaoDoLeitor[] = [
+  'fila', 'eq', 'partilhar', 'letras',
+];
 export const MAXIMO_DE_BOTOES = 4;
 
 /** As secções da Home do iPhone, pela ordem de sempre (`SearchScreen`). */
@@ -35,10 +41,11 @@ export const NOMES_DAS_SECOES: Record<SecaoDaHome, string> = {
 };
 
 /** O estilo da capa do leitor (`state/capaIOS.ts`, nas Definições). Repetido aqui para isto ficar sem imports. */
-export type EstiloDaCapa = 'floating' | 'simple' | 'full';
+export type EstiloDaCapa = 'floating' | 'simple' | 'full' | 'poster';
 /** Os estilos da capa, pela ordem dos menus (nas Definições e no Customise). */
 export const ESTILOS_DA_CAPA: readonly { valor: EstiloDaCapa; nome: string }[] = [
   { valor: 'floating', nome: 'Floating 3D' }, { valor: 'simple', nome: 'Simple' }, { valor: 'full', nome: 'Full' },
+  { valor: 'poster', nome: 'Poster' },
 ];
 
 export type Aparencia = {
@@ -53,7 +60,30 @@ export type Aparencia = {
   /** O título do leitor ao centro ou à esquerda (como no Apple Music). */
   titulo: 'centro' | 'esquerda';
   barra: 'fina' | 'grossa';
-  play: 'cheio' | 'anel' | 'icone';
+  /**
+   * O botão de play do leitor. `metal` (23/11, o de origem) é o disco de metal
+   * escovado do PC, com o laço de luz a rodar (`components/DiscoDeMetal.tsx`).
+   */
+  play: 'metal' | 'cheio' | 'anel' | 'icone';
+  /**
+   * Já leu a aparência com o play de metal (23/11). Antes, o de origem era o
+   * `cheio`, e a aparência guarda-se inteira: um `cheio` guardado antes disto
+   * passa uma vez a `metal`. Escolher o `cheio` depois fica.
+   */
+  metalNoPlay: boolean;
+  /**
+   * Os símbolos do leitor (o coração, o anel do play, os pontos, o shuffle e o
+   * repeat ligados): na cor do destaque, ou brancos. 16/11, pedido do João: com
+   * o destaque pela capa, a cor dela só no fundo.
+   */
+  controlos: 'destaque' | 'branco';
+  /**
+   * A imagem do Poster: fotos do artista (uma por música, `lib/fotosDoPoster.ts`;
+   * sem fotos, a capa) ou sempre a capa. 16/11: "uma imagem top do cantor".
+   */
+  posterImagem: 'artista' | 'capa';
+  /** O Poster a preto e branco, com grão (a maquete do João, 16/11). */
+  posterMono: boolean;
   /** Os botões de baixo do leitor, por ordem. */
   botoes: BotaoDoLeitor[];
   /** A capa 3D a flutuar. */
@@ -68,18 +98,80 @@ export type Aparencia = {
   tamanhoDasLetras: 'p' | 'm' | 'g';
   /** Abrir o leitor já nas letras, quando a música as tem. */
   abrirNasLetras: boolean;
+  /**
+   * A letra com mola, linha a linha (25/11, item 4 do plano de melhorias): cada
+   * linha segue a de cima com um atraso, e a que se canta cresce. Só no iPhone,
+   * DESLIGADA de origem (26/11: o João não gostou; fica a quem a quiser ligar).
+   * Chamava-se `letraComMola` e vinha ligada na 7.1.0: o nome novo faz toda a
+   * gente começar sem ela, mesmo quem já tinha a de origem guardada.
+   */
+  molaNaLetra: boolean;
+  /**
+   * O Liquid Glass do iOS 26 (27/11, pedido do João): a barra de baixo, o mini
+   * leitor e os botões do leitor em vidro nativo (`expo-glass-effect`). LIGADO de
+   * origem desde 1/12 (pedido do João), a 15 % de opacidade e 5 % de desfocado
+   * (`VIDRO_DE_ORIGEM`); até aí vinha desligado. Sem iOS 26 não faz nada (a opção
+   * nem aparece).
+   */
+  vidro: boolean;
+  /**
+   * Já passou pelo vidro de origem (1/12, `comVidroDeOrigem`). Quem tinha o vidro
+   * desligado passa UMA vez a tê-lo ligado; desligá-lo depois fica. Quem já o
+   * usava não muda nada: já o afinou como queria. O mesmo jeito do `metalNoPlay`.
+   */
+  vidroDeOrigem: boolean;
+  /**
+   * A opacidade do Liquid Glass, de 0 a 100 (28/11, pedido do João: "uma barra de
+   * ajuste de opacidade"): um fundo escuro por baixo de cada peça de vidro, que o
+   * vidro mostra. 0 é o vidro limpo, transparente (o da 7.3.1); 100, uma cápsula
+   * escura com o rebordo do vidro. 15 de origem desde 1/12 (era 0).
+   */
+  opacidadeDoVidro: number;
+  /**
+   * O desfocado por baixo do vidro, de 0 a 100 (28/11, o João: "podes deixar essa
+   * setting como toggleable", e a seguir "faz uma draggable bar para ajustar o
+   * blur"): o material mais fino e escuro do sistema, o da 7.3.4, com esta
+   * intensidade. 5 de origem desde 1/12 (era 0, o vidro limpo).
+   */
+  desfocadoDoVidro: number;
+  /**
+   * O fundo da app a seguir a música (27/11): a cor da capa que toca a lavar o
+   * topo das páginas, e a mudar devagar com a música. Desligado de origem.
+   */
+  fundoDaMusica: boolean;
   /** As secções da Home, pela ordem escolhida (todas, também as escondidas). */
   secoesDaHome: SecaoDaHome[];
   escondidasDaHome: SecaoDaHome[];
 };
 
+/** O vidro de origem (1/12, pedido do João): ligado, a 15 % de opacidade e 5 % de desfocado. */
+export const VIDRO_DE_ORIGEM = { vidro: true, opacidadeDoVidro: 15, desfocadoDoVidro: 5 } as const;
+
 export const PADRAO: Aparencia = {
   fundoApp: 'dark', listas: 'comfortable', rotulos: true,
-  topo: 'marca', titulo: 'centro', barra: 'fina', play: 'cheio',
+  topo: 'marca', titulo: 'centro', barra: 'fina', play: 'cheio', metalNoPlay: false, controlos: 'destaque', posterImagem: 'artista', posterMono: false,
   botoes: ['fila', 'letras', 'eq'], flutuar: true, fundoLeitor: 'capa', brilho: 50,
-  titulos: 'padrao', tamanhoDasLetras: 'm', abrirNasLetras: false,
+  titulos: 'padrao', tamanhoDasLetras: 'm', abrirNasLetras: false, molaNaLetra: false,
+  ...VIDRO_DE_ORIGEM, vidroDeOrigem: true, fundoDaMusica: false,
   secoesDaHome: [...SECOES_DA_HOME], escondidasDaHome: [],
 };
+
+/**
+ * O vidro de origem para quem já tinha a app (1/12). Corre só ao carregar o que
+ * está no aparelho (`state/aparencia.ts`), nunca ao pôr um preset: um preset
+ * guardado com o vidro desligado continua desligado.
+ *
+ * - Já passou por aqui (`vidroDeOrigem` guardado): fica o que está, ligado ou não.
+ * - Já usa o vidro: fica tudo como está, opacidade e desfocado incluídos.
+ * - Com o vidro desligado: liga-o, a 15 % e 5 %.
+ *
+ * Devolve a mesma aparência quando não há nada a mudar.
+ */
+export function comVidroDeOrigem(guardado: unknown, lida: Aparencia): Aparencia {
+  const g = (guardado && typeof guardado === 'object' ? guardado : {}) as Record<string, unknown>;
+  if (g.vidroDeOrigem === true || lida.vidro) return lida;
+  return { ...lida, ...VIDRO_DE_ORIGEM, vidroDeOrigem: true };
+}
 
 /**
  * O que um tema muda: o ASPETO. Os botões de baixo, as letras e a Home são
@@ -87,11 +179,12 @@ export const PADRAO: Aparencia = {
  * voltavam aos de omissão).
  */
 export const CHAVES_DO_TEMA = [
-  'fundoApp', 'listas', 'rotulos', 'topo', 'titulo', 'barra', 'play', 'flutuar', 'fundoLeitor', 'brilho', 'titulos',
+  'fundoApp', 'listas', 'rotulos', 'topo', 'titulo', 'barra', 'play', 'controlos', 'posterImagem', 'posterMono',
+  'flutuar', 'fundoLeitor', 'brilho', 'titulos',
 ] as const;
 type ChaveDoTema = typeof CHAVES_DO_TEMA[number];
 
-export type IdDoTema = 'duotone' | 'minimal' | 'glow' | 'oled';
+export type IdDoTema = 'duotone' | 'minimal' | 'glow' | 'poster' | 'oled';
 export type Tema = { id: IdDoTema; nome: string; campos: Pick<Aparencia, ChaveDoTema>; capa: EstiloDaCapa };
 
 const ASPETO_PADRAO = Object.fromEntries(CHAVES_DO_TEMA.map((k) => [k, PADRAO[k]])) as Pick<Aparencia, ChaveDoTema>;
@@ -104,6 +197,11 @@ export const TEMAS: readonly Tema[] = [
   // A capa a toda a largura e o fundo desfocado mais claro (a maquete).
   { id: 'glow', nome: 'Glow', capa: 'full', campos: {
     ...ASPETO_PADRAO, topo: 'origem', titulo: 'esquerda', barra: 'grossa', brilho: 75,
+  } },
+  // Fotos do artista por trás de tudo, a preto e branco com grão, e os símbolos
+  // brancos (16/11, a maquete que o João trouxe).
+  { id: 'poster', nome: 'Poster', capa: 'poster', campos: {
+    ...ASPETO_PADRAO, topo: 'origem', play: 'anel', controlos: 'branco', posterImagem: 'artista', posterMono: true,
   } },
   { id: 'oled', nome: 'OLED', capa: 'simple', campos: { ...ASPETO_PADRAO, fundoApp: 'oled', fundoLeitor: 'preto', flutuar: false } },
 ];
@@ -135,14 +233,16 @@ export function alternarBotao(botoes: readonly BotaoDoLeitor[], b: BotaoDoLeitor
   return botoes.length >= MAXIMO_DE_BOTOES ? [...botoes] : [...botoes, b];
 }
 
-type ChaveComValores = Exclude<keyof Aparencia, 'botoes' | 'brilho' | 'rotulos' | 'flutuar' | 'abrirNasLetras' | 'secoesDaHome' | 'escondidasDaHome'>;
+type ChaveComValores = Exclude<keyof Aparencia, 'botoes' | 'brilho' | 'rotulos' | 'flutuar' | 'posterMono' | 'abrirNasLetras' | 'molaNaLetra' | 'vidro' | 'vidroDeOrigem' | 'opacidadeDoVidro' | 'desfocadoDoVidro' | 'fundoDaMusica' | 'secoesDaHome' | 'escondidasDaHome' | 'metalNoPlay'>;
 const VALORES: { [K in ChaveComValores]: readonly Aparencia[K][] } = {
   fundoApp: ['dark', 'oled'],
   listas: ['comfortable', 'compact'],
   topo: ['marca', 'origem'],
   titulo: ['centro', 'esquerda'],
   barra: ['fina', 'grossa'],
-  play: ['cheio', 'anel', 'icone'],
+  play: ['metal', 'cheio', 'anel', 'icone'],
+  controlos: ['destaque', 'branco'],
+  posterImagem: ['artista', 'capa'],
   fundoLeitor: ['capa', 'cor', 'gradiente', 'preto'],
   titulos: ['padrao', 'serif', 'mono'],
   tamanhoDasLetras: ['p', 'm', 'g'],
@@ -160,8 +260,23 @@ export function lerAparencia(guardado: unknown): Aparencia {
   }
   if (typeof g.rotulos === 'boolean') fora.rotulos = g.rotulos;
   if (typeof g.flutuar === 'boolean') fora.flutuar = g.flutuar;
+  if (typeof g.posterMono === 'boolean') fora.posterMono = g.posterMono;
   if (typeof g.abrirNasLetras === 'boolean') fora.abrirNasLetras = g.abrirNasLetras;
+  if (typeof g.molaNaLetra === 'boolean') fora.molaNaLetra = g.molaNaLetra;
+  if (typeof g.vidro === 'boolean') {
+    fora.vidro = g.vidro;
+    // Guardada por uma versão que já tinha o vidro: a opacidade e o desfocado que
+    // lhe faltem são os dessa versão (0), não os de origem de agora. Quem usava o
+    // vidro de 27/11, antes das barras, fica a vê-lo como o via.
+    fora.opacidadeDoVidro = 0;
+    fora.desfocadoDoVidro = 0;
+  }
+  if (typeof g.desfocadoDoVidro === 'number' && Number.isFinite(g.desfocadoDoVidro)) fora.desfocadoDoVidro = Math.min(100, Math.max(0, Math.round(g.desfocadoDoVidro)));
+  if (typeof g.fundoDaMusica === 'boolean') fora.fundoDaMusica = g.fundoDaMusica;
+  // O play de metal passou a ser o de origem (23/11): o `cheio` de antes dele vira metal, uma vez.
+  if (fora.play === 'cheio' && g.metalNoPlay !== true) fora.play = 'metal';
   if (typeof g.brilho === 'number' && Number.isFinite(g.brilho)) fora.brilho = Math.min(100, Math.max(0, Math.round(g.brilho)));
+  if (typeof g.opacidadeDoVidro === 'number' && Number.isFinite(g.opacidadeDoVidro)) fora.opacidadeDoVidro = Math.min(100, Math.max(0, Math.round(g.opacidadeDoVidro)));
   if (Array.isArray(g.botoes)) {
     const vistos = new Set<BotaoDoLeitor>();
     fora.botoes = (g.botoes as unknown[]).map(b => b === 'visibilidade' ? 'letras' : b).filter((b): b is BotaoDoLeitor =>
@@ -269,7 +384,26 @@ export function veuDoLeitor(brilho: number): { opacidadeDoVeu: number; escurecer
 
 export const NOMES_DOS_BOTOES: Record<BotaoDoLeitor, string> = {
   fila: 'Queue', eq: 'EQ', visibilidade: 'Who sees it', partilhar: 'Share', letras: 'Lyrics',
+  temporizador: 'Sleep timer', radio: 'Start Radio', playlist: 'Add to playlist', descarregar: 'Download', carro: 'Car mode',
 };
+
+/** O que vai por baixo do ícone, quando é mais curto do que o nome (o botão tem 48 pt). */
+export const ROTULOS_DOS_BOTOES: Partial<Record<BotaoDoLeitor, string>> = {
+  temporizador: 'Sleep', radio: 'Radio', playlist: 'Playlist', carro: 'Car',
+};
+
+/**
+ * Por baixo da lua (15/11): o que falta, quando o temporizador está a contar
+ * ("12:04", "1:05:00"), "End" quando pára no fim da música, e "Sleep" sem ele.
+ */
+export function rotuloDoTemporizador(restanteS: number, noFimDaFaixa: boolean): string {
+  if (noFimDaFaixa) return 'End';
+  if (!(restanteS > 0)) return 'Sleep';
+  const s = Math.ceil(restanteS);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), seg = s % 60;
+  const dois = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${dois(m)}:${dois(seg)}` : `${m}:${dois(seg)}`;
+}
 
 /**
  * A linha de cima do "Playing from" (o G1): "From" passa a "Playing from"; o
@@ -283,13 +417,62 @@ export function olhoDaOrigem(antes: string): string {
 /** Para onde leva tocar no nome da origem no iPhone (um `Destino`), ou `null`. */
 export function destinoDaOrigem(alvo: { tipo: string; id?: string | null; nome: string } | null):
   | { tipo: 'playlist'; id: string; nome: string } | { tipo: 'mistura'; id: string; nome: string }
-  | { tipo: 'artista'; nome: string } | { tipo: 'gostadas' } | null {
+  | { tipo: 'artista'; nome: string } | { tipo: 'gostadas' } | { tipo: 'perfil'; userId?: string } | null {
   if (!alvo) return null;
+  if (alvo.tipo === 'perfil') return alvo.id ? { tipo: 'perfil', userId: alvo.id } : { tipo: 'perfil' };
   if (alvo.tipo === 'playlist' && alvo.id) return { tipo: 'playlist', id: alvo.id, nome: alvo.nome };
   if (alvo.tipo === 'mistura' && alvo.id) return { tipo: 'mistura', id: alvo.id, nome: alvo.nome };
   if (alvo.tipo === 'artista') return { tipo: 'artista', nome: alvo.nome };
   if (alvo.tipo === 'guardadas') return { tipo: 'gostadas' };
   return null;
+}
+
+/**
+ * O "Poster" (16/11, a maquete que o João trouxe): a capa por trás do topo, do
+ * título e dos controlos. A imagem desce até um pouco abaixo do título (o fim do
+ * quadrado onde as letras rodam, mais o título), nunca menos de metade do ecrã
+ * nem mais de 82%: o resto é a cor da capa, por trás dos controlos.
+ */
+export function alturaDoPoster(fimDoQuadrado: number, alturaDoEcra: number): number {
+  return Math.round(Math.min(alturaDoEcra * 0.82, Math.max(alturaDoEcra * 0.5, fimDoQuadrado + 150)));
+}
+
+type Degrade = { cores: [string, string, ...string[]]; paragens: [number, number, ...number[]] };
+
+/**
+ * Os degradês do Poster, na cor da própria capa (`corDoAmbiente`, "#RRGGBB"):
+ * em cima, por trás das horas e do "Playing from"; em baixo, a imagem a
+ * dissolver-se na cor que fica por trás do título e dos controlos. Era preto
+ * nas duas bordas (a maquete), e o João quis o tom da capa.
+ */
+export function degradesDoPoster(corHex: string): { topo: Degrade; baixo: Degrade } {
+  const m = /^#?([0-9a-f]{6})$/i.exec(corHex.trim());
+  const v = m ? parseInt(m[1]!, 16) : 0x060608;
+  const cor = (a: number) => `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`;
+  return {
+    topo: { cores: [cor(0.9), cor(0.55), cor(0)], paragens: [0, 0.08, 0.24] },
+    baixo: { cores: [cor(0), cor(0.45), cor(0.85), cor(1)], paragens: [0.5, 0.7, 0.88, 1] },
+  };
+}
+
+/** Quanto a luz da cor desce a preto e branco: a maquete tinha as bordas quase pretas. */
+export const LUZ_DO_CINZENTO = 0.3;
+
+/**
+ * A cor das bordas do Poster a preto e branco: um cinzento com a luminância da
+ * cor (a relativa, em espaço linear, como o contraste a mede), mais escuro
+ * (\`LUZ_DO_CINZENTO\`). Com a luma em sRGB um castanho dava #717171, e o branco
+ * por cima ficava lavado (harness, 16/11).
+ */
+export function emCinzento(corHex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(corHex.trim());
+  if (!m) return corHex;
+  const v = parseInt(m[1]!, 16);
+  const lin = (c: number) => { const x = c / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  const l = (0.2126 * lin((v >> 16) & 255) + 0.7152 * lin((v >> 8) & 255) + 0.0722 * lin(v & 255)) * LUZ_DO_CINZENTO;
+  const s = l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+  const h = Math.max(0, Math.min(255, Math.round(s * 255))).toString(16).padStart(2, '0').toUpperCase();
+  return `#${h}${h}${h}`;
 }
 
 /** O grafite das folhas com o fundo Dark: neutro, sem o azul do `surfaceHigh` (11/10). */
