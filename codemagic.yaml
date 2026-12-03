@@ -38,7 +38,39 @@ workflows:
               process.exit(1);
             }
           }
-          console.log('Required backend environment variables are present.');
+          const fs = require('node:fs');
+          const names = [...required, 'EXPO_PUBLIC_YOUTUBE_API_KEY', 'EXPO_PUBLIC_SPOTIFY_CLIENT_ID'];
+          for (const name of names) {
+            const value = process.env[name];
+            if (value && (value !== value.trim() || /[\r\n]/.test(value) || /^['"]|['"]$/.test(value))) {
+              console.error(name + ' contains extra whitespace or quotes. Paste only its value.');
+              process.exit(1);
+            }
+          }
+          if (!key.startsWith('sb_publishable_') && !key.startsWith('eyJ')) {
+            console.error('Supabase client key is not a recognized public key format.');
+            process.exit(1);
+          }
+          fs.writeFileSync('.env', names.filter(name => process.env[name]).map(name => name + '=' + JSON.stringify(process.env[name])).join('\n') + '\n', { mode: 0o600 });
+          console.log('Expo .env created without printing values.');
+          (async () => {
+            try {
+              const response = await fetch(new URL('/auth/v1/health', url), {
+                headers: { apikey: key },
+                redirect: 'error',
+                signal: AbortSignal.timeout(15000)
+              });
+              if (!response.ok) {
+                console.error('Supabase health check failed: HTTP ' + response.status + '. Check project URL and public key.');
+                process.exitCode = 1;
+                return;
+              }
+              console.log('Supabase Auth health endpoint reachable (HTTP ' + response.status + ').');
+            } catch (error) {
+              console.error('Supabase health request failed: ' + (error.cause?.code || error.name) + '. Check original backend URL and availability.');
+              process.exitCode = 1;
+            }
+          })();
           NODE
       - name: Install JavaScript dependencies
         script: npm install --no-audit --no-fund
@@ -65,19 +97,31 @@ workflows:
           app="$(find ios/build-carplay/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
+          python3 - "$app" <<'PY'
+          import os, pathlib, sys
+          app = pathlib.Path(sys.argv[1])
+          bundles = list(app.rglob("main.jsbundle"))
+          if not bundles:
+              sys.exit("Cannot verify backend configuration: main.jsbundle not found.")
+          for name in ("EXPO_PUBLIC_SUPABASE_URL", "EXPO_PUBLIC_SUPABASE_ANON_KEY"):
+              value = os.environ[name].encode()
+              if not any(value in bundle.read_bytes() for bundle in bundles):
+                  sys.exit("Backend configuration not embedded in iOS bundle: " + name)
+              print("Verified embedded " + name + " (value hidden)")
+          PY
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V14.ipa
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V14-AuthFix.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-CarPlay-V14.ipa build-diagnostics/Duotone-CarPlay-V14.ipa
+          cp ios/wax-output/Duotone-CarPlay-V14-AuthFix.ipa build-diagnostics/Duotone-CarPlay-V14-AuthFix.ipa
           cd build-diagnostics
-          zip -0 Duotone-CarPlay-V14-iPhone.zip Duotone-CarPlay-V14.ipa
-          unzip -t Duotone-CarPlay-V14-iPhone.zip
+          zip -0 Duotone-CarPlay-V14-AuthFix-iPhone.zip Duotone-CarPlay-V14-AuthFix.ipa
+          unzip -t Duotone-CarPlay-V14-AuthFix-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-CarPlay-V14-iPhone.zip
+      - build-diagnostics/Duotone-CarPlay-V14-AuthFix-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-CarPlay-V14.ipa
+      - ios/wax-output/Duotone-CarPlay-V14-AuthFix.ipa
