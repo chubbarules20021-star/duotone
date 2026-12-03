@@ -99,6 +99,11 @@ declare global {
       lerPlaylistDaApple?: (url: string) => Promise<string | null>;
       /** O link curto da partilha do Deezer, seguido até ao fim: o endereço final e o princípio da página. */
       resolverLinkDoDeezer?: (url: string) => Promise<string | null>;
+      /**
+       * A API de partilha da Lyra (3/12), só no Tauri: o código da partilha, ou
+       * uma página do conteúdo. O JSON da resposta, ou `null`.
+       */
+      lerPartilhaDaLyra?: (pedido: { codigo: string } | { itemId: string; offset: number; ownerId?: string | null }) => Promise<unknown>;
       /** Larga as caches de memória do Blink que já não se usam. */
       aliviarMemoria?: () => void;
       /** Recursos por processo e o vídeo do YouTube, para o relatório. */

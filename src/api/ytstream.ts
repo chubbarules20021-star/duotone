@@ -75,6 +75,8 @@ import { readLoudnessDb } from '../lib/loudness';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { classificar, consolidar, sinalDoErro, type TipoFalha } from '../lib/playbackDiagnostics';
 import { codecPreferido, type Codec } from '../lib/codecDeAudio';
+import { aplicarReceita, type NomeDoCliente } from '../lib/receitaDoResolvedor';
+import { pedirReceitaNova, receitaAtual } from './receitaDoResolvedor';
 
 const PLAYER_ENDPOINT = 'https://www.youtube.com/youtubei/v1/player';
 /**
@@ -176,6 +178,25 @@ const IOS_CLIENT = {
   osVersion: '18.1.0.22B83',
   userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
 };
+
+/**
+ * Os clientes de origem, pelo nome que a receita do portfólio usa (3/12). A
+ * receita (`/ota/resolvedor.json`) pode mudar a ordem e os valores de cada um
+ * sem build -- ver `lib/receitaDoResolvedor.ts`. Sem ela, isto tal e qual.
+ */
+export const CLIENTES_DE_ORIGEM: Record<NomeDoCliente, InnerTubeClient> = {
+  VISIONOS: VISIONOS_CLIENT,
+  IOS: IOS_CLIENT,
+  ANDROID_VR: ANDROID_VR_CLIENT,
+  ANDROID: ANDROID_CLIENT,
+};
+
+async function clientesDeAgora() {
+  return aplicarReceita(CLIENTES_DE_ORIGEM, await receitaAtual());
+}
+
+/** Para o relatório: `VISIONOS+vd`, e com uma receita remota `VISIONOS+vd@2026-12-03`. */
+const comReceita = (cliente: string, revisao: string | null) => (revisao ? `${cliente}@${revisao}` : cliente);
 
 export interface YtStream {
   /** URL tocável no AVPlayer (m3u8 HLS) ou a descarregar aos pedaços (mp4). */
@@ -496,7 +517,7 @@ export function criarRenovacao(
     if (vezes % 2 === 1) {
       try {
         const identidade = await pedirVisitorData();
-        const data = await requestPlayer(videoId, VISIONOS_CLIENT, identidade);
+        const data = await requestPlayer(videoId, (await clientesDeAgora()).renovacao, identidade);
         const stream = streamFromPlayerResponse(data, quality, formato);
         if (!stream.isHls && (stream.formato ?? 'aac') === formato) {
           const status = await probeMediaUrl(stream.url);
@@ -528,7 +549,8 @@ export async function resolveYouTubeHls(
   const visitorData = await getVisitorData();
   const erros: string[] = [];
   const tipos: TipoFalha[] = [];
-  for (const client of [VISIONOS_CLIENT, IOS_CLIENT]) {
+  const { hls, revisao } = await clientesDeAgora();
+  for (const client of hls) {
     try {
       const data = await requestPlayer(videoId, client, visitorData);
       const status = data?.playabilityStatus?.status;
@@ -547,13 +569,15 @@ export async function resolveYouTubeHls(
         contentLength: null,
         durationSeconds: Number(data?.videoDetails?.lengthSeconds) || null,
         loudnessDb: readLoudnessDb(data),
-        client: client.clientName + (visitorData ? '+vd' : '') + '/hls',
+        client: comReceita(client.clientName + (visitorData ? '+vd' : '') + '/hls', revisao),
       };
     } catch (e: any) {
       erros.push(`${client.clientName}: ${e?.message ?? String(e)}`);
       tipos.push(classificar(sinalDoErro(e)));
     }
   }
+  // Pode haver uma receita nova à espera (3/12): a próxima tentativa já a leva.
+  pedirReceitaNova();
   const erro: any = new Error(`HLS: ${erros.join(' | ')}`);
   // Quem chama decide por isto se ainda vale o embed (ver `abrirHls`).
   erro.tipoConsolidado = consolidar(tipos);
@@ -738,7 +762,9 @@ async function resolverStreamSemMemo(
   // recurso para quando não houver HLS.
   // O WEB continua fora: dá URLs cifradas (exigiriam decifrar assinatura) e,
   // testado, responde UNPLAYABLE fora de uma sessão de browser real.
-  for (const client of [VISIONOS_CLIENT, IOS_CLIENT, ANDROID_VR_CLIENT, ANDROID_CLIENT]) {
+  // A ordem e os valores podem vir da receita do portfólio (3/12).
+  const { ordem, clientes, revisao } = await clientesDeAgora();
+  for (const client of ordem) {
     try {
       const data = await requestPlayer(videoId, client, visitorData);
       const stream = streamFromPlayerResponse(data, quality, codec);
@@ -774,7 +800,7 @@ async function resolverStreamSemMemo(
           throw erro;
         }
       }
-      stream.client = client.clientName + (visitorData ? '+vd' : '');
+      stream.client = comReceita(client.clientName + (visitorData ? '+vd' : ''), revisao);
       if (errors.length) stream.resolverNote = errors.join(' | ');
       return stream;
     } catch (e: any) {
@@ -789,8 +815,10 @@ async function resolverStreamSemMemo(
   // de 24h mantinha-o preso — deitá-lo fora faz com que a próxima tentativa
   // comece com identidade nova em vez de repetir exatamente o mesmo 403.
   await clearVisitorData();
+  // Os clientes falharam todos: pode haver uma receita nova à espera (3/12).
+  pedirReceitaNova();
 
-  const data = await requestPlayer(videoId, IOS_CLIENT, visitorData).catch((e: any) => {
+  const data = await requestPlayer(videoId, clientes.IOS, visitorData).catch((e: any) => {
     const todos = [...errors, `IOS: ${e?.message ?? e}`];
     // Sem rede, cada cliente falha com a mesma queixa e a mensagem virava uma
     // parede de texto repetido que nao dizia nada ao utilizador. Se TODOS
@@ -818,7 +846,7 @@ async function resolverStreamSemMemo(
     e.tipoConsolidado = consolidar([...tipos, classificar(sinalDoErro(e))]);
     throw e;
   }
-  stream.client = 'IOS';
+  stream.client = comReceita('IOS', revisao);
   stream.resolverNote = errors.join(' | ');
 
   if (!stream.isHls) {

@@ -97,19 +97,6 @@ export function musicasDoArtista<T extends Chaveavel>(
 }
 
 /**
- * As tuas primeiro (1/12, o B1 do PLANO-FEEDBACK; o João: "abrir a página normal do
- * artista, os que já tens em playlist ou favoritos em cima, e depois o resto"). As
- * tuas são as gostadas e as das tuas playlists (o `getLibrary`). Estável: cada grupo
- * fica pela ordem escolhida ("Most played" ou "Newest").
- */
-export function tuasPrimeiro<T>(musicas: readonly T[], eTua: (t: T) => boolean): T[] {
-  const tuas: T[] = [];
-  const resto: T[] = [];
-  for (const t of musicas) (eTua(t) ? tuas : resto).push(t);
-  return [...tuas, ...resto];
-}
-
-/**
  * Os fãs do artista no catálogo, como se lê ("5.1M fans", "820K fans",
  * "940 fans"). `null` sem número.
  */

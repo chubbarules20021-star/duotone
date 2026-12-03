@@ -1,4 +1,5 @@
-import { agruparPorArtista, chaveDeArtista, displayArtist } from '../lib/artistName';
+import { chaveDeArtista, displayArtist } from '../lib/artistName';
+import { agruparOsQueContam } from '../state/gruposDaBiblioteca';
 import {
   aceitarDoYouTube, chaveDaMusica, crivoDeNovidade, porOuvir, type FaixaDoTracker, type FaixaGuardada,
 } from '../lib/tracker';
@@ -98,7 +99,8 @@ async function artistasDeInteresse(biblioteca: readonly Track[]): Promise<string
   } catch {
     // sem histórico: fica a biblioteca
   }
-  for (const g of agruparPorArtista(biblioteca).slice(0, 20)) juntar(g.nome);
+  // Só os artistas que contam (3/12): um canal de uploads não é semente.
+  for (const g of agruparOsQueContam(biblioteca).slice(0, 20)) juntar(g.nome);
   return nomes;
 }
 

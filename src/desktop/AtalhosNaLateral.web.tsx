@@ -10,7 +10,8 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { getLibrary } from '../api/library';
 import { listPlaylists } from '../api/playlists';
 import { FriendAvatar } from '../components/FriendAvatar';
-import { agruparPorArtista, displayArtist, eListaDeUploads, tituloDaFaixa } from '../lib/artistName';
+import { displayArtist, eListaDeUploads, tituloDaFaixa } from '../lib/artistName';
+import { agruparOsQueContam } from '../state/gruposDaBiblioteca';
 import { chaveDoAtalho, estaFixado, MAXIMO_DE_ATALHOS, type Atalho } from '../lib/atalhosDaLateral';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { capaComBarras, molduraSemBarras } from '../lib/modoLimpo';
@@ -287,7 +288,8 @@ function EscolherAtalho({ aberto, aoFechar }: { aberto: boolean; aoFechar: () =>
     return () => { vivo = false; };
   }, [aberto]);
 
-  const artistas = useMemo(() => agruparPorArtista(faixas)
+  // Só os artistas que contam (3/12): o canal de quem pôs o vídeo não é um atalho.
+  const artistas = useMemo(() => agruparOsQueContam(faixas)
     .sort((a, b) => b.faixas.length - a.faixas.length), [faixas]);
 
   const candidatos = useMemo(() => {

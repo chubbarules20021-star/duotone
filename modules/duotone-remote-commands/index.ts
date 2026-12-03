@@ -111,6 +111,14 @@ export function addAudioOutputChangedListener(aoMudar: (saida: SaidaDeAudio | nu
   };
 }
 
+/**
+ * A terceira linha do Now Playing (o campo do álbum; no carro e no ecrã bloqueado), 3/12:
+ * de onde vem a música. Um binário anterior não tem a função: não faz nada.
+ */
+export function definirLinhaDoAlbum(texto: string): void {
+  if (typeof native?.setAlbumLine === 'function') native.setAlbumLine(texto);
+}
+
 /** Há módulo nativo para a capa? Sem ele deixamos o expo-video tratar dela. */
 export function temCapaNativa(): boolean {
   return !!native?.setArtwork;

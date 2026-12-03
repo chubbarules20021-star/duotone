@@ -604,6 +604,32 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
   }, [largarSeguinte]);
 
   /**
+   * O ritmo da música a seguir à seguinte, lido já (3/12): tirar a seguinte da fila
+   * perto do fim obrigava a ler a nova inteira pela casca para o plano dela, que
+   * chegava tarde (ou passava o prazo) e ficava o fade simples. Uma vez por faixa
+   * que toca, depois do plano dela: regista-a na casca e lê-a (fica em disco, e o
+   * ritmo fica guardado), que é o que aconteceria quando ela fosse a seguinte.
+   */
+  const ritmoAdiantadoRef = useRef<string | null>(null);
+  const adiantarRitmoDaDepois = React.useCallback((de: string) => {
+    if (ritmoAdiantadoRef.current === de) return;
+    ritmoAdiantadoRef.current = de;
+    const st = usePlayer.getState();
+    if (!st.automix || emSala()) return;
+    const depois = st.proximasFaixas(2)[1];
+    if (!depois || depois.source !== 'youtube' || depois.sourceId === de || recursoRef.current.has(depois.sourceId)) return;
+    void (async () => {
+      try {
+        const caminho = await caminhoDaFaixa(depois.sourceId, null);
+        if (faixaRef.current.sourceId !== de) return;
+        await analisarRitmoComDiagnostico(depois.sourceId, caminho);
+      } catch {
+        // Fica para quando for a vez dela, como sempre.
+      }
+    })();
+  }, []);
+
+  /**
    * O plano do AutoMix entre a que toca e a seguinte preparada (2/12, o do iPhone:
    * `calcularPlanoDoAutomix` do YouTubePlayerView.tsx). O ritmo das duas vem do
    * `ritmoGuardado` (guardado, ou lido agora do ficheiro: `lerJanelasNoPc`). A que
@@ -664,7 +690,8 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
     automixRef.current = { de, para, estado: plano ? 'pronto' : 'falhou', plano };
     registarNaFila(plano ? `${de} -> ${para}: ${descreverPlano(plano)} (PC)`
       : `${de} -> ${para}: automix without a plan: ${motivo} (crossfade instead, PC)`);
-  }, []);
+    adiantarRitmoDaDepois(de);
+  }, [adiantarRitmoDaDepois]);
 
   /**
    * Marca a passagem no relógio do áudio (2/12): as curvas das duas vozes de uma
@@ -827,8 +854,16 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
     if (!passagemRef.current && !seguinteRef.current && longe) return;
     const seguinte = st.proximaFaixaParaOMotor();
     const prep = seguinteRef.current;
-    // A seguinte mudou (fila mexida, shuffle, repeat): a preparada já não serve.
-    if (prep && !passagemRef.current && !entregaRef.current && prep.sourceId !== seguinte?.sourceId) largarSeguinte();
+    // A seguinte mudou (fila mexida, shuffle, repeat): a preparada já não serve. Também
+    // com uma entrada do AutoMix agendada e ainda por arrancar (3/12, o João: "o
+    // automix não atualiza para a nova próxima"): desfaz-se, e a nova prepara-se e
+    // ganha o plano dela. O plano antigo era da outra.
+    const porArrancar = !!passagemRef.current?.automix && !passagemRef.current.automix.arrancou;
+    if (prep && (!passagemRef.current || porArrancar) && !entregaRef.current && prep.sourceId !== seguinte?.sourceId) {
+      if (porArrancar) registarNaFila(`${faixaRef.current.sourceId}: next changed before the automix started (${prep.sourceId}); planning again (PC)`);
+      largarSeguinte();
+      automixRef.current = null;
+    }
     const c: ContextoDoCrossfade = {
       duracaoDoFade: fade,
       duracaoSegundos: duracao > 0 ? duracao : null,

@@ -27,7 +27,7 @@ export const ACABADO_DE_LER_MS = 60_000;
 /** Acima disto fica só em memória: o `localStorage` do PC tem pouco espaço. */
 export const MAXIMO_NO_DISCO = 2_000_000;
 
-type FaixaCompacta = [source: string, sourceId: string, title: string, artist: string | null, artworkUrl: string | null, durationSeconds: number | null];
+type FaixaCompacta = [source: string, sourceId: string, title: string, artist: string | null, artworkUrl: string | null, durationSeconds: number | null, canal: string | null];
 
 export interface HistoricoGuardado {
   v: 1;
@@ -116,7 +116,7 @@ export function compactar(
     if (i === undefined) {
       i = faixas.length;
       indice.set(chave, i);
-      faixas.push([r.source, r.sourceId, r.title, r.artist, r.artworkUrl, r.durationSeconds]);
+      faixas.push([r.source, r.sourceId, r.title, r.artist, r.artworkUrl, r.durationSeconds, r.canal ?? null]);
     }
     escutas.push([em, i]);
   }
@@ -131,6 +131,7 @@ export function descompactar(h: HistoricoGuardado): PlayRow[] {
     rows.push({
       playedAt: new Date(em).toISOString(),
       source: f[0], sourceId: f[1], title: f[2], artist: f[3], artworkUrl: f[4], durationSeconds: f[5],
+      ...(f[6] != null ? { canal: f[6] } : {}),
     });
   }
   return rows;
@@ -144,6 +145,9 @@ export function lerGuardado(texto: string | null, conta: string): HistoricoGuard
     if (!h || h.v !== 1 || h.conta !== conta || !Array.isArray(h.faixas) || !Array.isArray(h.escutas)) return null;
     if (!Number.isFinite(h.lidoEm) || !Number.isFinite(h.leituraEm)) return null;
     if (h.desde !== null && !Number.isFinite(h.desde)) return null;
+    // Sem o canal de cada faixa (guardado antes de 3/12): relê-se tudo uma vez, como
+    // a releitura semanal, para o Your 2026 e as estatísticas contarem os artistas certos.
+    if (h.faixas.some((f) => !Array.isArray(f) || f.length < 7)) return null;
     return h;
   } catch {
     return null;

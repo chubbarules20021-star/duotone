@@ -101,6 +101,15 @@ export function rotuloDaOrigem(
 }
 
 /**
+ * A terceira linha do Now Playing do sistema (o campo do álbum; no carro e no ecrã
+ * bloqueado), 3/12: a mesma frase do topo do leitor, numa linha ("From Liked Songs",
+ * "From Radio", "From search “lofi”"). Sem origem, vazia (o campo sai).
+ */
+export function linhaDoNowPlaying(r: RotuloDaOrigem | null): string {
+  return r ? `${r.antes} ${r.nome}`.trim() : '';
+}
+
+/**
  * Num Jam (24/11): a fila é a da sala, e o topo do leitor do iPhone diz "Jam" (o
  * toque abre o painel dele). Era só o símbolo, como numa música sem origem.
  */

@@ -23,6 +23,7 @@ import { ESCALA_MAXIMA } from '../theme';
 import { FriendAvatar } from './FriendAvatar';
 import { GroupAvatar } from './GroupChat';
 import { OuvirAgora } from './OuvirAgora';
+import { levantar } from './levantarAoSegurar';
 
 interface Props {
   friends: readonly SocialFriend[];
@@ -112,8 +113,23 @@ export function SocialOverview(props: Props) {
         onLongPress={(e) => {
           if (grupo) return;
           if (antigo) props.onDeleteConversation(c.id);
-          else if (props.onFriendMenu) props.onFriendMenu(c.id, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, width: 1, height: 1 });
-          else props.onRemoveFriend(c.id);
+          else if (props.onFriendMenu) {
+            // Segurar e levantar (3/12, o resto do item 2 do plano): a linha do amigo
+            // sobe para o menu, como a de uma música (com a placa por trás).
+            levantar(e.currentTarget, (
+              <View style={[styles.linha, { paddingHorizontal: gutter }]}>
+                <View style={[styles.anel, aOuvir && { borderColor: tema.color }]}>
+                  <FriendAvatar avatarUrl={c.amigo.avatarUrl} name={c.nome} size={CARA - 6} />
+                  {c.amigo.online ? <View style={styles.online} /> : null}
+                </View>
+                <View style={styles.meio}>
+                  <Text numberOfLines={1} maxFontSizeMultiplier={ESCALA_MAXIMA.lista} style={styles.nome}>{c.nome}</Text>
+                  <Text numberOfLines={1} maxFontSizeMultiplier={ESCALA_MAXIMA.lista} style={styles.previa}>{texto}</Text>
+                </View>
+              </View>
+            ));
+            props.onFriendMenu(c.id, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, width: 1, height: 1 });
+          } else props.onRemoveFriend(c.id);
         }}
         style={({ pressed }) => [styles.linha, { marginHorizontal: -gutter, paddingHorizontal: gutter }, pressed && styles.premida]}
       >

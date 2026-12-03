@@ -18,7 +18,7 @@ export type Entrada =
   | { tipo: 'nada'; doFicheiro: boolean };
 
 export const NOME_DO_SERVICO: Record<LinkDePlaylist['tipo'], string> = {
-  spotify: 'Spotify', youtube: 'YouTube', deezer: 'Deezer', 'deezer-curto': 'Deezer', apple: 'Apple Music',
+  spotify: 'Spotify', youtube: 'YouTube', deezer: 'Deezer', 'deezer-curto': 'Deezer', apple: 'Apple Music', lyra: 'Lyra',
 };
 
 /** O nome de uma lista colada, até alguém lhe dar outro. */

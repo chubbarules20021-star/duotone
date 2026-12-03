@@ -22,6 +22,18 @@ export interface PlayRow {
   artist: string | null;
   artworkUrl: string | null;
   durationSeconds: number | null;
+  /**
+   * O artista como está guardado na faixa (3/12): num vídeo, quase sempre o canal que o
+   * pôs. É com ele (e o título) que o `criarLeitorDeArtistas` decide o artista que
+   * CONTA; o `artist` de cima é o que se mostra, com o canal como último recurso.
+   */
+  canal?: string | null;
+  /**
+   * O artista que CONTA nesta escuta (3/12, `lib/artistasDasEscutas.ts`), posto pela
+   * leitura do histórico: `null` quando não se sabe (o canal de quem pôs o vídeo).
+   * Sem ele (`undefined`), conta o `artist`, como antes.
+   */
+  artistaQueConta?: string | null;
 }
 
 export interface TopTrack {
@@ -174,7 +186,7 @@ export function computeStats(
       });
     }
 
-    const name = r.artist?.trim();
+    const name = r.artistaQueConta !== undefined ? r.artistaQueConta : r.artist?.trim();
     if (name && name.toLowerCase() !== 'unknown artist') {
       const norm = name.toLowerCase();
       const a = artists.get(norm);

@@ -24,6 +24,8 @@ export type Migracao = {
 };
 
 export const MIGRACOES: readonly Migracao[] = [
+  { ficheiro: 'artistas-dos-videos.sql', marca: 'tab:artistas_dos_videos', efeito: 'The real artist of each video is shared, so channels stop counting as artists' },
+  { ficheiro: 'alarme-da-extracao.sql', marca: 'fn:vigiar_a_extracao', efeito: 'The developer is warned when songs start failing for many people at once' },
   { ficheiro: 'inicio-e-fim.sql', marca: 'col:user_track_adjustments.start_ms', efeito: 'The start and end you set on a song reach your other devices' },
   { ficheiro: 'selos-do-perfil.sql', marca: 'tab:selos_do_perfil', efeito: 'The OG tag on the profiles the developer chose' },
   { ficheiro: 'capas-das-playlists.sql', marca: 'col:playlists.capa', efeito: 'Choose your own playlist cover' },

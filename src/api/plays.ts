@@ -8,6 +8,8 @@ import { artistasParaRecomendar, HISTORICO_QUE_CHEGA } from '../lib/artistasSeme
 import { envelhecerGosto, juntarComOSpotify } from '../lib/gostoDoSpotify';
 import { getArtistasSemente, getGostoDoSpotify } from '../lib/prefs';
 import { chaveDeArtista } from '../lib/artistName';
+import { ESCUTAS_PARA_O_PERFIL, topArtistasQueContam } from '../lib/artistasDasEscutas';
+import { escutasNoAparelho } from './listeningStats';
 async function currentUserId(): Promise<string> {
   const id = await idDaConta();
   if (!id) throw new Error('Session expired');
@@ -503,6 +505,16 @@ export async function getTopArtists(limit = 8): Promise<TopArtist[]> {
 }
 
 async function lerTopArtists(limit: number): Promise<TopArtist[]> {
+  // Primeiro o aparelho (3/12, `topArtistasQueContam`): só os artistas que contam, sem o
+  // canal de quem pôs o vídeo, e sem pedido. O servidor fica para quem ainda não tem
+  // histórico guardado.
+  try {
+    const rows = await escutasNoAparelho();
+    if (rows && rows.length >= ESCUTAS_PARA_O_PERFIL) {
+      const locais = topArtistasQueContam(rows, Date.now(), limit);
+      if (locais.length) return locais;
+    }
+  } catch { /* segue para o servidor */ }
   try {
     const { data, error } = await supabase.rpc('get_top_artists', { limit_val: limit });
     if (error) throw error;

@@ -2,7 +2,7 @@ import {
   corpoDaPesquisa, lerCancoes, resultadosDasCancoes, VERSAO_DO_CLIENTE, type CancaoDoYtMusic, type ResultadoDaCancao,
 } from '../lib/cancoesDoYtMusic';
 import {
-  FORMA_DA_CONTINUACAO, FORMA_DA_LISTA, FORMA_DO_CANAL, lerPaginaDaPlaylist, lerRadioDoYtMusic, type MixDoArtista,
+  FORMA_DA_CONTINUACAO, FORMA_DA_LISTA, FORMA_DO_CANAL, lerPaginaDaPlaylist, lerRadioDoYtMusic, nomesDosArtistas, type MixDoArtista,
 } from '../lib/albunsDoArtista';
 import type { Track, YtPlaylistItem } from '../types';
 import { lerLetra, separadorDaLetra, VERSAO_DO_ANDROID_MUSIC, type LetraDoYtMusic } from '../lib/letrasDoYtMusic';
@@ -151,8 +151,11 @@ export async function lerPlaylistPeloYtMusic(id: string): Promise<{
       vistos.add(c.videoId);
       novas++;
       const nomes = c.artistas.length ? c.artistas.map((a) => a.nome) : doAlbum ? [doAlbum] : [];
-      // De graça: os artistas do YouTube Music ganham ao título (`displayArtist`).
-      if (nomes.length) registarArtistasDoVideo(c.videoId, nomes);
+      // De graça: os artistas do YouTube Music ganham ao título (`displayArtist`). Só os
+      // com página de artista (3/12); sem nenhum, o do cabeçalho do álbum.
+      const provados = nomesDosArtistas(c.artistas);
+      const ensinar = provados.length ? provados : doAlbum ? [doAlbum] : [];
+      if (ensinar.length) registarArtistasDoVideo(c.videoId, ensinar);
       itens.push({
         videoId: c.videoId,
         title: c.titulo,
@@ -218,8 +221,9 @@ async function lerRadioSemGuardar(mix: MixDoArtista): Promise<Track[]> {
   comAsMarcas(resposta);
   return lerRadioDoYtMusic(resposta).map((c) => {
     const nomes = c.artistas.map((a) => a.nome);
-    // De graça: ensina os artistas de cada vídeo ao `displayArtist` (11/10).
-    registarArtistasDoVideo(c.videoId, nomes);
+    // De graça: ensina os artistas de cada vídeo ao `displayArtist` (11/10), sem
+    // o canal de quem o pôs (3/12: um vídeo de leaks dava o canal como artista).
+    registarArtistasDoVideo(c.videoId, nomesDosArtistas(c.artistas));
     const n = lerReproducoes(c.reproducoes);
     if (n != null) {
       reproducoesDoRadio.set(c.videoId, n);
@@ -235,6 +239,38 @@ async function lerRadioSemGuardar(mix: MixDoArtista): Promise<Track[]> {
       durationSeconds: c.duracaoSec,
     };
   });
+}
+
+/**
+ * Quem o YouTube Music diz ser o artista deste vídeo (3/12, `state/preencherArtistas.ts`):
+ * o `next` do vídeo sozinho (~19 KB, o mesmo que a letra já pede) traz a linha do artista,
+ * e só contam os links para uma página de ARTISTA (o canal de quem pôs o vídeo não).
+ * Lista vazia = não tem artista; `null` = não se soube (sem rede, recusa), não conta como
+ * resposta. No PC pela casca (`ytmusic:letra`, que faz este mesmo pedido).
+ */
+export async function artistasDoVideoNoYtMusic(videoId: string): Promise<string[] | null> {
+  if (!/^[\w-]{11}$/.test(videoId)) return null;
+  try {
+    const ponte = typeof window !== 'undefined' ? window.duotoneDesktop?.lerLetraDoYtMusic : undefined;
+    const resposta = ponte
+      ? await contarPedido('ytm-pagina', () => ponte({ tipo: 'next', id: videoId, cliente: 'web', clientVersion: VERSAO_DO_CLIENTE, versaoDoAndroid: VERSAO_DO_ANDROID_MUSIC }))
+      : await pedirAoYtMusic('next', {
+        context: { client: { clientName: 'WEB_REMIX', clientVersion: VERSAO_DO_CLIENTE, hl: 'en', gl: 'US' } },
+        videoId,
+      });
+    if (!resposta) return null;
+    return artistasDoProprioVideo(resposta, videoId);
+  } catch {
+    return null;
+  }
+}
+
+/** Os artistas do vídeo pedido, numa resposta do `next` (o primeiro item do painel é ele). */
+function artistasDoProprioVideo(resposta: unknown, videoId: string): string[] {
+  const proprio = lerRadioDoYtMusic(resposta).find((c) => c.videoId === videoId);
+  const nomes = proprio ? nomesDosArtistas(proprio.artistas) : [];
+  if (nomes.length) registarArtistasDoVideo(videoId, nomes);
+  return nomes;
 }
 
 /**
@@ -257,7 +293,10 @@ export async function letraDoYtMusic(videoId: string): Promise<LetraDoYtMusic | 
       },
       ...(tipo === 'next' ? { videoId: id } : { browseId: id }),
     });
-  const separador = separadorDaLetra(await pedir('next', videoId, 'web'));
+  const proximo = await pedir('next', videoId, 'web');
+  // De graça (3/12): o mesmo `next` diz quem é o artista do vídeo.
+  try { artistasDoProprioVideo(proximo, videoId); } catch { /* só se perde a aprendizagem */ }
+  const separador = separadorDaLetra(proximo);
   if (!separador) return null;
   const comTempos = lerLetra(await pedir('letra', separador, 'android').catch(() => null));
   return comTempos ?? lerLetra(await pedir('letra', separador, 'web'));

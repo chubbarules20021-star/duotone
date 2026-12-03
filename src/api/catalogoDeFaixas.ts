@@ -19,6 +19,15 @@ const LOTE = 150;
 
 export async function lerCatalogoDeFaixas(
   chaves: readonly ChaveDeFaixa[],
+  o: {
+    /**
+     * Pergunta outra vez à tabela pelas faixas que o aparelho guardou SEM género nem
+     * ano (3/12, a story do ano): a resposta é de antes de as colunas existirem, ou
+     * de antes de outro aparelho as preencher. Só fica a da tabela se trouxer um dos
+     * dois; o que o aparelho já sabia nunca se perde.
+     */
+    refrescarSemGeneroEAno?: boolean;
+  } = {},
 ): Promise<Map<string, FaixaResolvida>> {
   const mapa = new Map<string, FaixaResolvida>();
   // Primeiro o aparelho (11/11, `lib/catalogoNoAparelho.ts`): o que a tabela já
@@ -26,7 +35,11 @@ export async function lerCatalogoDeFaixas(
   const pedidas = chaves.filter((c) => c.sourceId);
   const { sabidas, porPerguntar } = await lerDoAparelho(pedidas.map((c) => chaveDoCatalogo(c.source, c.sourceId)));
   for (const [k, f] of sabidas) mapa.set(k, f);
-  const aPerguntar = new Set(porPerguntar);
+  const aRefrescar = new Set<string>();
+  if (o.refrescarSemGeneroEAno && temGeneroEAno) {
+    for (const [k, f] of sabidas) if (!f.genero && !f.ano && !f.semEdicao) aRefrescar.add(k);
+  }
+  const aPerguntar = new Set([...porPerguntar, ...aRefrescar]);
   /** As chaves de lotes que a tabela respondeu (uma falha de rede não conta como "não tem"). */
   const respondidas: string[] = [];
   const doServidor = new Map<string, FaixaResolvida>();
@@ -80,8 +93,23 @@ export async function lerCatalogoDeFaixas(
       }
     }
   }
-  for (const [k, f] of doServidor) mapa.set(k, f);
-  if (respondidas.length) void guardarRespostaNoAparelho(doServidor, respondidas);
+  // As refrescadas só mudam com um género ou um ano que o aparelho não tinha; nunca
+  // passam a "falta" (a tabela não ter a linha não apaga o que o aparelho resolveu).
+  const novas = new Map<string, FaixaResolvida>();
+  for (const [k, f] of doServidor) {
+    if (aRefrescar.has(k)) {
+      if (!f.genero && !f.ano) continue;
+      const antes = mapa.get(k);
+      const junta = antes ? { ...antes, genero: antes.genero ?? f.genero ?? null, ano: antes.ano ?? f.ano ?? null } : f;
+      mapa.set(k, junta);
+      novas.set(k, junta);
+    } else {
+      mapa.set(k, f);
+      novas.set(k, f);
+    }
+  }
+  const respondidasNovas = respondidas.filter((k) => !aRefrescar.has(k) || novas.has(k));
+  if (respondidasNovas.length) void guardarRespostaNoAparelho(novas, respondidasNovas);
   return mapa;
 }
 

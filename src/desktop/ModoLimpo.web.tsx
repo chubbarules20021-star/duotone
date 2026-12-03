@@ -1,4 +1,4 @@
-import { Saida, useASair } from './Saida.web';
+import { Saida, SAIDA_MS, useASair } from './Saida.web';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -77,7 +77,9 @@ export const useModoLimpo = create<{
   aMudar: boolean;
   /** Na janela e não em ecrã inteiro (30/11). */
   emJanela: boolean;
-}>(() => ({ aberto: false, automatico: false, aMudar: false, emJanela: false }));
+  /** A saída do ecrã ambiente: dissolve-se devagar (`AMBIENTE.saidaMs`), e não num piscar. */
+  saidaSuave: boolean;
+}>(() => ({ aberto: false, automatico: false, aMudar: false, emJanela: false, saidaSuave: false }));
 
 /**
  * Como o F11 abre: o que ficou da última vez. No aparelho (é do monitor onde se
@@ -109,7 +111,7 @@ export function abrirModoLimpo(): void {
   if (useModoLimpo.getState().aberto) return;
   const emJanela = preferirJanela();
   if (!emJanela) pedirEcraInteiro();
-  useModoLimpo.setState({ aberto: true, automatico: false, aMudar: false, emJanela });
+  useModoLimpo.setState({ aberto: true, automatico: false, aMudar: false, emJanela, saidaSuave: false });
 }
 
 export function fecharModoLimpo(): void {
@@ -143,6 +145,30 @@ export function alternarModoLimpo(): void {
 // --- O ecrã ambiente ---------------------------------------------------------
 
 const esperar = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+/**
+ * Espera que a janela acabe de mudar de tamanho (3/12): o primeiro `resize` e depois
+ * `AMBIENTE.assentarMs` sem outro; sem nenhum em 300 ms (já estava assim), segue; e
+ * nunca mais do que `AMBIENTE.assentarNoMaximoMs`. Liga-se ANTES de pedir a mudança.
+ */
+function quandoAJanelaAssentar(): Promise<void> {
+  return new Promise((resolve) => {
+    let mudou = false;
+    let quieto: ReturnType<typeof setTimeout> | undefined;
+    const fim = () => {
+      window.removeEventListener('resize', aoMudar);
+      clearTimeout(quieto); clearTimeout(limite); clearTimeout(semNada);
+      resolve();
+    };
+    const aoMudar = () => { mudou = true; clearTimeout(quieto); quieto = setTimeout(fim, AMBIENTE.assentarMs); };
+    window.addEventListener('resize', aoMudar);
+    const limite = setTimeout(fim, AMBIENTE.assentarNoMaximoMs);
+    const semNada = setTimeout(() => { if (!mudou) fim(); }, 300);
+  });
+}
+
+/** Dois fotogramas: a app volta a desenhar-se no tamanho novo antes de se ver. */
+const doisFotogramas = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 /** Cada entrada e saída tem a sua vez: uma saída a meio da entrada acaba-a. */
 let vez = 0;
 
@@ -151,15 +177,18 @@ async function entrarNoAmbiente(): Promise<void> {
   if (!ponte?.ecraAmbiente || useModoLimpo.getState().aberto) return;
   const esta = ++vez;
   // 1. O modo limpo aparece por cima da app, ainda na janela.
-  useModoLimpo.setState({ aberto: true, automatico: true, aMudar: false });
+  useModoLimpo.setState({ aberto: true, automatico: true, aMudar: false, saidaSuave: false });
   await esperar(AMBIENTE.apagarMs);
   if (esta !== vez) return;
-  // 2. O conteúdo apaga-se, a janela cresce, e volta já no tamanho novo.
+  // 2. O conteúdo apaga-se, a janela cresce, e volta já no tamanho novo -- depois de
+  // ela assentar, e não a meio (3/12).
   useModoLimpo.setState({ aMudar: true });
   await esperar(AMBIENTE.mudarMs);
   if (esta !== vez) return;
+  const cresceu = quandoAJanelaAssentar();
   try { await ponte.ecraAmbiente(true); } catch { /* fica na janela: o modo limpo cobre-a na mesma */ }
-  await esperar(AMBIENTE.mudarMs);
+  await cresceu;
+  await doisFotogramas();
   if (esta !== vez) return;
   useModoLimpo.setState({ aMudar: false });
 }
@@ -169,12 +198,19 @@ async function sairDoAmbiente(): Promise<void> {
   if (!s.aberto || !s.automatico) return;
   const esta = ++vez;
   // A janela volta ao tamanho dela com o modo limpo ainda por cima (a app não se vê a
-  // encolher), e só depois ele se apaga.
+  // encolher), e só depois ele se apaga (3/12, "pisca e buga ao sair"): o conteúdo
+  // apaga-se TODO antes de a janela mudar, espera-se que ela assente (o tao muda o
+  // tamanho depois de o comando voltar, e uma janela maximizada volta em dois
+  // passos), deixam-se dois fotogramas à app para se desenhar no tamanho certo, e o
+  // modo limpo dissolve-se devagar (`saidaSuave`), em vez dos 160 ms de um menu.
   useModoLimpo.setState({ aMudar: true });
-  await esperar(AMBIENTE.mudarMs * 0.75);
+  await esperar(AMBIENTE.mudarMs);
+  const encolheu = quandoAJanelaAssentar();
   try { await window.duotoneDesktop?.ecraAmbiente?.(false); } catch { /* já não estava */ }
-  await esperar(40);
+  await encolheu;
+  await doisFotogramas();
   if (esta !== vez) return;
+  useModoLimpo.setState({ saidaSuave: true });
   useModoLimpo.setState({ aberto: false, automatico: false, aMudar: false });
 }
 
@@ -312,8 +348,10 @@ export function ModoLimpo() {
     };
   }, []);
 
-  // Entra e sai a apagar-se (22/11), em vez de aparecer e sumir num fotograma.
-  return <Saida aberto={aberto}>{() => <EcraLimpo />}</Saida>;
+  // Entra e sai a apagar-se (22/11), em vez de aparecer e sumir num fotograma. A saída
+  // do ecrã ambiente é mais lenta (3/12): é o ecrã inteiro a dissolver-se para a app.
+  const saidaSuave = useModoLimpo((s) => s.saidaSuave);
+  return <Saida aberto={aberto} ms={saidaSuave ? AMBIENTE.saidaMs : SAIDA_MS}>{() => <EcraLimpo />}</Saida>;
 }
 
 /** A barra e os tempos: a única parte do modo limpo que lê a posição. */
@@ -467,8 +505,9 @@ function EcraLimpo() {
   const disco = Math.round(62 * escala);
 
   const aSair = useASair();
+  const saidaSuave = useModoLimpo((s) => s.saidaSuave);
   return (
-    <V ref={ecra} {...({ tabIndex: -1 } as any)} {...marcar('veu', aSair ? 'a-sair' : '')} style={[estilos.fundo, { cursor: quieto ? 'none' : 'default' }]}>
+    <V ref={ecra} {...({ tabIndex: -1 } as any)} {...marcar('veu', aSair ? 'a-sair' : '', aSair && saidaSuave ? 'suave' : '')} style={[estilos.fundo, { cursor: quieto ? 'none' : 'default' }]}>
       {/* O fundo é a capa desfocada (a da maquete), e troca ao mesmo passo que o
           Eclipse: quando o disco tapa a capa (`useAtrasadoPelaOcultacao`). */}
       <FundoDaCapa uri={faixa?.artworkUrl ?? null} />

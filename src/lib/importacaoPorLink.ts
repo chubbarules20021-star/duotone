@@ -51,6 +51,8 @@ export interface Dependencias {
   resolverDeezerCurto?: (url: string) => Promise<string | null>;
   /** A página pública de uma playlist do Apple Music (as primeiras 50). */
   lerApple?: (url: string) => Promise<PlaylistLida | null>;
+  /** Uma playlist partilhada da Lyra (3/12), pela API de partilha, inteira (até `MAXIMO_POR_IMPORTACAO`). */
+  lerLyra?: (codigo: string) => Promise<PlaylistLida | null>;
   /** O comparador: devolve, por linha, a faixa escolhida e se é de confiança. */
   resolver: (
     linhas: LinhaDaPlaylist[],
@@ -103,7 +105,7 @@ export const MAXIMO_DO_EMBED = 100;
  * (`lerSpotifyInteira`, 20/11).
  */
 export const LIMITE_DO_LINK: Record<LinkDePlaylist['tipo'], number | null> = {
-  spotify: MAXIMO_DO_EMBED, apple: 50, youtube: null, deezer: null, 'deezer-curto': null,
+  spotify: MAXIMO_DO_EMBED, apple: 50, youtube: null, deezer: null, 'deezer-curto': null, lyra: null,
 };
 
 /**
@@ -118,7 +120,7 @@ export const MAXIMO_DE_FALTAS = 200;
 
 /** Uma playlist lida e pronta a importar. */
 export interface Leitura {
-  origem: 'spotify' | 'youtube' | 'deezer' | 'apple' | 'lista';
+  origem: 'spotify' | 'youtube' | 'deezer' | 'apple' | 'lyra' | 'lista';
   nome: string;
   capa: string | null;
   /** As linhas a procurar (tudo menos o YouTube). */
@@ -192,6 +194,25 @@ export async function lerPlaylist(link: LinkDePlaylist, deps: Dependencias): Pro
     if (!p) throw new ErroDaImportacao('privada-ou-mudou', "Couldn't read that playlist. Make sure it's public.");
     if (!p.faixas.length) throw new ErroDaImportacao('vazia', 'That playlist is empty.');
     return leituraDasLinhas('deezer', p, LIMITE_DO_LINK.deezer);
+  }
+  if (link.tipo === 'lyra') {
+    const p = deps.lerLyra ? await deps.lerLyra(link.codigo) : null;
+    if (!p) throw new ErroDaImportacao('privada-ou-mudou', "Couldn't read that playlist. Make sure it's public.");
+    if (!p.faixas.length) throw new ErroDaImportacao('vazia', 'That playlist is empty.');
+    // A Lyra toca do YouTube: quando todas trazem o vídeo, entram direto, sem
+    // uma pesquisa (como uma playlist do YouTube). Com alguma sem ele, vão
+    // todas ao comparador, como as do Deezer.
+    const videos = p.faixas.slice(0, MAXIMO_POR_IMPORTACAO).map((l) => (l.uri?.startsWith('youtube:') ? l.uri.slice(8) : null));
+    if (videos.every(Boolean)) {
+      const faixas: FaixaImportada[] = p.faixas.slice(0, MAXIMO_POR_IMPORTACAO).map((l, i) => ({
+        source: 'youtube', sourceId: videos[i]!, title: l.title, artist: l.artist || null,
+        album: null, artworkUrl: `https://i.ytimg.com/vi/${videos[i]}/hqdefault.jpg`,
+        durationSeconds: l.durationMs != null ? Math.round(l.durationMs / 1000) : null,
+      }));
+      const porNos = p.faixas.length > MAXIMO_POR_IMPORTACAO || (p.total != null && p.total > MAXIMO_POR_IMPORTACAO);
+      return { origem: 'lyra', nome: p.nome || 'Lyra playlist', capa: p.capa ?? faixas[0]?.artworkUrl ?? null, faixas, total: faixas.length, cortada: porNos, limite: porNos ? MAXIMO_POR_IMPORTACAO : null };
+    }
+    return leituraDasLinhas('lyra', p, LIMITE_DO_LINK.lyra);
   }
   const p = deps.lerApple ? await deps.lerApple(link.url) : null;
   if (!p) throw new ErroDaImportacao('privada-ou-mudou', "Couldn't read that playlist. Make sure it's public.");

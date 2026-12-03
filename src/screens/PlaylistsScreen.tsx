@@ -26,7 +26,7 @@ import {
 import { metaDaPlaylist } from '../lib/playlistColaborativa';
 import { ArtworkCollage } from '../components/ArtworkCollage';
 import { PastaDosAlbuns } from '../components/PastaDosAlbuns';
-import { PastaDePlaylists } from '../components/PastaDePlaylists';
+import { PastaDePlaylists, QuadradoDaPasta } from '../components/PastaDePlaylists';
 import {
   FRASES_DAS_PASTAS, grelhaComPastas, limparNomeDaPasta, nomeDePastaNova, nomesDasPastas, playlistsDaPasta, type ItemDaGrelha,
 } from '../lib/pastasDePlaylists';
@@ -406,7 +406,12 @@ export function PlaylistsScreen() {
                     raio: radii.lg, destino: 'titulo',
                     navegar: (voo) => navigation.push('PastaDePlaylists', { nome: celula.pasta.nome, ...(voo ? { voo } : {}) }),
                   })}
-                  onLongPress={offline ? undefined : () => { hapticImpact(ImpactFeedbackStyle.Medium); setOpcoesDaPasta(celula.pasta.nome); }} />
+                  onLongPress={offline ? undefined : () => {
+                    hapticImpact(ImpactFeedbackStyle.Medium);
+                    // Segurar e levantar (3/12, o resto do item 2 do plano): o quadrado sobe para o menu.
+                    levantar(quadrados.get(`pasta:${celula.pasta.nome}`) ?? null, <QuadradoDaPasta capas={celula.pasta.capas} lado={cardSize} />, { semFundo: true });
+                    setOpcoesDaPasta(celula.pasta.nome);
+                  }} />
               );
             }
             const item = celula.playlist;

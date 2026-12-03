@@ -21,8 +21,8 @@ export function useASair(): boolean {
  * chamada só com `aberto`: quem a escreve pode usar o que só existe aberto (o
  * amigo a remover, a biblioteca lida) sem guardas.
  */
-export function Saida({ aberto, children }: { aberto: boolean; children: () => React.ReactNode }) {
-  const { montado, aSair } = useSaida(aberto, SAIDA_MS);
+export function Saida({ aberto, children, ms = SAIDA_MS }: { aberto: boolean; children: () => React.ReactNode; ms?: number }) {
+  const { montado, aSair } = useSaida(aberto, ms);
   const ultimo = useRef<React.ReactNode>(null);
   if (aberto) ultimo.current = children();
   if (!montado) return null;

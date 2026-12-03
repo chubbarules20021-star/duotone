@@ -49,7 +49,8 @@ export function anosComReproducoes(rows: PlayRow[]): number[] {
 }
 
 function nomeNormalizado(r: PlayRow): string | null {
-  const nome = r.artist?.trim();
+  // O que conta, quando a leitura o trouxe (`lib/artistasDasEscutas.ts`, 3/12).
+  const nome = r.artistaQueConta !== undefined ? r.artistaQueConta : r.artist?.trim();
   // Mesma regra do computeStats: sem isto o "Unknown Artist" era sempre a
   // maior descoberta do ano de toda a gente.
   if (!nome || nome.toLowerCase() === 'unknown artist') return null;

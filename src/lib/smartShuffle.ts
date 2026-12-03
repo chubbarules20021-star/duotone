@@ -162,6 +162,19 @@ export function intervaloDaIntensidade(i: IntensidadeDoSmartShuffle | null | und
   return i === 'poucas' ? 6 : i === 'muitas' ? 2 : A_CADA;
 }
 
+/**
+ * Numa lista curta, as sugestões vêm mais vezes (3/12/2026, o feedback de um user:
+ * "only 3 to 4 songs show and just stay on repeat"). Com uma em cada quatro, uma
+ * lista de 4 músicas era quase só ela própria: as mesmas 4 a voltar. Até 5 músicas,
+ * uma sugestão a cada música (alternam); até 12, a cada duas. A intensidade escolhida
+ * ("poucas", "muitas") continua a valer quando pede mais vezes.
+ */
+export function intervaloParaALista(base: number, musicasDaLista: number): number {
+  if (musicasDaLista <= 5) return Math.min(base, 1);
+  if (musicasDaLista <= 12) return Math.min(base, 2);
+  return base;
+}
+
 export function deveSugerir(
   modo: ModoDeShuffle,
   desdeAUltima: number,

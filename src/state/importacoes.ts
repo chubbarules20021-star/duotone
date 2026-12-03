@@ -21,7 +21,7 @@ import type { LinkDePlaylist } from '../lib/linkDePlaylist';
  */
 export interface Importacao {
   id: string;
-  tipo: 'spotify' | 'youtube' | 'deezer' | 'deezer-curto' | 'apple' | 'lista';
+  tipo: 'spotify' | 'youtube' | 'deezer' | 'deezer-curto' | 'apple' | 'lyra' | 'lista';
   /** O link colado, tal como veio (vazio quando já vem lida). */
   texto: string;
   nome: string | null;

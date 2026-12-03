@@ -3,7 +3,7 @@
  * no PC. Puro e sem imports: `scripts/test-importacao-por-link.ts` confere.
  */
 export interface ImportacaoParaFrases {
-  tipo: 'spotify' | 'youtube' | 'deezer' | 'deezer-curto' | 'apple' | 'lista';
+  tipo: 'spotify' | 'youtube' | 'deezer' | 'deezer-curto' | 'apple' | 'lyra' | 'lista';
   nome: string | null;
   estado: 'na-fila' | 'a-ler' | 'a-procurar' | 'a-guardar' | 'feita' | 'falhou';
   feitas: number;
@@ -23,6 +23,7 @@ const NOME_POR_TIPO: Record<ImportacaoParaFrases['tipo'], string> = {
   deezer: 'Deezer playlist',
   'deezer-curto': 'Deezer playlist',
   apple: 'Apple Music playlist',
+  lyra: 'Lyra playlist',
   lista: 'your list',
 };
 

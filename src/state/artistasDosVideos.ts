@@ -8,7 +8,13 @@ import { artistasDosVideosConhecidos, ouvirArtistasDosVideos, registarArtistasDo
  * Supabase. É o que deixa o `displayArtist` corrigir uma música guardada com o
  * artista errado no catálogo partilhado.
  */
-const CHAVE = 'artistas-dos-videos:v1';
+/**
+ * v2 (3/12): a v1 guardava também o canal de quem pôs o vídeo (o YouTube Music põe-no
+ * na linha do artista dos vídeos de canais comuns), e o `displayArtist` dava esse canal
+ * como artista. Recomeça-se do zero: volta a aprender-se de graça.
+ */
+const CHAVE = 'artistas-dos-videos:v2';
+const CHAVE_ANTIGA = 'artistas-dos-videos:v1';
 const GUARDAR_DEPOIS_MS = 3000;
 let espera: ReturnType<typeof setTimeout> | undefined;
 
@@ -19,6 +25,7 @@ function guardar(): void {
 
 /** No arranque (`App.tsx`): lê o que estava guardado e passa a guardar o que se aprende. */
 export async function carregarArtistasDosVideos(): Promise<void> {
+  void AsyncStorage.removeItem(CHAVE_ANTIGA).catch(() => {});
   try {
     const v = await AsyncStorage.getItem(CHAVE);
     const linhas: unknown = v ? JSON.parse(v) : [];

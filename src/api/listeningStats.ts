@@ -20,6 +20,7 @@ import {
   planoDeLeitura,
   type HistoricoGuardado,
 } from '../lib/historicoDeEscutas';
+import { artistaDasEscutas } from '../lib/artistasDasEscutas';
 
 /**
  * Vai buscar o histórico de reproduções e agrega-o.
@@ -64,6 +65,7 @@ function rowToPlay(row: any): PlayRow | null {
     artist: displayArtist(track),
     artworkUrl: (t.artwork_url as string) ?? null,
     durationSeconds: (t.duration_seconds as number) ?? null,
+    canal: track.artist,
   };
 }
 
@@ -159,6 +161,41 @@ async function lerAsMinhas(start: number | null, conta: string): Promise<Leitura
   return responder(novo);
 }
 
+/**
+ * Cada escuta com o artista que CONTA (3/12, `lib/artistasDasEscutas.ts`): o canal de
+ * quem pôs o vídeo não entra nas estatísticas, no Resumo do mês nem na retrospetiva. Uma
+ * passagem pelo histórico, com memória por faixa.
+ */
+function comArtistasQueContam(l: Leitura): Leitura {
+  if (!l.rows.length) return l;
+  const artistaDe = artistaDasEscutas(l.rows);
+  return { ...l, rows: l.rows.map((r) => ({ ...r, artistaQueConta: artistaDe(r) })) };
+}
+
+/**
+ * As escutas da própria conta que JÁ estão no aparelho, sem ir à rede (3/12): o perfil
+ * da Home (`getTopArtists`), a descoberta e o preenchimento dos artistas leem daqui, e
+ * não custam pedidos. `null` sem histórico guardado (quem o lê é a story do ano, que a
+ * Home já pede, e as estatísticas).
+ */
+const marcadasPorHistorico = new WeakMap<HistoricoGuardado, PlayRow[]>();
+export async function escutasNoAparelho(): Promise<PlayRow[] | null> {
+  try {
+    const conta = await idDaConta();
+    if (!conta) return null;
+    const h = await historicoGuardado(conta);
+    if (!h) return null;
+    let rows = marcadasPorHistorico.get(h);
+    if (!rows) {
+      rows = comArtistasQueContam({ rows: descompactar(h), truncated: false, unavailable: false }).rows;
+      marcadasPorHistorico.set(h, rows);
+    }
+    return rows;
+  } catch {
+    return null;
+  }
+}
+
 /** O histórico em bruto, às páginas. `start` a null lê tudo.
  *
  * Vive separado da agregação porque há mais do que uma: as estatísticas
@@ -175,14 +212,14 @@ export async function lerReproducoes(
 
     if (targetUserId && targetUserId !== conta) {
       const lidas = await lerPaginas(start, conta, targetUserId);
-      return lidas ? { ...lidas, unavailable: false } : { rows: [], truncated: false, unavailable: true };
+      return lidas ? comArtistasQueContam({ ...lidas, unavailable: false }) : { rows: [], truncated: false, unavailable: true };
     }
 
     // Duas leituras ao mesmo tempo (as estatísticas e o Resumo do mês) esperam pela mesma.
     const chave = `${conta}|${start ?? 'tudo'}`;
     const emCurso = aLer.get(chave);
     if (emCurso) return emCurso;
-    const pedido = lerAsMinhas(start, conta).finally(() => { if (aLer.get(chave) === pedido) aLer.delete(chave); });
+    const pedido = lerAsMinhas(start, conta).then(comArtistasQueContam).finally(() => { if (aLer.get(chave) === pedido) aLer.delete(chave); });
     aLer.set(chave, pedido);
     return pedido;
   } catch {

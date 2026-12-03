@@ -34,6 +34,11 @@ export function useAquecerResolvedor(userId: string | undefined): void {
       void import('../api/ytstream')
         .then((m) => m.aquecerResolvedor())
         .catch(() => {});
+      // A receita do resolvedor (3/12): se o portfólio tiver uma nova, a
+      // primeira música já a leva. Um GET pequeno, no máximo a cada 2 h.
+      void import('../api/receitaDoResolvedor')
+        .then((m) => m.atualizarReceita())
+        .catch(() => {});
     }, 1500);
     return () => clearTimeout(id);
   }, [userId, offline, naAbertura]);

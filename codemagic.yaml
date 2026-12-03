@@ -1,6 +1,6 @@
 workflows:
-  carplay-v14:
-    name: Duotone V14 CarPlay 7.8.0
+  carplay-v15:
+    name: Duotone V15 CarPlay 7.10.0 Embedded
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -97,6 +97,21 @@ workflows:
           app="$(find ios/build-carplay/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist" | grep -Fx 7.10.0
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 3
+          python3 - "$app" <<'VERIFY_OTA'
+          import pathlib, plistlib, sys
+          root = pathlib.Path(sys.argv[1])
+          configs = list(root.rglob("Expo.plist"))
+          for path in configs:
+              with path.open("rb") as f:
+                  config = plistlib.load(f)
+              if config.get("EXUpdatesEnabled", True) is not False:
+                  sys.exit("OTA updates must be disabled for the working authentication configuration.")
+          if not configs:
+              sys.exit("Missing Expo.plist: cannot verify embedded-only mode.")
+          print("Verified Expo OTA updates disabled.")
+          VERIFY_OTA
           python3 - "$app" <<'PY'
           import os, pathlib, sys
           app = pathlib.Path(sys.argv[1])
@@ -112,16 +127,16 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V14-AuthFix.ipa
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V15-Embedded.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-CarPlay-V14-AuthFix.ipa build-diagnostics/Duotone-CarPlay-V14-AuthFix.ipa
+          cp ios/wax-output/Duotone-CarPlay-V15-Embedded.ipa build-diagnostics/Duotone-CarPlay-V15-Embedded.ipa
           cd build-diagnostics
-          zip -0 Duotone-CarPlay-V14-AuthFix-iPhone.zip Duotone-CarPlay-V14-AuthFix.ipa
-          unzip -t Duotone-CarPlay-V14-AuthFix-iPhone.zip
+          zip -0 Duotone-CarPlay-V15-Embedded-iPhone.zip Duotone-CarPlay-V15-Embedded.ipa
+          unzip -t Duotone-CarPlay-V15-Embedded-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-CarPlay-V14-AuthFix-iPhone.zip
+      - build-diagnostics/Duotone-CarPlay-V15-Embedded-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-CarPlay-V14-AuthFix.ipa
+      - ios/wax-output/Duotone-CarPlay-V15-Embedded.ipa

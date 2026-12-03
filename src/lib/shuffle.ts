@@ -87,6 +87,22 @@ export function reconcileOrder(
 }
 
 /**
+ * Uma volta nova não começa pelas que acabaram de tocar (3/12, "just stay on
+ * repeat"): numa lista curta com repeat, o baralho novo podia pôr logo a seguir a
+ * música que tinha tocado há duas. As últimas `ultimas` da volta que acabou (as da
+ * cauda dela, menos a cabeça da nova, que é a que toca) vão para o fim da ordem
+ * nova, pela ordem em que estavam; no máximo metade da volta, para sobrar baralho.
+ */
+export function afastarAsUltimas(nova: readonly string[], antiga: readonly string[], ultimas = 3): string[] {
+  if (nova.length < 4 || antiga.length === 0) return nova.slice();
+  const [cabeca, ...resto] = nova;
+  const quantas = Math.min(ultimas, Math.floor(resto.length / 2));
+  const recentes = new Set(antiga.slice(-quantas - 1).filter((k) => k !== cabeca).slice(-quantas));
+  if (!recentes.size) return nova.slice();
+  return [cabeca!, ...resto.filter((k) => !recentes.has(k)), ...resto.filter((k) => recentes.has(k))];
+}
+
+/**
  * Índice na fila da faixa seguinte (`direction: 1`) ou anterior (`-1`) na
  * ordem aleatória, ou null quando se chegou ao fim/princípio.
  *

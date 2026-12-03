@@ -191,7 +191,12 @@ export const MUSICAS_POR_COLUNA = 4;
  * A seguinte espreita à direita, e os pontos dizem em que página se está. São
  * as primeiras da lista sem botão nenhum e sem empurrar o resto da página.
  */
-export function GrelhaDeMusicas({ musicas, renderLinha }: { musicas: readonly Track[]; renderLinha: (t: Track) => React.ReactNode }) {
+export function GrelhaDeMusicas({ musicas, renderLinha, voltaAoInicio }: {
+  musicas: readonly Track[];
+  renderLinha: (t: Track) => React.ReactNode;
+  /** Quando muda (a ordem, 3/12), a grelha volta à primeira coluna. As músicas que chegam não a mexem. */
+  voltaAoInicio?: unknown;
+}) {
   const { width } = useWindowDimensions();
   // A coluna seguinte espreita: a largura menos o que se vê dela.
   const largura = Math.max(240, width - 36);
@@ -202,10 +207,18 @@ export function GrelhaDeMusicas({ musicas, renderLinha }: { musicas: readonly Tr
   }, [musicas]);
   const [pagina, setPagina] = React.useState(0);
   React.useEffect(() => { setPagina(0); }, [colunas.length]);
+  const lista = React.useRef<FlatList<Track[]>>(null);
+  const primeira = React.useRef(true);
+  React.useEffect(() => {
+    if (primeira.current) { primeira.current = false; return; }
+    lista.current?.scrollToOffset({ offset: 0, animated: true });
+    setPagina(0);
+  }, [voltaAoInicio]);
   if (!colunas.length) return null;
   return (
     <View>
       <FlatList
+        ref={lista}
         horizontal
         data={colunas}
         keyExtractor={(c, i) => `${i}:${c[0]?.sourceId}`}

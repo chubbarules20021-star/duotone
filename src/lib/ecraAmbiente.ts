@@ -17,6 +17,18 @@ export const AMBIENTE = {
   apagarMs: 520,
   /** O conteúdo apaga-se à volta da mudança de tamanho, para não se ver a saltar. */
   mudarMs: 160,
+  /**
+   * A janela "assentou" quando passa isto sem `resize` (3/12, o João: "quando volto
+   * a mexer o rato, a app pisca e buga ao sair do full screen, devia ser smooth").
+   * O ecrã inteiro do tao muda o tamanho DEPOIS de o comando voltar, e aos passos
+   * (a janela maximizada volta em dois); esperar 40 ms fixos deixava o modo limpo
+   * apagar-se com a app ainda a encolher por baixo.
+   */
+  assentarMs: 140,
+  /** Nunca se espera mais do que isto pela janela (um `resize` que não chega). */
+  assentarNoMaximoMs: 900,
+  /** A saída do ecrã ambiente dissolve-se devagar para a app (a de um menu, 160 ms, piscava). */
+  saidaMs: 420,
   /** Logo depois de crescer o Chromium manda um `mousemove` sem o rato mexer. */
   gracaMs: 900,
   /** Quanto o rato tem de andar para contar como "passou por cima". */

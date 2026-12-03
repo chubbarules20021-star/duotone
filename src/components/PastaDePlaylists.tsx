@@ -12,6 +12,30 @@ import { colors, radii, type } from '../theme';
  * as capas das primeiras quatro lá dentro, pequenas e em grelha. Do tamanho de
  * um cartão de playlist, com o nome e quantas tem por baixo.
  */
+/**
+ * O quadrado de vidro de uma pasta, com as quatro capas. À parte (3/12) para o
+ * segurar e levantar: é ele que sobe para o menu, como a capa de uma playlist.
+ */
+export function QuadradoDaPasta({ capas, lado }: { capas: readonly string[]; lado: number }) {
+  const dentro = lado * 0.78;
+  const espaco = lado * 0.05;
+  const mini = (dentro - espaco) / 2;
+  return (
+    <View style={[styles.vidro, { width: lado, height: lado }]}>
+      <View style={{ width: dentro, height: dentro, flexDirection: 'row', flexWrap: 'wrap', gap: espaco }}>
+        {[0, 1, 2, 3].map((i) => {
+          const uri = capaParaLista(capas[i] ?? null);
+          return (
+            <View key={i} style={[styles.mini, { width: mini, height: mini }]}>
+              {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} /> : null}
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export function PastaDePlaylists({ nome, capas, quantas, lado, onPress, onLongPress, quadradoRef }: {
   nome: string;
   capas: readonly string[];
@@ -25,9 +49,6 @@ export function PastaDePlaylists({ nome, capas, quantas, lado, onPress, onLongPr
   /** O quadrado da pasta: a página dela abre a partir dele (24/11, entrar pelo quadrado). */
   quadradoRef?: (no: View | null) => void;
 }) {
-  const dentro = lado * 0.78;
-  const espaco = lado * 0.05;
-  const mini = (dentro - espaco) / 2;
   return (
     <Pressable
       onPress={onPress}
@@ -36,17 +57,8 @@ export function PastaDePlaylists({ nome, capas, quantas, lado, onPress, onLongPr
       accessibilityLabel={`${nome}, folder, ${FRASES_DAS_PASTAS.quantas(quantas)}`}
       style={({ pressed }) => [{ width: lado }, pressed && { opacity: 0.8 }]}
     >
-      <View ref={quadradoRef} collapsable={false} style={[styles.vidro, { width: lado, height: lado }]}>
-        <View style={{ width: dentro, height: dentro, flexDirection: 'row', flexWrap: 'wrap', gap: espaco }}>
-          {[0, 1, 2, 3].map((i) => {
-            const uri = capaParaLista(capas[i] ?? null);
-            return (
-              <View key={i} style={[styles.mini, { width: mini, height: mini }]}>
-                {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} /> : null}
-              </View>
-            );
-          })}
-        </View>
+      <View ref={quadradoRef} collapsable={false}>
+        <QuadradoDaPasta capas={capas} lado={lado} />
       </View>
       <View style={styles.titulo}>
         <Ionicons name="folder-outline" size={14} color={colors.textSecondary} />

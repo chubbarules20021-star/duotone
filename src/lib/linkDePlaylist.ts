@@ -38,7 +38,9 @@ export type LinkDePlaylist =
   | { tipo: 'deezer'; id: string }
   | { tipo: 'deezer-curto'; url: string }
   /** Apple Music (5/11): a página pública da playlist, que traz as primeiras 50. */
-  | { tipo: 'apple'; url: string };
+  | { tipo: 'apple'; url: string }
+  /** Lyra (3/12): o link da partilha (`listen.lyramusic.app/playlist/<código>`), lido pela API de partilha. */
+  | { tipo: 'lyra'; codigo: string };
 
 /** O que um link é, ou `null` se não é uma playlist que se saiba ler. */
 export function lerLink(texto: string): LinkDePlaylist | null {
@@ -59,6 +61,10 @@ export function lerLink(texto: string): LinkDePlaylist | null {
   // O link da partilha do Apple Music, sem o ?ls= nem o ?i= do fim.
   const apple = /https:\/\/music\.apple\.com\/[a-z]{2}\/playlist\/[^\s/?#]{1,200}\/pl\.[A-Za-z0-9.-]{5,80}/i.exec(t);
   if (apple) return { tipo: 'apple', url: apple[0] };
+  // A Lyra partilha "https://listen.lyramusic.app/playlist/<22 letras e números>";
+  // o mesmo código também pode vir pelo caminho da app (lyramusic.app/app/…).
+  const lyra = /https:\/\/(?:listen\.lyramusic\.app|(?:www\.)?lyramusic\.app\/app)\/playlist\/([0-9A-Za-z]{22})(?![0-9A-Za-z])/i.exec(t);
+  if (lyra) return { tipo: 'lyra', codigo: lyra[1] };
   return null;
 }
 
@@ -194,3 +200,80 @@ export function lerPaginaDaApple(html: string): PlaylistLida | null {
 
 const decodificarEntidades = (s: string) =>
   s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+// --------------------------------------------------------------------- Lyra
+//
+// A Lyra (3/12) toca do YouTube, como nós. O link da partilha resolve-se na API
+// de partilha dela, a mesma que o leitor web usa sem conta
+// (`listen.lyramusic.app/proxy/api/share/…`, lido no código do leitor a 3/12):
+//   1. `/playlist/<código>`  -> { itemType: 3, itemId, ownerId, name, itemsCount }
+//   2. `/playlist/<itemId>/content?offset&limit=100&ownerId` -> { name,
+//      thumbnailUrl, totalCount, tracks: [{ id, name, artists: [{ name }],
+//      duration (s), providerType, providerId, sourceType, sourceId }] }
+// Os números são os do leitor (conferidos a 3/12 no módulo dos tipos):
+// providerType 0 YouTube, 1 interna, 2 Deezer, … 6 Spotify; sourceType 0 YouTube,
+// 1 ficheiro. Uma faixa do YouTube traz o vídeo no `providerId`; uma do catálogo
+// traz no `sourceId` o vídeo que a Lyra toca. Com o vídeo, entra direto.
+
+const ID_DA_LYRA = /^[A-Za-z0-9_-]{1,64}$/;
+const VIDEO_DO_YOUTUBE = /^[A-Za-z0-9_-]{11}$/;
+
+/** O que a partilha diz (passo 1). `null` se não for uma playlist. */
+export function lerPartilhaDaLyra(json: unknown): { itemId: string; ownerId: string | null; nome: string; total: number | null } | null {
+  const o = json as any;
+  if (!o || typeof o !== 'object') return null;
+  // 3 = playlist (o `b` do leitor: track, album, artist, playlist, …).
+  if (o.itemType !== 3 && o.itemType !== 'playlist') return null;
+  const itemId = typeof o.itemId === 'string' ? o.itemId : typeof o.itemId === 'number' ? String(o.itemId) : '';
+  if (!ID_DA_LYRA.test(itemId)) return null;
+  const ownerId = typeof o.ownerId === 'string' && ID_DA_LYRA.test(o.ownerId) ? o.ownerId : null;
+  return {
+    itemId,
+    ownerId,
+    nome: typeof o.name === 'string' ? o.name.trim() : '',
+    total: Number.isFinite(o.itemsCount) ? o.itemsCount : null,
+  };
+}
+
+/** O vídeo do YouTube de uma faixa da Lyra: o próprio item, ou a fonte que ela toca. */
+function videoDaFaixaDaLyra(f: any): string | null {
+  const doYouTube = (t: unknown) => t === 0 || t === 'youtube';
+  if (doYouTube(f?.providerType) && typeof f?.providerId === 'string' && VIDEO_DO_YOUTUBE.test(f.providerId)) return f.providerId;
+  // Sem `sourceType` o leitor assume o YouTube (`sourceType ?? 0`).
+  if (doYouTube(f?.sourceType ?? 0) && typeof f?.sourceId === 'string' && VIDEO_DO_YOUTUBE.test(f.sourceId)) return f.sourceId;
+  return null;
+}
+
+/**
+ * Uma página do conteúdo (passo 2). As faixas com vídeo levam-no no `uri`
+ * (`youtube:<id>`); as outras levam `lyra:<id>` e vão ao comparador.
+ */
+export function lerConteudoDaLyra(json: unknown): (PlaylistLida & { total: number | null }) | null {
+  const o = json as any;
+  if (!o || typeof o !== 'object' || !Array.isArray(o.tracks)) return null;
+  const faixas: LinhaDaPlaylist[] = [];
+  for (const f of o.tracks) {
+    const title = typeof f?.name === 'string' ? f.name.trim() : '';
+    if (!title) continue;
+    const artist = Array.isArray(f?.artists)
+      ? f.artists.map((a: any) => (typeof a?.name === 'string' ? a.name.trim() : '')).filter(Boolean).join(', ')
+      : '';
+    const video = videoDaFaixaDaLyra(f);
+    faixas.push({
+      title,
+      artist,
+      album: null,
+      durationMs: Number.isFinite(f?.duration) && f.duration > 0 ? Math.round(f.duration * 1000) : null,
+      uri: video ? `youtube:${video}` : f?.id != null ? `lyra:${String(f.id)}` : null,
+    });
+  }
+  return {
+    nome: typeof o.name === 'string' ? o.name.trim() : '',
+    capa: typeof o.thumbnailUrl === 'string' && /^https:\/\//.test(o.thumbnailUrl) ? o.thumbnailUrl : null,
+    faixas,
+    total: Number.isFinite(o.totalCount) ? o.totalCount : null,
+  };
+}
+
+/** O vídeo do YouTube de uma linha lida da Lyra, se o tiver. */
+export const videoDaLinha = (l: LinhaDaPlaylist): string | null => (l.uri?.startsWith('youtube:') ? l.uri.slice(8) : null);

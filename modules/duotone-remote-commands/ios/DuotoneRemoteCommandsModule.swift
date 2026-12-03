@@ -17,6 +17,7 @@ import UIKit
  *     video do Instagram calava a musica com a app a mostrar-se a tocar.
  */
 public class DuotoneRemoteCommandsModule: Module {
+  private var linhaDoAlbum = ""
   private var nextTarget: Any?
   private var prevTarget: Any?
 
@@ -78,6 +79,22 @@ public class DuotoneRemoteCommandsModule: Module {
     }
 
     // Fontes por ordem de preferência; fica a primeira que responder.
+    // A linha de origem no campo do álbum (3/12, o Now Playing do carro).
+    Function("setAlbumLine") { (texto: String) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.linhaDoAlbum = texto
+        self.escreverLinhaDoAlbum()
+        // O expo-video reescreve o Now Playing numa Task que espera pelo ficheiro:
+        // reafirma-se, como o tipo de áudio.
+        for atraso in [0.5, 1.5, 4.0] {
+          DispatchQueue.main.asyncAfter(deadline: .now() + atraso) { [weak self] in
+            self?.escreverLinhaDoAlbum()
+          }
+        }
+      }
+    }
+
     Function("setArtwork") { (urls: [String]) in
       DispatchQueue.main.async { [weak self] in
         self?.definirCapa(urls)
@@ -356,6 +373,20 @@ public class DuotoneRemoteCommandsModule: Module {
     }
     capaTask = task
     task.resume()
+  }
+
+  /** Escreve a linha de origem se o Now Playing não a tiver (só escreve quando muda). */
+  private func escreverLinhaDoAlbum() {
+    let centro = MPNowPlayingInfoCenter.default()
+    guard var info = centro.nowPlayingInfo, !info.isEmpty else { return }
+    let atual = info[MPMediaItemPropertyAlbumTitle] as? String ?? ""
+    if atual == linhaDoAlbum { return }
+    if linhaDoAlbum.isEmpty {
+      info.removeValue(forKey: MPMediaItemPropertyAlbumTitle)
+    } else {
+      info[MPMediaItemPropertyAlbumTitle] = linhaDoAlbum
+    }
+    centro.nowPlayingInfo = info
   }
 
   private func escreverCapa(_ arte: MPMediaItemArtwork?) {

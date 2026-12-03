@@ -3,15 +3,19 @@ import { AppState } from 'react-native';
 import { atividadeNativa } from '../../modules/duotone-atividade';
 import { traduzir } from '../i18n';
 import {
-  chaveDaAtividade, estadoDaAtividade, type JamParaAtividade, type MisturaParaAtividade, type TemporizadorParaAtividade,
+  chaveDaAtividade, estadoDaAtividade, type JamParaAtividade, type MisturaParaAtividade, type SeguinteParaAtividade,
+  type TemporizadorParaAtividade,
 } from '../lib/atividadeAoVivo';
-import { tituloDaFaixa } from '../lib/artistName';
+import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { lerCelulasDaCapa } from '../lib/celulasDaCapa';
 import { corCaracteristica, corDoAmbiente } from '../lib/corDaCapa';
+import { estaNoCarro } from '../lib/presetsDoEqualizador';
+import { useSaidaDeAudio } from '../state/carro';
 import { usePassagemAVista } from '../state/passagemAVista';
 import { useOuvirJuntos } from '../state/ouvirJuntos';
 import { garantirPerfis, usePerfisPublicos } from '../state/perfisPublicos';
 import { usePlayer } from '../state/player';
+import { usePresets } from '../state/presets';
 import { useSocial } from '../state/social';
 import type { Track } from '../types';
 
@@ -43,6 +47,11 @@ async function corDaCapaDe(track: Pick<Track, 'artworkUrl'> | null | undefined, 
  * sempre. Uma que não começou tenta-se outra vez quando a app volta à frente. Por
  * isso uma passagem do AutoMix com o ecrã bloqueado só aparece se já houver uma
  * atividade (uma Jam ou o temporizador).
+ *
+ * No carro (3/12) mostra também a música seguinte: o mesmo "carro" do preset do
+ * equalizador (o CarPlay, ou o Bluetooth marcado como o carro). No iOS 26 a
+ * atividade aparece no painel do CarPlay. Começa quando a app se abre no carro, e
+ * aguenta até se sair dele (sem seguinte diz porquê, em vez de acabar).
  *
  * Sem o módulo no binário, não faz nada.
  */
@@ -93,6 +102,57 @@ export function useAtividadeAoVivo(): void {
     return () => { vivo = false; clearTimeout(t); };
   }, [ativo, passagem]);
 
+  // No carro: a seguinte muda com a fila, o shuffle e o repeat, que só se ouvem lá
+  // (a fila da Jam já se ouve acima). Nunca `queueIndex + 1`: é a `proximaFaixa`.
+  const saida = useSaidaDeAudio((s) => s.saida);
+  const memoriaDosPresets = usePresets((s) => s.memoria);
+  const noCarro = ativo && estaNoCarro(saida, memoriaDosPresets);
+  const atual = usePlayer((s) => (noCarro ? s.current : null));
+  usePlayer((s) => (noCarro ? s.queue : null));
+  usePlayer((s) => (noCarro ? s.queueIndex : null));
+  usePlayer((s) => (noCarro ? s.shuffleOrder : null));
+  const baralhar = usePlayer((s) => noCarro && s.shuffle);
+  const repetirUma = usePlayer((s) => noCarro && s.repeatMode === 'one');
+  // "Para no fim desta música": não há seguinte, e o temporizador já o diz.
+  const seguinteFaixa = atual && !noFimDaFaixa ? usePlayer.getState().proximaFaixa() : null;
+
+  // As cores do eclipse (a que toca atrás, a seguinte à frente): das capas, uma vez por par.
+  const par = atual && seguinteFaixa ? `${atual.sourceId}>${seguinteFaixa.sourceId}` : '';
+  const faixasDoPar = useRef<[Track | null, Track | null]>([null, null]);
+  faixasDoPar.current = [atual, seguinteFaixa];
+  const [coresDoPar, setCoresDoPar] = useState<{ par: string; cores: [string, string] } | null>(null);
+  useEffect(() => {
+    if (!par) return;
+    let vivo = true;
+    const [de, para] = faixasDoPar.current;
+    void Promise.all([corDaCapaDe(de, SEM_COR[0]), corDaCapaDe(para, SEM_COR[1])]).then(([a, b]) => {
+      if (vivo) setCoresDoPar({ par, cores: [a, b] });
+    });
+    return () => { vivo = false; };
+  }, [par]);
+
+  let seguinte: SeguinteParaAtividade | null = null;
+  if (atual && !noFimDaFaixa) {
+    if (seguinteFaixa) {
+      const artista = displayArtist(seguinteFaixa);
+      const juntouId = sessao ? fila.find((i) => i.track.sourceId === seguinteFaixa.sourceId)?.postoPor : undefined;
+      seguinte = {
+        tipo: 'faixa',
+        titulo: tituloDaFaixa(seguinteFaixa),
+        artista: artista && artista !== 'Unknown artist' ? artista : null,
+        juntou: juntouId ? { nome: nomeDe(juntouId), souEu: juntouId === euId } : null,
+        cores: coresDoPar?.par === par ? coresDoPar.cores : [SEM_COR[0], SEM_COR[1]],
+      };
+    } else if (sessao) {
+      seguinte = { tipo: 'nada' };
+    } else if (repetirUma) {
+      seguinte = { tipo: 'repetir' };
+    } else {
+      // Com o shuffle acabado de ligar, o leitor ainda não escolheu (`peekNextTrack`).
+      seguinte = baralhar && usePlayer.getState().shuffleOrder.length === 0 ? { tipo: 'baralhar' } : { tipo: 'nada' };
+    }
+  }
+
   const jam: JamParaAtividade | null = sessao && !sessao.acabouEm ? {
     outros: membros.filter((m) => m.userId !== euId).map((m) => ({ id: m.userId, nome: nomeDe(m.userId) })),
     ouvintes: Math.max(1, membros.length),
@@ -106,7 +166,7 @@ export function useAtividadeAoVivo(): void {
     ? { inicioMs: temporizador.current.inicio, fimMs: temporizador.current.fim }
     : null;
 
-  const estado = ativo ? estadoDaAtividade({ jam, temporizador: temp, mistura }, Date.now(), traduzir) : null;
+  const estado = ativo ? estadoDaAtividade({ jam, temporizador: temp, mistura, seguinte }, Date.now(), traduzir) : null;
   const chave = chaveDaAtividade(estado);
 
   // Manda o que mudou. `enviada` é o que o iOS tem; `falhou`, uma que não começou.

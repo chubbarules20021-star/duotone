@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useAbertura } from '../state/abertura';
 import { useConnectivity } from '../state/connectivity';
 import { aquecerOMotor } from '../desktop/motorDeAudio.web';
+import { atualizarReceita } from '../api/receitaDoResolvedor';
 
 /**
  * No PC só conta o motor só de áudio da casca Tauri (no Electron o leitor é o
@@ -18,6 +19,9 @@ export function useAquecerResolvedor(userId: string | undefined): void {
     const id = setTimeout(() => {
       feito.current = true;
       void aquecerOMotor().catch(() => {});
+      // A receita do resolvedor (3/12), como no iPhone: o motor só de áudio
+      // passa pela mesma cascata.
+      void atualizarReceita();
     }, 1500);
     return () => clearTimeout(id);
   }, [userId, offline, naAbertura]);

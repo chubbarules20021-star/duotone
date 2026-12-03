@@ -32,7 +32,9 @@ import { MINI_PLAYER_HEIGHT, spacing } from '../theme';
 import { marcarArtistaAberto } from '../state/novosLancamentos';
 import { hapticSelection } from '../lib/haptics';
 import { chaveDeArtista, displayArtist, tituloDaFaixa } from '../lib/artistName';
-import { detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../lib/ordemDoArtista';
+import { anoDoCatalogoDe, useCatalogoDeFaixas } from '../state/catalogoDeFaixas';
+import { SeletorDeTexto } from '../components/SeletorDeTexto';
+import { comAnoDoCatalogo, OPCOES_DA_ORDEM, detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../lib/ordemDoArtista';
 import { discografia, fasDoArtista, metaDoAlbum, musicasAVista, musicasDoArtista, MUSICAS_NA_GRELHA } from '../lib/musicasDoArtista';
 import { chaveDoTitulo } from '../lib/albunsDoArtista';
 import { mesmaVersao } from '../lib/catalogoDaFaixa';
@@ -172,14 +174,17 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
   // o ano vêm da página do canal, sem pedidos a mais. Nas duas abas de músicas.
   const [ordem, setOrdem] = useState<OrdemDoArtista>('ouvidas');
   useEffect(() => { void getOrdemDoArtista().then(setOrdem).catch(() => {}); }, []);
-  const escolherOrdem = (o: OrdemDoArtista) => { hapticSelection(); setOrdem(o); void setOrdemDoArtista(o).catch(() => {}); };
+  const escolherOrdem = (o: OrdemDoArtista) => { setOrdem(o); void setOrdemDoArtista(o).catch(() => {}); };
   // Sem lista no canal, as visualizações e a idade dos vídeos da pesquisa
   // (15/10): sem elas os dois botões davam a mesma lista.
   const infoDaBusca = useMemo(() => (doCanal ? null : infoDaPesquisa(ytTracks.map((t) => ({
     videoId: t.sourceId, titulo: tituloDaFaixa(t), ...detalhesDaPesquisa[t.sourceId],
   })), chaveDoTitulo)), [doCanal, ytTracks, detalhesDaPesquisa]);
-  const infoDaFaixa = useCallback((t: Track) => (pagina ? infoDe(pagina.info, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null)
-    ?? (infoDaBusca ? infoDe(infoDaBusca, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null), [pagina, infoDaBusca]);
+  const versaoDoCatalogo = useCatalogoDeFaixas((s) => s.versao);
+  const infoDaFaixa = useCallback((t: Track) => comAnoDoCatalogo((pagina ? infoDe(pagina.info, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null)
+    ?? (infoDaBusca ? infoDe(infoDaBusca, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null), anoDoCatalogoDe(t)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a versão do catálogo muda o ano que o `anoDoCatalogoDe` lê
+  [pagina, infoDaBusca, versaoDoCatalogo]);
   const ordenar = useCallback((lista: Track[]) => (type === 'artist' ? ordenarMusicasDoArtista(lista, ordem, infoDaFaixa) : lista),
     [type, ordem, infoDaFaixa]);
   const otherTracks = useMemo(() => {
@@ -215,8 +220,8 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
   // As tuas primeiro (o coração da linha marca-as), depois as outras dele --
   // só quando a fonte certa responder: a pesquisa pelo nome chega antes do
   // canal, e mostrá-la para a trocar a seguir mudava a lista debaixo do dedo.
-  const musicasBase = useMemo(() => musicasDoArtista(tracksDaAba, aCarregarOutras ? [] : otherTracks),
-    [tracksDaAba, otherTracks, aCarregarOutras]);
+  const musicasBase = useMemo(() => ordenar(musicasDoArtista(tracksDaAba, aCarregarOutras ? [] : otherTracks, t => tituloDaFaixa(t))),
+    [tracksDaAba, otherTracks, aCarregarOutras, ordenar]);
   const [resolvedCovers, setResolvedCovers] = useState<Record<string, string>>({});
   useEffect(() => {
     if (type !== 'artist' || aCarregarOutras) return;
@@ -390,14 +395,15 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
           <FundoDaCorDoArtista foto={capaDoArtista} altura={alturaDaCapaDoArtista(width)} />
           <CapaDoArtista nome={name} foto={capaDoArtista} fas={fas} tuas={tuas} accoes={accoes} aoMedirNome={setFimDoNome} />
 
-          <CabecalhoDaSeccao titulo={semDiscografia ? 'Songs' : 'Top Songs'} aoCarregar={!waiting && musicas.length ? () => { hapticSelection(); setVerTodas(true); } : undefined} />
+          <CabecalhoDaSeccao titulo="Songs" aoCarregar={!waiting && musicas.length ? () => { hapticSelection(); setVerTodas(true); } : undefined}
+            direita={mostrarOrdem ? <SeletorDeTexto tamanho="pequeno" rotulo="Sort" opcoes={OPCOES_DA_ORDEM} valor={ordem} aoEscolher={escolherOrdem} /> : undefined} />
           {waiting ? <SkeletonDeFaixas linhas={4} />
             : !musicas.length ? <EmptyState icon="musical-notes-outline" title={FRASES_DOS_ESTADOS.artistaSemMusicas.titulo} subtitle={FRASES_DOS_ESTADOS.artistaSemMusicas.corpo} />
             // Sem discografia (um artista sem página no catálogo de música), a
             // página acabava nas Top Songs (23/10, Dave Blunts): as músicas
             // vão todas, numa lista, em vez de doze numa grelha.
             : semDiscografia ? musicas.map((t) => <React.Fragment key={`${t.source}:${t.sourceId}`}>{linhaDaGrelha(t)}</React.Fragment>)
-            : <GrelhaDeMusicas musicas={musicasAVista(musicas, false, MUSICAS_NA_GRELHA)} renderLinha={linhaDaGrelha} />}
+            : <GrelhaDeMusicas musicas={musicasAVista(musicas, false, MUSICAS_NA_GRELHA)} renderLinha={linhaDaGrelha} voltaAoInicio={ordem} />}
           {/* As outras dele ainda a chegar (as tuas já estão à vista). */}
           {!waiting && aCarregarOutras ? <SkeletonDeFaixas linhas={2} /> : null}
 

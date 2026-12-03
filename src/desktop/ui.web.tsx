@@ -467,7 +467,7 @@ function useCarrossel() {
       const vinhaAArrastar = aArrastar && arrastou.current;
       aArrastar = false;
       if (!vinhaAArrastar) return;
-      el.scrollTo({ left: pertoDe(paragensDaPrateleira(el), el.scrollLeft), behavior: rolarSuave() ? 'smooth' : 'auto' });
+      el.scroll({ left: pertoDe(paragensDaPrateleira(el), el.scrollLeft), behavior: rolarSuave() ? 'smooth' : 'auto' });
       if (assentar) clearTimeout(assentar);
       assentar = setTimeout(() => { el.style.scrollSnapType = ''; }, 450);
     };
@@ -517,7 +517,10 @@ function useCarrossel() {
     const alvo = sentido === 1
       ? Math.max(...paragens.filter((p) => p <= destino), Math.min(...paragens))
       : Math.min(...paragens.filter((p) => p >= destino), Math.max(...paragens));
-    el.scrollTo({ left: alvo, behavior: rolarSuave() ? 'smooth' : 'auto' });
+    // `scroll`, e nao `scrollTo` (3/12): o react-native-web troca o `scrollTo` do
+    // elemento pelo dele, que le `{ x, y }` e ignora o `left` -- as setas mandavam a
+    // prateleira sempre para o comeco (o Joao: "as setas nao funcionam, so arrastar").
+    el.scroll({ left: alvo, behavior: rolarSuave() ? 'smooth' : 'auto' });
   };
 
   return { ref: ligar, podeEsquerda, podeDireita, deslizar, arrastou };

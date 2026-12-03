@@ -4,8 +4,10 @@
  * língua da app, porque a extensão não lê nada da app (sem App Group).
  *
  * Só aparece quando há algo que o sistema não mostra: a Jam (quem ouve, quem juntou
- * a música), o temporizador (a contagem é o iOS que a desenha) e a passagem do
- * AutoMix. Sem nada disso, `null`: a atividade acaba e o ecrã bloqueado fica como era.
+ * a música), o temporizador (a contagem é o iOS que a desenha), a passagem do
+ * AutoMix e, no carro, a música seguinte (3/12: no iOS 26 a atividade aparece no
+ * painel do CarPlay). Sem nada disso, `null`: a atividade acaba e o ecrã bloqueado
+ * fica como era.
  *
  * Puro, sem imports de runtime (`scripts/test-atividade-ao-vivo.ts`). Quem o chama é
  * o `hooks/useAtividadeAoVivo.ts`; quem desenha, o `targets/controlos/AtividadeDoDuotone.swift`.
@@ -27,6 +29,13 @@ export type EstadoDaAtividade = {
   misturaLinha: string | null;
   misturaCurta: string | null;
   misturaCores: string[];
+  /** No carro: "Up next", "On repeat", "Shuffle on" ou "Nothing up next". Sem ele, não se está no carro. */
+  seguinteRotulo: string | null;
+  /** A música seguinte, e o artista dela com quem a juntou numa Jam ("Added by Ana"). */
+  seguinteTitulo: string | null;
+  seguinteLinha: string | null;
+  /** A cor da que toca e a da seguinte: o mesmo eclipse da passagem. */
+  seguinteCores: string[];
   /** Quando o que se mostra deixa de ser verdade (o iOS marca-a como velha). */
   velhaEmS: number | null;
 };
@@ -54,6 +63,29 @@ export type MisturaParaAtividade = {
   cores: [string, string];
   acabaEmMs: number;
 };
+
+/**
+ * No carro (3/12): o que vem a seguir, que o ecrã do carro não mostra. Os outros
+ * três tipos dizem porque não há seguinte e seguram a atividade até se sair do
+ * carro: acabá-la a meio da viagem era de vez, porque com a app escondida o iOS não
+ * deixa começar outra.
+ */
+export type SeguinteParaAtividade =
+  | {
+    tipo: 'faixa';
+    titulo: string;
+    artista: string | null;
+    /** Quem a juntou, numa Jam. */
+    juntou: { nome: string; souEu: boolean } | null;
+    /** A cor da que toca e a da seguinte. */
+    cores: [string, string];
+  }
+  /** Repeat "one": volta a mesma. */
+  | { tipo: 'repetir' }
+  /** O shuffle acabado de ligar ainda não escolheu a seguinte. */
+  | { tipo: 'baralhar' }
+  /** Fim da fila. */
+  | { tipo: 'nada' };
 
 /** As cores das caras: tons da maquete, escolhidos pela pessoa (sempre a mesma). */
 export const CORES_DAS_CARAS = ['#c08a5a', '#5a8ac0', '#7aa05a', '#a05a8a', '#5aa09a', '#a08f5a'] as const;
@@ -85,6 +117,14 @@ function tituloDaJam(outros: PessoaDaJam[], t: (s: string) => string): string {
   return t(`Jam with ${nomes[0]}, ${nomes[1]} and ${nomes.length - 2} more`);
 }
 
+const ROTULO_DA_SEGUINTE = { faixa: 'Up next', repetir: 'On repeat', baralhar: 'Shuffle on', nada: 'Nothing up next' } as const;
+
+function linhaDaSeguinte(s: Extract<SeguinteParaAtividade, { tipo: 'faixa' }>, t: (s: string) => string): string | null {
+  // Quem a juntou só se diz dos outros: no carro de quem a juntou, ele sabe.
+  const juntou = s.juntou && !s.juntou.souEu ? t(`Added by ${s.juntou.nome}`) : null;
+  return [s.artista, juntou].filter(Boolean).join(' · ') || null;
+}
+
 function linhaDaJam(j: JamParaAtividade, t: (s: string) => string): string | null {
   if (j.quemJuntou) return j.quemJuntou.souEu ? t('You added this song') : t(`${j.quemJuntou.nome} added this song`);
   if (j.anfitriao) return j.anfitriao.souEu ? t("You're hosting") : t(`${j.anfitriao.nome} is hosting`);
@@ -96,14 +136,22 @@ function linhaDaJam(j: JamParaAtividade, t: (s: string) => string): string | nul
  * deita fora uma passagem ou um temporizador que já acabaram.
  */
 export function estadoDaAtividade(
-  e: { jam: JamParaAtividade | null; temporizador: TemporizadorParaAtividade | null; mistura: MisturaParaAtividade | null },
+  e: {
+    jam: JamParaAtividade | null;
+    temporizador: TemporizadorParaAtividade | null;
+    mistura: MisturaParaAtividade | null;
+    /** Só no carro. */
+    seguinte?: SeguinteParaAtividade | null;
+  },
   agoraMs: number,
   t: (s: string) => string = (s) => s,
 ): EstadoDaAtividade | null {
   const temporizador = e.temporizador && (e.temporizador.fimMs === null || e.temporizador.fimMs > agoraMs) ? e.temporizador : null;
   const mistura = e.mistura && e.mistura.acabaEmMs > agoraMs ? e.mistura : null;
   const jam = e.jam;
-  if (!jam && !temporizador && !mistura) return null;
+  const seguinte = e.seguinte ?? null;
+  const faixa = seguinte?.tipo === 'faixa' ? seguinte : null;
+  if (!jam && !temporizador && !mistura && !seguinte) return null;
 
   const velhas = [temporizador?.fimMs, mistura?.acabaEmMs].filter((v): v is number => typeof v === 'number');
   return {
@@ -119,6 +167,10 @@ export function estadoDaAtividade(
     misturaLinha: mistura ? mistura.legenda : null,
     misturaCurta: mistura ? curtaDaLegenda(mistura.legenda) ?? t('AutoMix') : null,
     misturaCores: mistura ? [...mistura.cores] : [],
+    seguinteRotulo: seguinte ? t(ROTULO_DA_SEGUINTE[seguinte.tipo]) : null,
+    seguinteTitulo: faixa ? faixa.titulo : null,
+    seguinteLinha: faixa ? linhaDaSeguinte(faixa, t) : null,
+    seguinteCores: faixa ? [...faixa.cores] : [],
     // Uns segundos depois do fim: o iOS escurece-a se a app não chegar a tempo de a mudar.
     velhaEmS: velhas.length ? ate(Math.min(...velhas) / 1000 + 5) : null,
   };

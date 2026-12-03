@@ -6,6 +6,7 @@ import { getLibrary, getLibraryKeys } from './library';
 import { lerFaixas } from '../lib/cacheDaBiblioteca';
 import { chavesDaMusica, chavesDeTodas, chavesDoCatalogo } from '../lib/identidadeDaMusica';
 import { artistasParaRecomendacoes, getEscutasRecentes, getHeavyRotation, type TopArtist } from './plays';
+import { escutasNoAparelho } from './listeningStats';
 import { lerPerfilDeRecomendacoes, type PerfilDeRecomendacoes } from './perfilDeRecomendacoes';
 import { paresDeArtistaEPlaylist } from './afinidade';
 import {
@@ -501,6 +502,21 @@ const CHAVE_DO_DIA = 'descobertas:dia:v2';
 /** O que se mostrou nos dias anteriores. Ver `lib/descobertasMostradas.ts`. */
 const CHAVE_DAS_MOSTRADAS = 'descobertas:mostradas:v2';
 
+/** Quantos dias de escutas ficam fora da descoberta do dia (3/12). */
+const DIAS_DAS_OUVIDAS_RECENTES = 14;
+
+/** As chaves das músicas ouvidas nos últimos `dias` (o upload e a música), do aparelho. */
+async function ouvidasNosUltimosDias(dias: number): Promise<Set<string>> {
+  const rows = await escutasNoAparelho().catch(() => null);
+  if (!rows?.length) return new Set();
+  const desde = Date.now() - dias * DIA_MS;
+  const faixas = rows.filter((r) => Date.parse(r.playedAt) >= desde)
+    .map((r) => ({ source: r.source, sourceId: r.sourceId, title: r.title, artist: r.artist }) as Track);
+  const chaves = new Set(chavesDeTodas(faixas));
+  for (const f of faixas) chaves.add(trackKey(f));
+  return chaves;
+}
+
 /**
  * A descoberta do DIA: uma lista nova todos os dias, sem carregar em nada.
  *
@@ -536,9 +552,12 @@ export async function descobertasDoDia(
     if (guardado?.dia === dia && guardado.faixas?.length) return guardado.faixas;
   }
   const historico = lerHistorico(await cacheGet<unknown>(CHAVE_DAS_MOSTRADAS, 60 * DIA_MS));
+  // O que se ouviu nos últimos 14 dias não é uma descoberta (3/12, plano D2): do histórico
+  // que já está no aparelho, sem pedido.
+  const ouvidasHaPouco = await ouvidasNosUltimosDias(DIAS_DAS_OUVIDAS_RECENTES);
   let faixas: Track[] = [];
   for (const dias of TENTATIVAS_SEM_REPETIR) {
-    const evitar = new Set([...jaSugeridas, ...aEvitar(historico, dia, dias)]);
+    const evitar = new Set([...jaSugeridas, ...ouvidasHaPouco, ...aEvitar(historico, dia, dias)]);
     faixas = await descobrirNovas(limite, biblioteca, evitar, ALVOS_DA_PRATELEIRA);
     // Quem ouve poucos artistas tem poucos vizinhos: excluir um mês inteiro
     // deixava-o sem prateleira. Se não chega, alarga-se a janela.

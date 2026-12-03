@@ -11,15 +11,25 @@ import WidgetKit
  * juntou a música), o temporizador (a contagem desenhada pelo próprio iOS, sem gastar
  * bateria) e a passagem do AutoMix (as duas capas em eclipse, pelas cores delas).
  *
+ * No carro (3/12) junta a música seguinte. No iOS 26 a atividade aparece no painel do
+ * CarPlay, e no relógio na Smart Stack: os dois usam o cartão pequeno (`.small`).
+ *
  * Não lê nada da app: tudo vem no estado (`DuotoneAtividadeAttributes`), já escrito e
  * traduzido pelo JavaScript. Tocar abre a app.
  */
 struct AtividadeDoDuotone: Widget {
   var body: some WidgetConfiguration {
+    // O cartão pequeno só existe no iOS 18; antes, a atividade fica como era.
+    if #available(iOS 18.0, *) {
+      return configuracao.supplementalActivityFamilies([.small])
+    } else {
+      return configuracao
+    }
+  }
+
+  private var configuracao: some WidgetConfiguration {
     ActivityConfiguration(for: DuotoneAtividadeAttributes.self) { contexto in
-      CartaoDoDuotone(estado: contexto.state)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+      VistaDaAtividade(estado: contexto.state)
         .activityBackgroundTint(Color(red: 0.11, green: 0.11, blue: 0.13).opacity(0.78))
         .activitySystemActionForegroundColor(.white)
         .widgetURL(URL(string: "duotone://"))
@@ -47,9 +57,37 @@ struct AtividadeDoDuotone: Widget {
   }
 }
 
+/** O cartão do ecrã bloqueado, ou o pequeno: o do relógio e o do painel do CarPlay. */
+private struct VistaDaAtividade: View {
+  let estado: DuotoneAtividadeAttributes.ContentState
+
+  var body: some View {
+    if #available(iOS 18.0, *) {
+      VistaPelaFamilia(estado: estado)
+    } else {
+      CartaoDoDuotone(estado: estado).padding(.horizontal, 14).padding(.vertical, 12)
+    }
+  }
+}
+
+@available(iOS 18.0, *)
+private struct VistaPelaFamilia: View {
+  @Environment(\.activityFamily) private var familia
+  let estado: DuotoneAtividadeAttributes.ContentState
+
+  var body: some View {
+    switch familia {
+    case .small:
+      CartaoPequeno(estado: estado).padding(.horizontal, 12).padding(.vertical, 10)
+    default:
+      CartaoDoDuotone(estado: estado).padding(.horizontal, 14).padding(.vertical, 12)
+    }
+  }
+}
+
 // MARK: - O cartão do ecrã bloqueado
 
-/** Uma linha por cada coisa que há: a passagem primeiro, depois o temporizador e a Jam. */
+/** Uma linha por cada coisa que há: a passagem primeiro, depois o temporizador, a Jam e a seguinte. */
 private struct CartaoDoDuotone: View {
   let estado: DuotoneAtividadeAttributes.ContentState
 
@@ -90,8 +128,86 @@ private struct CartaoDoDuotone: View {
           }
         }
       }
+      if let rotulo = estado.seguinteRotulo {
+        HStack(spacing: 10) {
+          if let titulo = estado.seguinteTitulo {
+            EclipseDasCapas(cores: estado.seguinteCores, lado: 34)
+            Textos(titulo: titulo, linha: estado.seguinteLinha)
+            Spacer(minLength: 0)
+            Text(rotulo).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+          } else {
+            SimboloDoDuotone(lado: 30)
+            Textos(titulo: rotulo, linha: nil)
+            Spacer(minLength: 0)
+          }
+        }
+      }
     }
     .foregroundStyle(.white)
+  }
+}
+
+// MARK: - O cartão pequeno (o painel do CarPlay e o relógio)
+
+/**
+ * Uma coisa só, a que mais importa agora (a mesma da Dynamic Island), em letra que se
+ * lê de relance a conduzir. Sem botões: no CarPlay a atividade não se toca.
+ */
+private struct CartaoPequeno: View {
+  let estado: DuotoneAtividadeAttributes.ContentState
+
+  var body: some View {
+    HStack(spacing: 10) {
+      IconeDoMomento(estado: estado, lado: 36)
+      VStack(alignment: .leading, spacing: 1) {
+        switch momento(estado) {
+        case .mistura:
+          TituloPequeno(texto: estado.misturaTitulo ?? "")
+          LinhaPequena(texto: estado.misturaLinha)
+        case .temporizador:
+          TituloPequeno(texto: estado.temporizadorTitulo ?? "")
+          if let intervalo = intervaloDoTemporizador(estado) {
+            Text(timerInterval: intervalo, countsDown: true)
+              .font(.system(size: 20, weight: .light)).monospacedDigit()
+          } else {
+            LinhaPequena(texto: estado.temporizadorLinha)
+          }
+        case .seguinte:
+          if let titulo = estado.seguinteTitulo {
+            LinhaPequena(texto: estado.seguinteRotulo)
+            TituloPequeno(texto: titulo)
+            LinhaPequena(texto: estado.seguinteLinha)
+          } else {
+            TituloPequeno(texto: estado.seguinteRotulo ?? "")
+          }
+        case .jam:
+          TituloPequeno(texto: estado.jamTitulo ?? "")
+          LinhaPequena(texto: estado.jamLinha)
+        case .nada:
+          TituloPequeno(texto: "Duotone")
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .foregroundStyle(.white)
+  }
+}
+
+private struct TituloPequeno: View {
+  let texto: String
+
+  var body: some View {
+    Text(texto).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+  }
+}
+
+private struct LinhaPequena: View {
+  let texto: String?
+
+  var body: some View {
+    if let texto {
+      Text(texto).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+    }
   }
 }
 
@@ -111,25 +227,36 @@ private struct Textos: View {
 
 // MARK: - A Dynamic Island
 
-/** O que manda na ilha: a passagem (dura segundos), o temporizador, a Jam. */
-private enum Momento { case mistura, temporizador, jam, nada }
+/**
+ * O que manda na ilha e no cartão pequeno: a passagem (dura segundos), o
+ * temporizador, a seguinte (só no carro, onde importa mais do que a Jam), a Jam.
+ */
+private enum Momento { case mistura, temporizador, seguinte, jam, nada }
 
 private func momento(_ e: DuotoneAtividadeAttributes.ContentState) -> Momento {
   if e.misturaTitulo != nil { return .mistura }
   if e.temporizadorTitulo != nil { return .temporizador }
+  if e.seguinteRotulo != nil { return .seguinte }
   if e.jamTitulo != nil { return .jam }
   return .nada
 }
 
 private struct IconeDoMomento: View {
   let estado: DuotoneAtividadeAttributes.ContentState
+  var lado: CGFloat = 30
 
   var body: some View {
     switch momento(estado) {
-    case .mistura: EclipseDasCapas(cores: estado.misturaCores, lado: 30)
-    case .temporizador: AnelDoTemporizador(estado: estado, lado: 30)
-    case .jam: CarasDaJam(caras: estado.jamCaras, lado: 24)
-    case .nada: SimboloDoDuotone(lado: 24)
+    case .mistura: EclipseDasCapas(cores: estado.misturaCores, lado: lado)
+    case .temporizador: AnelDoTemporizador(estado: estado, lado: lado)
+    case .seguinte:
+      if estado.seguinteTitulo != nil {
+        EclipseDasCapas(cores: estado.seguinteCores, lado: lado)
+      } else {
+        SimboloDoDuotone(lado: lado * 0.8)
+      }
+    case .jam: CarasDaJam(caras: estado.jamCaras, lado: lado * 0.8)
+    case .nada: SimboloDoDuotone(lado: lado * 0.8)
     }
   }
 }
@@ -142,6 +269,8 @@ private struct TextosDoMomento: View {
       switch momento(estado) {
       case .mistura: Textos(titulo: estado.misturaTitulo ?? "", linha: estado.misturaLinha)
       case .temporizador: Textos(titulo: estado.temporizadorTitulo ?? "", linha: estado.temporizadorLinha)
+      case .seguinte:
+        Textos(titulo: estado.seguinteTitulo ?? estado.seguinteRotulo ?? "", linha: estado.seguinteTitulo != nil ? estado.seguinteLinha : nil)
       case .jam: Textos(titulo: estado.jamTitulo ?? "", linha: estado.jamLinha)
       case .nada: EmptyView()
       }
@@ -150,7 +279,7 @@ private struct TextosDoMomento: View {
   }
 }
 
-/** À direita: os BPM da passagem, a contagem do temporizador, ou as caras da Jam. */
+/** À direita: os BPM da passagem, a contagem do temporizador, "Up next", ou as caras da Jam. */
 private struct DireitaDoMomento: View {
   let estado: DuotoneAtividadeAttributes.ContentState
   let grande: Bool
@@ -170,6 +299,16 @@ private struct DireitaDoMomento: View {
           .foregroundStyle(.white)
       } else {
         Image(systemName: "moon.zzz.fill").foregroundStyle(.white)
+      }
+    case .seguinte:
+      if grande {
+        if estado.seguinteTitulo != nil, let rotulo = estado.seguinteRotulo {
+          Text(rotulo).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+        }
+      } else if estado.seguinteTitulo != nil {
+        EclipseDasCapas(cores: estado.seguinteCores, lado: 18)
+      } else {
+        SimboloDoDuotone(lado: 16)
       }
     case .jam:
       if grande, let ouvintes = estado.jamOuvintes {

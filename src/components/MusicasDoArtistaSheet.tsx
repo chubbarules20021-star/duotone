@@ -8,6 +8,7 @@ import { SeletorDeTexto } from './SeletorDeTexto';
 import { TrackRow } from './TrackRow';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { correspondeAPesquisa } from '../lib/searchText';
+import { OPCOES_DA_ORDEM } from '../lib/ordemDoArtista';
 import type { OrdemDoArtista } from '../lib/prefs';
 import { colors, ESCALA_MAXIMA, radii, spacing } from '../theme';
 import type { Track } from '../types';
@@ -61,9 +62,7 @@ export function MusicasDoArtistaSheet({
           onClear={() => setPesquisa('')} autoCorrect={false} returnKeyType="search" />
         {mostrarOrdem ? (
           // A ordem: texto com a linha de luz (28/11, E6 da análise do iPhone).
-          <SeletorDeTexto tamanho="pequeno" fio rotulo="Sort"
-            opcoes={[{ id: 'ouvidas', label: 'Most played' }, { id: 'recentes', label: 'Newest' }] as const}
-            valor={ordem} aoEscolher={aoMudarOrdem} />
+          <SeletorDeTexto tamanho="pequeno" fio rotulo="Sort" opcoes={OPCOES_DA_ORDEM} valor={ordem} aoEscolher={aoMudarOrdem} />
         ) : null}
         <View style={styles.tocarTudo}>
           {([['play', 'Play', false], ['shuffle', 'Shuffle', true]] as const).map(([icone, rotulo, baralhar]) => (

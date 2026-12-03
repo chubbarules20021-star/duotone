@@ -28,6 +28,11 @@ struct DuotoneAtividadeAttributes: ActivityAttributes {
     var misturaLinha: String?
     var misturaCurta: String?
     var misturaCores: [String]
+    /** No carro (3/12): "Up next" (ou porque não há seguinte), a seguinte, a linha dela, e a cor da que toca e a da seguinte. */
+    var seguinteRotulo: String?
+    var seguinteTitulo: String?
+    var seguinteLinha: String?
+    var seguinteCores: [String]
   }
 
   /** Fixo: o nome que o iOS mostra nas definições das atividades. */

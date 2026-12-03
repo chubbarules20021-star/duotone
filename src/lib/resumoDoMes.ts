@@ -132,7 +132,7 @@ export function calcularResumoDoMes(linhas: readonly PlayRow[], m: Mes): ResumoD
     corrida = dias.has(dia) ? corrida + 1 : 0;
     seguidos = Math.max(seguidos, corrida);
   }
-  const artistaDe = (r: PlayRow) => r.artist?.trim().toLowerCase() || null;
+  const artistaDe = (r: PlayRow) => (r.artistaQueConta !== undefined ? r.artistaQueConta : r.artist?.trim())?.toLowerCase() || null;
   const ouvidosAntes = new Set(doMesAntes.map(artistaDe).filter(Boolean));
   const ouvidosAgora = new Set(doMesResumido.map(artistaDe).filter((a): a is string => !!a && a !== 'unknown artist'));
   let novos = 0;

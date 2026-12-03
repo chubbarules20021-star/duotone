@@ -223,6 +223,7 @@ export const FR: Readonly<Record<string, string>> = {
   "App version, device and what the player did recently. No passwords or messages.": "Version de l'app, appareil et ce que le lecteur a fait récemment. Ni mots de passe ni messages.",
   "Appearance": "Apparence",
   "Apple Music playlist": "Playlist Apple Music",
+  "Lyra playlist": "Playlist Lyra",
   "Apr": "avr.",
   "April": "Avril",
   "Artist": "Artiste",

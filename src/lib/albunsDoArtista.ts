@@ -20,7 +20,29 @@
  * (`scripts/test-albuns-do-artista.ts`).
  */
 
-export type ArtistaDaCancao = { nome: string; id: string };
+export type ArtistaDaCancao = {
+  nome: string; id: string;
+  /**
+   * O link leva ao canal de quem pôs o vídeo, não à página de um artista (3/12,
+   * `MUSIC_PAGE_TYPE_USER_CHANNEL`): num vídeo de um canal de leaks ou de letras o
+   * YouTube Music mostra quem o pôs na linha do artista. Mostra-se, mas não é artista.
+   */
+  canal?: true;
+};
+
+const TIPO_DA_PAGINA = (r: any): unknown =>
+  r?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+
+/** Um nome da linha do artista, com a marca de canal quando o link é de um canal comum. */
+function artistaDoRun(r: any, id: string): ArtistaDaCancao {
+  return TIPO_DA_PAGINA(r) === 'MUSIC_PAGE_TYPE_USER_CHANNEL' ? { nome: r.text, id, canal: true } : { nome: r.text, id };
+}
+
+/** Os nomes que são mesmo artistas (sem os canais de quem pôs o vídeo): os que se ensinam ao `displayArtist`. */
+export function nomesDosArtistas(artistas: readonly ArtistaDaCancao[]): string[] {
+  // Sem link (`id` vazio) é só o começo da linha, que num vídeo é quem o pôs: não é prova.
+  return artistas.filter((a) => !a.canal && a.id).map((a) => a.nome).filter(Boolean);
+}
 export type CancaoComArtistas = {
   videoId: string; titulo: string; artistas: ArtistaDaCancao[];
   /** Nas listas de um artista vem a duração; na pesquisa às vezes não. */
@@ -141,7 +163,7 @@ export function lerRadioDoYtMusic(resposta: unknown): CancaoComArtistas[] {
     const artistas: ArtistaDaCancao[] = [];
     for (const r of runs) {
       const id = r?.navigationEndpoint?.browseEndpoint?.browseId;
-      if (typeof id === 'string' && FORMA_DO_CANAL.test(id) && typeof r.text === 'string') artistas.push({ nome: r.text, id });
+      if (typeof id === 'string' && FORMA_DO_CANAL.test(id) && typeof r.text === 'string') artistas.push(artistaDoRun(r, id));
     }
     if (!artistas.length) {
       const primeiro = texto(v.longBylineText).split('•')[0]?.trim();
@@ -205,7 +227,7 @@ export function lerCancoesComArtistas(resposta: unknown): CancaoComArtistas[] {
       const id = r?.navigationEndpoint?.browseEndpoint?.browseId;
       // O álbum também é um link (`MPREb_...`); só os canais são artistas.
       if (typeof id === 'string' && FORMA_DO_CANAL.test(id) && typeof r.text === 'string') {
-        artistas.push({ nome: r.text, id });
+        artistas.push(artistaDoRun(r, id));
       }
     }
     const tempo = texto(it.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text).trim();

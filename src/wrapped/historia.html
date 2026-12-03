@@ -812,7 +812,7 @@ function construirPaginas() {
     p.push({
       id: 'um', S: 6, c1: '#FF4545', c2: '#FFB547', irid: 0.3, dur: 7600,
       html: () => `
-        <div class="foto ap" style="${at(0.13)};--d:.15s;width:calc(.2 * var(--H));height:calc(.2 * var(--H));${fundoDe(a.foto, 0)}">${a.foto ? '' : iniciais(a.nome)}</div>
+        <div class="foto ap" data-foto="${esc(String(a.nome).toLowerCase())}" style="${at(0.13)};--d:.15s;width:calc(.2 * var(--H));height:calc(.2 * var(--H));${fundoDe(a.foto, 0)}">${a.foto ? '' : iniciais(a.nome)}</div>
         ${lin(0.0, '<div class="k">Your #1 artist</div>', 0.3)}
         ${duasLinhas
           ? `${lin(-0.066, `<div class="nome1 cr brilha" style="font-size:${tam}px">${esc(l1)}</div>`, 0.45)}${lin(-0.129, `<div class="nome1 cr brilha" style="font-size:${tam}px;--sd:1.05s">${esc(l2)}</div>`, 0.55)}`
@@ -831,7 +831,7 @@ function construirPaginas() {
         ${lin(0.12, `<div class="n grande cr brilha" data-conta="${desc.total}" style="${desc.total >= 1000 ? 'font-size:96px' : ''}">0</div>`, 0.3)}
         ${lin(0.02, `<div class="t">new ${desc.total === 1 ? 'artist' : 'artists'}</div>`, 0.55)}
         ${desc.melhor ? lin(-0.065, `<div class="b">Your best find: <strong>${esc(desc.melhor.nome)}</strong>.<br>${fmt(desc.melhor.minutos)} minutes since ${esc(desc.melhor.desde)}.</div>`, 0.8) : ''}
-        ${desc.melhor ? `<div class="caras ap" style="${at(-0.15)};--d:1s"><span style="${fundoDe(desc.melhor.foto, 1)}">${desc.melhor.foto ? '' : iniciais(desc.melhor.nome)}</span>${(desc.caras || []).slice(0, 4).map((f, i) => `<span style="${fundoDe(f, i + 2)}"></span>`).join('')}</div>` : ''}`,
+        ${desc.melhor ? `<div class="caras ap" style="${at(-0.15)};--d:1s"><span data-foto="${esc(String(desc.melhor.nome).toLowerCase())}" style="${fundoDe(desc.melhor.foto, 1)}">${desc.melhor.foto ? '' : iniciais(desc.melhor.nome)}</span>${(desc.caras || []).slice(0, 4).map((f, i) => `<span data-foto="${esc(String((desc.nomesDasCaras || [])[i] || '').toLowerCase())}" style="${fundoDe(f, i + 2)}"></span>`).join('')}</div>` : ''}`,
     });
   }
   const pers = A.personalidade;
@@ -860,6 +860,16 @@ function construirPaginas() {
     });
   }
   const pc = A.modo === 'pc';
+  // Os quatro números do cartão (3/12): o que falta (o género ou a idade, sem catálogo que
+  // chegue; as descobertas, num ano sem nenhuma) dá o lugar ao seguinte, sem "—".
+  const numerosDoCartao = () => [
+    ['Minutes', fmt(A.minutos)],
+    A.generos && A.generos[0] ? ['Top genre', esc(A.generos[0][0]), A.generos[0][0].length > 11 ? 15 : 19] : null,
+    A.idade ? ['Listening age', esc(A.idade.atual)] : null,
+    desc ? ['New artists', fmt(desc.total)] : null,
+    ['Days', fmt(A.diasComMusica)],
+    ['Plays', fmt(A.plays)],
+  ].filter(Boolean).slice(0, 4);
   p.push({
     id: 'fim', S: 10, c1: '#8B5CF6', c2: '#57E3B5', irid: 0.45, dur: 99999,
     html: () => `
@@ -871,12 +881,8 @@ function construirPaginas() {
           <div><h6>Top artists</h6><ol>${arts.slice(0, 5).map((a) => `<li><span>${esc(a.nome)}</span></li>`).join('')}</ol></div>
           <div><h6>Top songs</h6><ol>${(A.musicas || []).slice(0, 5).map((m) => `<li><span>${esc(m.titulo)}</span></li>`).join('')}</ol></div>
         </div>
-        <div class="c-nums">
-          <div><h6>Minutes</h6><b class="cr leve">${fmt(A.minutos)}</b></div>
-          <div><h6>Top genre</h6><b class="cr leve" style="font-size:${A.generos && A.generos[0] && A.generos[0][0].length > 11 ? 15 : 19}px">${A.generos && A.generos[0] ? esc(A.generos[0][0]) : '—'}</b></div>
-          <div><h6>Listening age</h6><b class="cr leve">${A.idade ? esc(A.idade.atual) : '—'}</b></div>
-          <div><h6>New artists</h6><b class="cr leve">${desc ? fmt(desc.total) : '—'}</b></div>
-        </div>
+        <div class="c-nums">${numerosDoCartao().map(([rotulo, valor, tamanho]) =>
+          `<div><h6>${rotulo}</h6><b class="cr leve"${tamanho ? ` style="font-size:${tamanho}px"` : ''}>${valor}</b></div>`).join('')}</div>
         <div class="c-pe"><span>duotone</span><span>${A.ano}</span></div>
       </div>
       <div class="acoes ap" style="${at(-0.33)};--d:.5s">
@@ -1108,6 +1114,31 @@ window.historia = {
     else if (c === 'anterior') ir(idx - 1);
     else if (c === 'pausa') alternarPausa();
     else if (c === 'fim') ir(PAGINAS.length - 1);
+    else if (c === 'comecar') comecar();
+  },
+  // As fotos que chegam depois de a story abrir (3/12): ficam nos dados (para as
+  // páginas que ainda vêm) e entram já nas que estão à vista. Só https.
+  fotos(mapa) {
+    if (!mapa || typeof mapa !== 'object') return;
+    const de = (nome) => {
+      const u = mapa[String(nome || '').toLowerCase()];
+      return typeof u === 'string' && /^https:\/\//.test(u) ? u : null;
+    };
+    (A.artistas || []).forEach((a) => { const u = de(a.nome); if (u) a.foto = u; });
+    const d = A.descobertas;
+    if (d && d.melhor) { const u = de(d.melhor.nome); if (u) d.melhor.foto = u; }
+    if (d && Array.isArray(d.nomesDasCaras) && Array.isArray(d.caras)) {
+      d.nomesDasCaras.forEach((n, i) => { const u = de(n); if (u) d.caras[i] = u; });
+    }
+    document.querySelectorAll('[data-foto]').forEach((el) => {
+      const u = de(el.dataset.foto);
+      if (!u) return;
+      el.style.background = '';
+      el.style.backgroundImage = url(u);
+      el.style.backgroundSize = 'cover';
+      el.style.backgroundPosition = 'center';
+      el.textContent = '';
+    });
   },
   listaGuardada(ok) {
     const b = document.getElementById('guardarLista');
@@ -1119,6 +1150,7 @@ window.historia = {
 window.addEventListener('message', (e) => {
   const c = e.data && e.data.duotoneAnoComando;
   if (typeof c === 'string') window.historia.comando(c);
+  else if (e.data && e.data.duotoneAnoFotos) window.historia.fotos(e.data.duotoneAnoFotos);
   else if (e.data && typeof e.data.duotoneAnoLista === 'boolean') window.historia.listaGuardada(e.data.duotoneAnoLista);
 });
 
@@ -1338,7 +1370,7 @@ function ciclo(agora) {
   st.P[1] += (alvoP[1] - st.P[1]) * Math.min(1, dt * 4);
   ecra.style.setProperty('--px', st.P[0].toFixed(3));
   ecra.style.setProperty('--py', st.P[1].toFixed(3));
-  if (!parado && !segurar && !aEsperar && !ocupado && idx < PAGINAS.length - 1) {
+  if (!parado && !segurar && !aEsperar && !ocupado && !aComecar && idx < PAGINAS.length - 1) {
     decorrido += dt * 1000;
     if (decorrido >= dur) ir(idx + 1);
   }
@@ -1350,8 +1382,18 @@ function ciclo(agora) {
 
 medir();
 montar(0);
-swT0 = performance.now();
-animarIN(1, 1600, easeOut, null);
+// A passagem da app (3/12): com "aguardar", a página fica às escuras (o fundo da
+// abertura, sem as fitas nem o símbolo) até a app mandar "comecar", quando a tapa
+// já se abriu. Assim a abertura começa à vista, e o relógio da primeira página também.
+let aComecar = !!A.aguardar;
+function comecar() {
+  if (!aComecar) return;
+  aComecar = false;
+  decorrido = 0;
+  swT0 = performance.now();
+  animarIN(1, 1600, easeOut, null);
+}
+if (!aComecar) { swT0 = performance.now(); animarIN(1, 1600, easeOut, null); }
 requestAnimationFrame(ciclo);
 enviar({ tipo: 'pronta' });
 </script>

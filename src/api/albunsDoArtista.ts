@@ -1,7 +1,7 @@
 import { chaveDeArtista, tituloNoLeitor, registarArtistasDoVideo } from '../lib/artistName';
 import {
   canalPelasProvas, canalSemProvas, chaveDoTitulo, FORMA_DO_CANAL, fotoDoCanal, legendaDoAlbum, lerAlbunsDoCanal, lerCancoesComArtistas, lerMusicasDoCanal,
-  maisRecente, mixDoCanal, type AlbumDoArtista, type CancaoComArtistas, type MixDoArtista, type Prova,
+  maisRecente, mixDoCanal, nomesDosArtistas, type AlbumDoArtista, type CancaoComArtistas, type MixDoArtista, type Prova,
 } from '../lib/albunsDoArtista';
 import type { Track } from '../types';
 import { INFO_VAZIA, infoDasMusicas, lerReproducoes, type InfoDasMusicas } from '../lib/ordemDoArtista';
@@ -171,7 +171,7 @@ function paraLista(a: AlbumDoArtista): AlbumDaPagina {
  */
 function paraFaixa(c: CancaoComArtistas, nome: string): Track {
   const nomes = c.artistas.map((a) => a.nome).filter(Boolean);
-  registarArtistasDoVideo(c.videoId, nomes);
+  registarArtistasDoVideo(c.videoId, nomesDosArtistas(c.artistas));
   return {
     source: 'youtube',
     sourceId: c.videoId,

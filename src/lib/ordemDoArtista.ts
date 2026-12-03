@@ -25,6 +25,8 @@
 
 export type ModoDoArtista = 'ouvidas' | 'recentes';
 export const MODOS_DO_ARTISTA: readonly ModoDoArtista[] = ['ouvidas', 'recentes'];
+/** O seletor do iPhone (`SeletorDeTexto`), na página (3/12, G4) e na folha See all. */
+export const OPCOES_DA_ORDEM = [{ id: 'ouvidas', label: 'Most played' }, { id: 'recentes', label: 'Newest' }] as const;
 export type InfoDaMusica = {
   reproducoes: number | null;
   ano: number | null;
@@ -37,9 +39,13 @@ export type InfoDaMusica = {
 export type InfoDasMusicas = { porVideo: Record<string, InfoDaMusica>; porTitulo: Record<string, InfoDaMusica> };
 export const INFO_VAZIA: InfoDasMusicas = { porVideo: {}, porTitulo: {} };
 
-/** "2.4B plays", "472M plays", "57K views", "1,234 plays" -> um número; senão `null`. */
+/**
+ * "2.4B plays", "472M plays", "57K views", "1,234 plays", "1 view" -> um número; "No views"
+ * -> 0; senão `null`. O singular (3/12): "1 view" dava `null` e a música ia para o fim.
+ */
 export function lerReproducoes(texto: string | null | undefined): number | null {
-  const m = /^\s*([\d.,]+)\s*([KMB])?\s+(?:plays|views)\s*$/i.exec(String(texto ?? ''));
+  if (/^\s*no\s+(?:plays|views)\s*$/i.test(String(texto ?? ''))) return 0;
+  const m = /^\s*([\d.,]+)\s*([KMB])?\s+(?:plays?|views?)\s*$/i.exec(String(texto ?? ''));
   if (!m) return null;
   const base = m[2] ? Number(m[1].replace(/,/g, '')) : Number(m[1].replace(/[.,]/g, ''));
   if (!Number.isFinite(base)) return null;
@@ -139,6 +145,16 @@ function chaveExata(titulo: string): string {
 /** A informação de uma faixa: pelo vídeo e, noutro upload, pelo título. */
 export function infoDe(info: InfoDasMusicas, videoId: string, titulo: string, chaveDoTitulo: (t: string) => string): InfoDaMusica | null {
   return info.porVideo[videoId] ?? info.porTitulo[chaveDoTitulo(titulo)] ?? null;
+}
+
+/**
+ * O ano do catálogo (o do álbum no Deezer, `track_catalog.ano`) quando a página do canal
+ * não o deu (3/12, o João: "algumas não têm datas"): a música de um álbum de outro, ou
+ * de um lançamento que o canal não lista. O da página ganha.
+ */
+export function comAnoDoCatalogo(i: InfoDaMusica | null, ano: number | null | undefined): InfoDaMusica | null {
+  if (!ano || !Number.isFinite(ano) || ano < 1900 || i?.ano != null) return i;
+  return { ...(i ?? { reproducoes: null }), ano };
 }
 
 function valorDaOrdem(modo: ModoDoArtista, i: InfoDaMusica | null): number | null {

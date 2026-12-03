@@ -2360,7 +2360,19 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     // O ritmo dos eventos depende de quanto falta -- ver `reporIntervaloDeTempo`.
     pontoDaPosicaoRef.current = { sourceId: track.sourceId, posicao: currentTime, duracao: duracaoFiavel };
     reporIntervaloDeTempo();
-    if (passagemRef.current) {
+    const agendada = passagemRef.current;
+    if (agendada && agendada.inicioS != null && agendada.curva
+      && currentTime < agendada.inicioS - preparacaoDaCurva(agendada.curva) - 0.1
+      && usePlayer.getState().proximaFaixa()?.sourceId !== agendada.sourceId) {
+      // Uma entrada do AutoMix agendada (até 3 s antes) e ainda por se ouvir, e a
+      // seguinte mudou: tirada da fila, outra posta à frente (3/12, o João: "o
+      // automix não atualiza para a nova próxima"). Desfaz-se -- o motor que
+      // entra pára, o que cancela a hora marcada no nativo -- e a nova prepara-se
+      // como sempre, com o plano dela.
+      registarNaFila(`${track.sourceId}: next changed before the automix started (${agendada.sourceId}); planning again`);
+      abortarPassagem();
+      automixRef.current = null;
+    } else if (agendada) {
       if (duracaoFiavel) avancarPassagem(currentTime, duracaoFiavel);
     } else if (!usePlayer.getState().closing) {
       const preparada = seguinteRef.current;
@@ -2709,8 +2721,8 @@ export function YouTubePlayerView({ track }: { track: Track }) {
     if (!automix || !temAutomixNativo || backend !== 'native' || sessaoJam) return;
     let cancelada = false;
     const timer = setTimeout(async () => {
-      const seguinte = usePlayer.getState().proximaFaixa();
-      for (const faixa of [track, seguinte]) {
+      const seguintes = usePlayer.getState().proximasFaixas(2);
+      for (const faixa of [track, ...seguintes]) {
         if (cancelada || !faixa) continue;
         const ficheiro = cachedAudioFile(faixa.sourceId);
         if (ficheiro.exists) await analisarRitmoDaFaixa(faixa.sourceId, ficheiro.uri);

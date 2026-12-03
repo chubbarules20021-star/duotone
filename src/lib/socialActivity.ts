@@ -1,7 +1,7 @@
 // A atividade musical e os resumos usam dados já recebidos; não têm timers nem rede.
 import type { Track } from '../types';
 import type { SharedItem } from '../api/social';
-import type { SocialPresence } from './socialPresence';
+import { passouDoFim, type SocialPresence } from './socialPresence';
 
 export interface MusicActivity {
   track: Track;
@@ -17,7 +17,8 @@ export function musicActivity(p: SocialPresence | undefined, now: number): Music
   const time = Date.parse(at);
   if (!Number.isFinite(time) || time > now + 120000 || now - time > RECENT_LISTENING_MS) return null;
   // O telefone pode continuar a tocar em segundo plano, sem estar «online».
-  const listening = track.isPlaying === true && Date.parse(p!.playing_until ?? '') > now;
+  // Passado o fim previsto da música sem outra anunciada, já não está a ouvir (3/12).
+  const listening = track.isPlaying === true && Date.parse(p!.playing_until ?? '') > now && !passouDoFim(track, now);
   return { track, at, listening };
 }
 

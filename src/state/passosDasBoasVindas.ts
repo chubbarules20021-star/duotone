@@ -83,7 +83,7 @@ export function usePassosDasBoasVindas(aoFechar: () => void) {
       const link = lerLink(texto);
       if (!link) { setErroDoLink(fonte === 'spotify' ? "That isn't a Spotify playlist link." : "That isn't a YouTube playlist link."); return false; }
       // O Deezer e o Apple Music também entram (5/11); o curto do Deezer e o da Apple não têm id.
-      const chave = 'id' in link ? link.id : link.url;
+      const chave = 'id' in link ? link.id : 'codigo' in link ? link.codigo : link.url;
       if (links.includes(chave)) { setErroDoLink('Already added.'); return false; }
       useImportacoes.getState().importar(texto);
       setLinks([...links, chave]);

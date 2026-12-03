@@ -19,9 +19,9 @@ import {
 import { contagensNoAparelho, incrementPlayCount } from '../lib/playCounts';
 import { barraParaACurva, curvaDe30DbParaANova, curvaQuadraticaParaDb, ganhoFinoDaBarra } from '../lib/curvaDoVolume';
 import { avancarEscuta, novaEscuta, type Escuta } from '../lib/contagemDeEscuta';
-import { reconcileOrder, shuffleKeys, stepIndex, trackKey, upcomingIndexes } from '../lib/shuffle';
+import { afastarAsUltimas, reconcileOrder, shuffleKeys, stepIndex, trackKey, upcomingIndexes } from '../lib/shuffle';
 import {
-  chavesRecentesDoSmartShuffle, deveSugerir, intervaloDaIntensidade, type IntensidadeDoSmartShuffle,
+  chavesRecentesDoSmartShuffle, deveSugerir, intervaloDaIntensidade, intervaloParaALista, type IntensidadeDoSmartShuffle,
   escolherSugestao, foiSugeridaRecentemente, JANELA_SEM_REPETIR_MS,
   lerHistoricoDoSmartShuffle, modoDeShuffle, posicaoDaSugestao, proximoModo,
   juntarHistoricos, registarNoHistoricoDoSmartShuffle, type SugestaoNoHistorico,
@@ -1083,6 +1083,17 @@ function proveniencaParaAnalytics(p: Proveniencia | undefined): Record<string, s
 }
 
 /** O upload, a chave antiga e as variantes da música. Ver lib/identidadeDaMusica.ts. */
+/**
+ * De quantas em quantas músicas entra uma sugestão: a intensidade escolhida, e mais
+ * vezes numa lista curta (`intervaloParaALista`, 3/12). A lista conta-se sem as
+ * sugestões que já lá entraram.
+ */
+function intervaloDasSugestoes(s: Pick<PlayerState, 'queue' | 'sugeridas' | 'intensidadeSmartShuffle'>): number {
+  const sugeridas = new Set(s.sugeridas);
+  const daLista = s.queue.reduce((n, t) => n + (sugeridas.has(trackKey(t)) ? 0 : 1), 0);
+  return intervaloParaALista(intervaloDaIntensidade(s.intensidadeSmartShuffle), daLista);
+}
+
 function chavesDaFaixaSugerida(
   track: Pick<Track, 'source' | 'sourceId' | 'title' | 'artist'>,
 ): string[] {
@@ -1950,7 +1961,7 @@ export const usePlayer = create<PlayerState>()(
     //
     // Se a rede falhar nao acontece nada: cai no shuffle normal. Uma
     // funcionalidade de descoberta nao pode partir a reproducao.
-    if (deveSugerir(modoDeShuffle(get().shuffle, get().shuffleInteligente), get().desdeASugestao, intervaloDaIntensidade(get().intensidadeSmartShuffle))) {
+    if (deveSugerir(modoDeShuffle(get().shuffle, get().shuffleInteligente), get().desdeASugestao, intervaloDasSugestoes(get()))) {
       // NAO SE ESPERA POR ISTO. Era `await`, e era a resposta a pergunta "porque
       // e que o botao de seguinte demora": a sugestao e uma ida a rede -- duas
       // consultas ao Supabase mais uma pesquisa no YouTube -- e acontecia de
@@ -2033,11 +2044,36 @@ export const usePlayer = create<PlayerState>()(
       // Percurso esgotado: com repeat "all" baralha-se outra vez (como a
       // Spotify) em vez de repetir a mesma ordem.
       if (repeatMode === 'all') {
-        const fresh = novaOrdemDoShuffle(queue, queueIndex);
+        // Com o Smart Shuffle, cada volta traz sugestões NOVAS (3/12, "only 3 to 4
+        // songs show and just stay on repeat"): as da volta que acabou saem da fila
+        // (a lista é a da pessoa; quem gostou de uma guardou-a), a que toca fica, e
+        // semeiam-se outras na ordem nova. Sem isto, numa lista curta voltavam as
+        // mesmas, e as sugestões passavam a fazer parte da lista para sempre.
+        let filaDaVolta = queue;
+        let indiceDaVolta = queueIndex;
+        const inteligente = get().shuffleInteligente;
+        if (inteligente) {
+          const sugeridas = new Set(get().sugeridas);
+          const atualK = queue[queueIndex] ? trackKey(queue[queueIndex]) : null;
+          const semSugestoes = queue.filter((t) => trackKey(t) === atualK || !sugeridas.has(trackKey(t)));
+          if (semSugestoes.length > 1 && semSugestoes.length < queue.length) {
+            filaDaVolta = semSugestoes;
+            indiceDaVolta = Math.max(0, semSugestoes.findIndex((t) => trackKey(t) === atualK));
+            set({ queue: filaDaVolta, queueIndex: indiceDaVolta });
+          }
+        }
+        // E não começa pelas que acabaram de tocar (`afastarAsUltimas`).
+        const fresh = afastarAsUltimas(novaOrdemDoShuffle(filaDaVolta, indiceDaVolta), order);
         set({ shuffleOrder: fresh });
-        const first = saltarAteTocavel(queue, queueIndex, (i) => stepIndex(fresh, queue, i, 1), podeTocarAgora);
+        const first = saltarAteTocavel(filaDaVolta, indiceDaVolta, (i) => stepIndex(fresh, filaDaVolta, i, 1), podeTocarAgora);
         if (first !== null) {
-          await playTrack(queue[first], queue, false, true);
+          await playTrack(filaDaVolta[first], filaDaVolta, false, true);
+          if (inteligente) {
+            const sessaoDaVolta = sessaoDoSmartShuffle();
+            setTimeout(() => {
+              if (sessaoDoSmartShuffleValida(sessaoDaVolta)) void get().semearSugestoes();
+            }, ATRASO_DA_SUGESTAO_MS);
+          }
           return;
         }
       }
@@ -2553,7 +2589,7 @@ export const usePlayer = create<PlayerState>()(
       const escolhidas: Track[] = [];
       const base = get().queueIndex;
       // O mesmo ritmo das sugestões uma a uma: o da intensidade escolhida.
-      const intervalo=intervaloDaIntensidade(get().intensidadeSmartShuffle);
+      const intervalo=intervaloDasSugestoes(get());
       const contextoDaSugestao=contextoDoSmartShuffle();
 
       for (let i = 0; i < quantas; i++) {
@@ -2657,7 +2693,8 @@ export const usePlayer = create<PlayerState>()(
         registarNaFila(`smart shuffle: nothing new for ${contexto.map((t) => displayArtist(t)).join(', ')} (${candidatas.length} found)`);
         return false;
       }
-      registarNaFila(`smart shuffle: +1 (${displayArtist(escolhida)})`);
+      // Quantas havia, para um relatório dizer se o poço é raso (3/12: "as mesmas 3 ou 4").
+      registarNaFila(`smart shuffle: +1 (${displayArtist(escolhida)}) of ${candidatas.length} found`);
 
       // A fila atual, mas apenas da mesma sessão: next e reordenação podem
       // tê-la mudado; uma lista nova já teria invalidado o pedido acima.

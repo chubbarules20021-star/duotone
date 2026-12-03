@@ -2,7 +2,7 @@
   "expo": {
     "name": "Duotone",
     "slug": "duotone-carplay",
-    "version": "7.8.0",
+    "version": "7.10.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "duotone",
@@ -44,7 +44,8 @@
       },
       "entitlements": {
         "com.apple.developer.carplay-audio": true
-      }
+      },
+      "buildNumber": "3"
     },
     "android": {
       "package": "com.joao.duotone",
@@ -99,11 +100,11 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-v14-native-9",
+    "runtimeVersion": "midnight-ios-v15-embedded",
     "updates": {
-      "enabled": true,
+      "enabled": false,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",
-      "checkAutomatically": "ON_LOAD",
+      "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0,
       "requestHeaders": {
         "expo-channel-name": "midnight"

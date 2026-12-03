@@ -6,7 +6,7 @@ import Foundation
  * A Live Activity do Duotone (26/11, item 8 do plano de melhorias, a opção B): um
  * segundo cartão no ecrã bloqueado, por baixo do do sistema, e a presença na Dynamic
  * Island, só quando há algo que o sistema não mostra (uma Jam, o temporizador, a
- * passagem do AutoMix). Quem decide o que mostrar é o JavaScript
+ * passagem do AutoMix, a música seguinte no carro). Quem decide o que mostrar é o JavaScript
  * (`src/hooks/useAtividadeAoVivo.ts`); aqui só se começa, atualiza e acaba.
  *
  * Sem App Group e sem pedidos: tudo vai no estado da atividade. Começar uma só se
@@ -74,6 +74,10 @@ struct EstadoDaAtividade: Record {
   @Field var misturaLinha: String?
   @Field var misturaCurta: String?
   @Field var misturaCores: [String] = []
+  @Field var seguinteRotulo: String?
+  @Field var seguinteTitulo: String?
+  @Field var seguinteLinha: String?
+  @Field var seguinteCores: [String] = []
   /** Quando o que se mostra deixa de ser verdade (segundos desde 1970): o fim do temporizador ou da passagem. */
   @Field var velhaEmS: Double?
 
@@ -82,7 +86,8 @@ struct EstadoDaAtividade: Record {
       jamTitulo: jamTitulo, jamLinha: jamLinha, jamOuvintes: jamOuvintes, jamCaras: jamCaras,
       temporizadorTitulo: temporizadorTitulo, temporizadorLinha: temporizadorLinha,
       temporizadorInicio: temporizadorInicio, temporizadorFim: temporizadorFim,
-      misturaTitulo: misturaTitulo, misturaLinha: misturaLinha, misturaCurta: misturaCurta, misturaCores: misturaCores
+      misturaTitulo: misturaTitulo, misturaLinha: misturaLinha, misturaCurta: misturaCurta, misturaCores: misturaCores,
+      seguinteRotulo: seguinteRotulo, seguinteTitulo: seguinteTitulo, seguinteLinha: seguinteLinha, seguinteCores: seguinteCores
     )
   }
 

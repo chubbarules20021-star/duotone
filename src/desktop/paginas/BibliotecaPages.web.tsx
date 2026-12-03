@@ -21,8 +21,8 @@ import { pesquisarMusica, type DetalheDaPesquisa } from '../../api/search';
 import { addTracksToPlaylist, createPlaylist } from '../../api/playlists';
 import { getTopArtists } from '../../api/plays';
 import { addSearchHistoryEntry, clearSearchHistory, getOrdemDasGostadas, getOrdemDoArtista, getSearchHistory, setOrdemDasGostadas, setOrdemDoArtista, type OrdemDoArtista } from '../../lib/prefs';
-import { detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../../lib/ordemDoArtista';
-import { discografia, legendaDoDisco, metaDoArtista, musicasDoArtista, tuasPrimeiro } from '../../lib/musicasDoArtista';
+import { comAnoDoCatalogo, detalheDaLinha, infoDaPesquisa, infoDe, modosComDados, ordenarMusicasDoArtista } from '../../lib/ordemDoArtista';
+import { discografia, legendaDoDisco, metaDoArtista, musicasDoArtista } from '../../lib/musicasDoArtista';
 import { useCorDoAmbiente } from '../../hooks/useCorDoAmbiente';
 import { degradeDaCorDaCapa } from '../../lib/profileImageCrop';
 import { useFotoDoArtista, useVizinhancaDoArtista } from '../../hooks/useVizinhancaDoArtista';
@@ -31,7 +31,8 @@ import { chaveDoTitulo } from '../../lib/albunsDoArtista';
 import { agruparPorArtista, chaveDeArtista, displayArtist, eDoArtista, extractArtist, tituloDaFaixa } from '../../lib/artistName';
 import { useArtistasFavoritos } from '../../state/artistasFavoritos';
 import { ArtistFavoritesSyncStatus } from '../../components/ArtistFavoritesSyncStatus';
-import { comCatalogo, garantirCatalogo, useCatalogoDeFaixas } from '../../state/catalogoDeFaixas';
+import { anoDoCatalogoDe, comCatalogo, garantirCatalogo, useCatalogoDeFaixas } from '../../state/catalogoDeFaixas';
+import { agruparOsQueContam } from '../../state/gruposDaBiblioteca';
 import { ordenarArtistas, ordenarFaixas } from '../../lib/ordenacao';
 import { useAuth } from '../../state/auth';
 import { correspondeAPesquisa } from '../../lib/searchText';
@@ -612,10 +613,11 @@ let rankingGuardado: { conta: string | undefined; mapa: Map<string, number>; jog
  * da biblioteca inteira e percorre-a toda, e só muda quando a biblioteca (a
  * mesma lista da cache) ou o catálogo mudam.
  */
-let gruposGuardados: { faixas: readonly Track[]; versao: unknown; grupos: ReturnType<typeof agruparPorArtista<Track>> } | null = null;
+let gruposGuardados: { faixas: readonly Track[]; versao: unknown; grupos: ReturnType<typeof agruparOsQueContam> } | null = null;
 function gruposDaBiblioteca(faixas: readonly Track[], versao: unknown) {
   if (gruposGuardados && gruposGuardados.faixas === faixas && gruposGuardados.versao === versao) return gruposGuardados.grupos;
-  const grupos = agruparPorArtista(faixas.map(comCatalogo));
+  // Só os artistas que contam (3/12): o canal de quem pôs o vídeo não tem cartão.
+  const grupos = agruparOsQueContam(faixas);
   gruposGuardados = { faixas, versao, grupos };
   return grupos;
 }
@@ -969,20 +971,25 @@ export function ArtistPage({ name, back, corNaJanela = false, ...props }: { name
   const infoDaBusca = useMemo(() => (doCanal ? null : infoDaPesquisa(outras.map((t) => ({
     videoId: t.sourceId, titulo: tituloDaFaixa(t), ...detalhesDaPesquisa[t.sourceId],
   })), chaveDoTitulo)), [doCanal, outras, detalhesDaPesquisa]);
-  const infoDaFaixa = useCallback((t: Track) => (pagina ? infoDe(pagina.info, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null)
-    ?? (infoDaBusca ? infoDe(infoDaBusca, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null), [pagina, infoDaBusca]);
+  // Sem ano na página do canal, o do catálogo (3/12, `comAnoDoCatalogo`).
+  const versaoDoCatalogo = useCatalogoDeFaixas((s) => s.versao);
+  const infoDaFaixa = useCallback((t: Track) => comAnoDoCatalogo((pagina ? infoDe(pagina.info, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null)
+    ?? (infoDaBusca ? infoDe(infoDaBusca, t.sourceId, tituloDaFaixa(t), chaveDoTitulo) : null), anoDoCatalogoDe(t)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a versão do catálogo muda o ano que o `anoDoCatalogoDe` lê
+  [pagina, infoDaBusca, versaoDoCatalogo]);
   // Uma lista só (16/11, pedido do João: "tudo o que é do artista deve estar
   // na mesma lista e obedecer aos filtros"): as tuas e as outras dele juntas,
   // pela ordem escolhida. As tuas continuam marcadas pelo coração da linha. As
   // outras só entram quando a fonte certa responder (a pesquisa pelo nome chega
   // antes do canal, e trocar uma pela outra mudava a lista debaixo do rato).
   // A mesma música do single e do álbum entra uma vez (30/11, `tituloDe`).
-  // As tuas em cima (1/12, o B1): as gostadas e as das tuas playlists, e depois o resto.
-  const musicas = useMemo(() => tuasPrimeiro(
-    ordenarMusicasDoArtista(musicasDoArtista(tracks, aProcurarMusicas ? [] : outrasSemRepetir, (t) => tituloDaFaixa(t)), ordem, infoDaFaixa),
-    (t) => chavesDaBiblioteca.has(`${t.source}:${t.sourceId}`)),
-    [tracks, outrasSemRepetir, aProcurarMusicas, ordem, infoDaFaixa, chavesDaBiblioteca]);
-  // As que só estão numa playlist: a linha diz porque estão em cima (o coração é das gostadas).
+  // Uma ordem só, para a lista toda (3/12, o João: "views mais altas abaixo das mais
+  // baixas"): as tuas em cima (1/12) partiam o "Most played" e o "Newest" em dois. As
+  // tuas continuam marcadas pelo coração; as sem número vão para o fim.
+  const musicas = useMemo(
+    () => ordenarMusicasDoArtista(musicasDoArtista(tracks, aProcurarMusicas ? [] : outrasSemRepetir, (t) => tituloDaFaixa(t)), ordem, infoDaFaixa),
+    [tracks, outrasSemRepetir, aProcurarMusicas, ordem, infoDaFaixa]);
+  // As que só estão numa playlist: a linha diz que são tuas (o coração é das gostadas).
   const guardadas = useSaved((s) => s.keys);
   const soNasPlaylists = useMemo(() => new Set(tracks.map((t) => `${t.source}:${t.sourceId}`).filter((k) => !guardadas.has(k))),
     [tracks, guardadas]);

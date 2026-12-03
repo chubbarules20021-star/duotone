@@ -777,8 +777,13 @@ function extrairBruto(
     if (antesDoTraco) return antesDoTraco;
   }
 
-  // 5) O canal contém um artista confirmado ("Juice WRLD Fanpage").
+  // 5) O canal contém um artista confirmado ("Juice WRLD Fanpage"). Uma LISTA no lugar
+  // do canal ("Future & Lil Uzi Vert", a linha de artistas do YouTube Music guardada
+  // como artista) dá o primeiro dela, e não o nome conhecido mais comprido (3/12:
+  // "Patek" ficava do Lil Uzi Vert).
   if (channel) {
+    const primeiroDoCanal = artistaPrincipal(clean(channel));
+    if (primeiroDoCanal !== clean(channel) && conhecidoComSeguranca(primeiroDoCanal, vocabulario)) return primeiroDoCanal;
     const encontrado = procurarNoTexto(channel, vocabulario);
     if (encontrado) return encontrado;
   }
@@ -1071,9 +1076,12 @@ function calcularArtista(
   const id = (t as { sourceId?: string }).sourceId;
   const doVideo = id ? artistasDosVideos.get(id) : undefined;
   const chaveDoTitulo = chaveDeArtista(doTitulo);
-  if (doVideo && (!chaveDoTitulo || ` ${chaveDeArtista(t.title)} `.includes(` ${chaveDoTitulo} `))) {
+  if (doVideo) {
     const nomes = doVideo.split(' & ');
     const chaves = nomes.map(chaveDeArtista);
+    // Desde 3/12 também quando o nome NÃO está no título (era o canal de quem pôs o
+    // vídeo, o último recurso): os nomes do YouTube Music já não trazem esse canal
+    // (`nomesDosArtistas`, só as páginas de artista), por isso ganham sempre a ele.
     if (!artistasDoNome(doTitulo, vocabulario).some((n) => chaves.includes(chaveDeArtista(n)))) {
       return canonizar(nomes[0]!, vocabulario) ?? nomes[0]!;
     }
@@ -1226,16 +1234,29 @@ export type GrupoDeArtista<T> = {
  */
 export function agruparPorArtista<T extends FaixaParaAprender>(
   faixas: readonly T[],
+  o: {
+    /**
+     * Os nomes de cada faixa, quando quem chama já os leu (3/12, os artistas que
+     * CONTAM, `criarLeitorDeArtistas`): uma lista vazia deixa a faixa fora da grelha
+     * (o canal de quem pôs o vídeo não é artista). Sem isto, o nome mostrado.
+     */
+    nomesDe?: (t: T) => readonly string[];
+  } = {},
 ): GrupoDeArtista<T>[] {
-  const vocabulario = aprenderVocabulario(faixas);
+  const vocabulario = o.nomesDe ? null : aprenderVocabulario(faixas);
   const grupos = new Map<string, GrupoDeArtista<T>>();
 
   for (const faixa of faixas) {
     // Uma lista ("DaBoii, OHGEESY, Fenix Flexin") entra no grupo de cada um
     // (30/11): era um cartão só, com a página dos três.
-    const mostrado = displayArtist(faixa, vocabulario);
-    const nomes = artistasDoNome(mostrado, vocabulario);
-    for (const nome of nomes.length ? nomes.slice(0, 6) : [mostrado]) {
+    let nomes: readonly string[];
+    if (o.nomesDe) nomes = o.nomesDe(faixa).slice(0, 6);
+    else {
+      const mostrado = displayArtist(faixa, vocabulario!);
+      const lidos = artistasDoNome(mostrado, vocabulario!);
+      nomes = lidos.length ? lidos.slice(0, 6) : [mostrado];
+    }
+    for (const nome of nomes) {
       const chave = chaveDeGrupo(nome);
       const grupo = grupos.get(chave);
       if (grupo) { if (grupo.faixas[grupo.faixas.length - 1] !== faixa) grupo.faixas.push(faixa); }
@@ -1411,4 +1432,193 @@ export function apenasDeConfianca<T>(
 ): T[] {
   if (confianca.size === 0) return [...candidatos];
   return candidatos.filter((c) => confianca.has(chaveDe(c)));
+}
+
+// ------------------------------- os artistas que CONTAM (3/12) ------------
+
+/**
+ * O artista que conta, para as estatísticas, o Your 2026, a grelha dos Artists e o
+ * gosto da Home (3/12, o João: "não me deve aparecer como artista a pessoa que
+ * publicou o vídeo"; o Your 2026 dele dizia 1,365 artistas novos).
+ *
+ * O `displayArtist` é o que se MOSTRA numa linha, e tem de dizer sempre alguma
+ * coisa: sem artista no título, o último recurso é o canal. Para mostrar serve; para
+ * CONTAR não, porque um canal de leaks, de letras ou de compilações (no histórico do
+ * João: "light", "Onlyfiles", "Palm Music", "999music", "ThaJuicePlug") passava a ser
+ * um artista com uma música. Aqui o canal só conta quando alguma coisa diz que ele é
+ * o artista:
+ *
+ *  1. a fonte (Spotify, Deezer, um import), os artistas que o YouTube Music deu ao
+ *     vídeo (só os de página de artista, `nomesDosArtistas`), um canal "- Topic" ou
+ *     VEVO, e o artista que se leu do título: contam sempre;
+ *  2. o canal como último recurso conta se o nome dele aparece como artista noutra
+ *     faixa (`confirmados`: um título "Yeat & Playboi Carti - ÜP OFF X" confirma o
+ *     canal "Yeat"), se o catálogo o confirmou, ou se o canal tem 2 músicas ou mais,
+ *     nenhuma de outro artista, e não tem nome de canal de uploads;
+ *  3. senão, o artista que o catálogo (Deezer) deu a ESTA faixa, se o houver;
+ *  4. senão não conta: a faixa toca e mostra-se como sempre, mas fica fora das contas.
+ *
+ * Como o Web Scrobbler e o ytmusicapi: o título e a linha de artistas do YouTube
+ * Music primeiro, o canal só com prova.
+ */
+export type OrigemDoArtista = 'fonte' | 'video' | 'oficial' | 'titulo' | 'canal' | 'catalogo' | 'nenhuma';
+
+export type LeituraDoArtista = {
+  /** Os artistas, o principal primeiro. Vazio se não há nenhum. */
+  nomes: string[];
+  /** As chaves (`chaveDeGrupo`) dos mesmos nomes. */
+  chaves: string[];
+  origem: OrigemDoArtista;
+  /** Se conta como artista. `false`: mostra-se, mas não entra nas contas. */
+  conta: boolean;
+};
+
+export type FaixaParaLer = FaixaParaAprender & { sourceId?: string };
+
+/** O artista que o catálogo partilhado deu a esta faixa (o `track_catalog`). */
+export type ArtistaDoCatalogo = (t: FaixaParaLer) => string | null | undefined;
+
+/** Um nome com cara de canal de uploads: nunca é artista sem outra prova. */
+const NOME_DE_CANAL_DE_UPLOADS_RE = /(?:music|musica|lyric|letra|leak|unreleased|records|recordings|beats|plug|vibes|playlist|mixes|archive|nation|compilation|uploads|fanpage|daily)|(?:^|[^a-z])(?:tv|hd|hq|fm|radio)(?:$|[^a-z])/i;
+
+/** Os convidados escritos no título: "(feat. X)", "ft. X, Y", "[with X]". */
+function convidadosDoTitulo(titulo: string): string[] {
+  const nomes: string[] = [];
+  const re = /(?:^|[\s([])(?:feat\.?|ft\.?|featuring|with)\s+([^)\]\-–—|]+)/gi;
+  for (const m of titulo.matchAll(re)) {
+    const lista = semSufixoDeVersao(m[1]!).replace(MARCA_DE_TITULO_RE, '').trim();
+    for (const parte of lista.split(/\s*(?:,|&|\+|\sand\s|\sx\s)\s*/i)) {
+      const nome = parte.replace(/\s*[([].*$/, '').trim();
+      if (nome.length >= 2 && nome.length <= 40 && !/^\d+$/.test(nome)) nomes.push(nome);
+    }
+  }
+  return nomes;
+}
+
+/** O nome está escrito no título (pela chave, por palavras inteiras, ou colado: "JuiceWrld"). */
+function estaNoTitulo(nome: string, titulo: string): boolean {
+  const k = chaveDeArtista(nome);
+  if (!k) return false;
+  if (` ${chaveDeArtista(titulo)} `.includes(` ${k} `)) return true;
+  const compacta = k.replace(/ /g, '');
+  return compacta.length >= 5 && chaveCompacta(titulo).includes(compacta);
+}
+
+/** Um nome que o catálogo (Deezer) confirmou como artista, ao ler a biblioteca. */
+export function confirmadoPeloCatalogo(nome: string): boolean {
+  return !!nomesDoCatalogo.get(chaveDeArtista(nome));
+}
+
+/**
+ * O leitor dos artistas de um conjunto de faixas (a biblioteca, ou o histórico de
+ * escutas). Aprende com elas TODAS de uma vez (o vocabulário, os nomes confirmados,
+ * os canais) e depois lê cada uma. Guarda as respostas: chamar duas vezes para a
+ * mesma faixa não refaz nada.
+ */
+export function criarLeitorDeArtistas(
+  faixas: readonly FaixaParaLer[],
+  o: { artistaDoCatalogo?: ArtistaDoCatalogo; vocabulario?: Vocabulario } = {},
+): (t: FaixaParaLer) => LeituraDoArtista {
+  const vocabulario = o.vocabulario ?? aprenderVocabulario(faixas);
+  type Base = { mostrado: string; nomes: string[]; origem: OrigemDoArtista };
+  const bases = new Map<string, Base>();
+  const chaveDaLeitura = (t: FaixaParaLer) => `${t.source ?? 'youtube'}|${t.sourceId ?? ''}|${t.title}|${t.artist ?? ''}`;
+
+  const base = (t: FaixaParaLer): Base => {
+    const k = chaveDaLeitura(t);
+    const sabida = bases.get(k);
+    if (sabida) return sabida;
+    const mostrado = displayArtist(t, vocabulario);
+    let nomes = mostrado && mostrado !== 'Unknown artist' ? artistasDaFaixa(t, vocabulario) : [];
+    let origem: OrigemDoArtista;
+    const doVideo = t.sourceId && (!t.source || t.source === 'youtube') ? artistasDosVideos.get(t.sourceId)?.split(' & ') : undefined;
+    if (!nomes.length) origem = 'nenhuma';
+    else if (t.source && t.source !== 'youtube') origem = 'fonte';
+    else if (doVideo?.some((n) => chaveDeArtista(n) === chaveDeArtista(nomes[0]))) origem = 'video';
+    else if (nomeDeFonteFiavel(t.artist)) origem = 'oficial';
+    else if (estaNoTitulo(nomes[0]!, t.title ?? '')) origem = 'titulo';
+    else origem = 'canal';
+    if (origem === 'canal' && t.artist && !nomes.some((n) => canalConfirma(n, t.artist) || chaveDeArtista(n) === chaveDeArtista(artistaPrincipal(t.artist!)))) {
+      // O nome mostrado não está no título nem é o canal (um nome que o vocabulário
+      // achou DENTRO do canal, "Juice WRLD Unreleased"): é do canal, mas confirmado.
+      origem = 'titulo';
+    }
+    nomes = nomes.slice(0, 6);
+    const b = { mostrado, nomes, origem };
+    bases.set(k, b);
+    return b;
+  };
+
+  // Primeira passagem: os nomes confirmados, e o que cada canal pôs.
+  const confirmados = new Set<string>();
+  type Canal = { titulos: Set<string>; deOutros: boolean };
+  const canais = new Map<string, Canal>();
+  const confirmar = (nome: string) => { const k = chaveDeGrupo(nome); if (k) confirmados.add(k); };
+  for (const t of faixas) {
+    const b = base(t);
+    if (b.origem !== 'canal' && b.origem !== 'nenhuma') b.nomes.forEach(confirmar);
+    for (const n of convidadosDoTitulo(t.title ?? '')) confirmar(canonizar(n, vocabulario) ?? n);
+    const doCatalogo = o.artistaDoCatalogo?.(t);
+    if (doCatalogo) artistasDoNome(doCatalogo, vocabulario).forEach(confirmar);
+    if ((t.source && t.source !== 'youtube') || !t.artist) continue;
+    const kc = chaveDeGrupo(artistaPrincipal(t.artist));
+    if (!kc) continue;
+    const c = canais.get(kc) ?? { titulos: new Set<string>(), deOutros: false };
+    c.titulos.add((t.title ?? '').trim().toLowerCase());
+    // Um vídeo do canal com OUTRO artista (no título ou pelo YouTube Music): o canal
+    // põe músicas de vários, é de uploads.
+    if ((b.origem === 'titulo' || b.origem === 'video') && b.nomes.length
+      && chaveDeGrupo(b.nomes[0]!) !== kc && !b.nomes.some((n) => canalConfirma(n, t.artist))) {
+      c.deOutros = true;
+    }
+    canais.set(kc, c);
+  }
+
+  const canalEDoArtista = (canal: string): boolean => {
+    const c = canais.get(chaveDeGrupo(artistaPrincipal(canal)));
+    return !!c && c.titulos.size >= 2 && !c.deOutros && !NOME_DE_CANAL_DE_UPLOADS_RE.test(canal);
+  };
+
+  // Um artista confirmado escrito colado no título ("Jack and Jill JuiceWrld (AMV)"),
+  // que o vocabulário não apanha por palavras. O mais comprido, e só com 5 letras ou mais.
+  const graficos = new Map<string, string>();
+  for (const t of faixas) for (const n of base(t).origem === 'canal' ? [] : base(t).nomes) {
+    const c = chaveCompacta(n);
+    if (c.length >= 5 && !graficos.has(c)) graficos.set(c, n);
+  }
+  const confirmadoColadoNoTitulo = (titulo: string): string | null => {
+    const texto = chaveCompacta(titulo);
+    let melhor: string | null = null;
+    for (const [c, n] of graficos) if (texto.includes(c) && (!melhor || c.length > chaveCompacta(melhor).length)) melhor = n;
+    return melhor;
+  };
+
+  const leituras = new Map<string, LeituraDoArtista>();
+  const comChaves = (nomes: string[], origem: OrigemDoArtista, conta: boolean): LeituraDoArtista =>
+    ({ nomes, chaves: nomes.map(chaveDeGrupo), origem, conta });
+
+  return (t: FaixaParaLer): LeituraDoArtista => {
+    const k = chaveDaLeitura(t);
+    const sabida = leituras.get(k);
+    if (sabida) return sabida;
+    const b = base(t);
+    let leitura: LeituraDoArtista;
+    if (b.origem === 'nenhuma') {
+      const doCatalogo = o.artistaDoCatalogo?.(t);
+      leitura = doCatalogo ? comChaves(artistasDoNome(doCatalogo, vocabulario).slice(0, 6), 'catalogo', true) : comChaves([], 'nenhuma', false);
+    } else if (b.origem !== 'canal') {
+      leitura = comChaves(b.nomes, b.origem, true);
+    } else {
+      const certos = b.nomes.filter((n) => confirmados.has(chaveDeGrupo(n)) || confirmadoPeloCatalogo(n));
+      const doCatalogo = o.artistaDoCatalogo?.(t);
+      const colado = certos.length ? null : confirmadoColadoNoTitulo(t.title ?? '');
+      if (certos.length) leitura = comChaves(certos, 'canal', true);
+      else if (colado) leitura = comChaves([colado], 'titulo', true);
+      else if (t.artist && canalEDoArtista(t.artist)) leitura = comChaves(b.nomes, 'canal', true);
+      else if (doCatalogo) leitura = comChaves(artistasDoNome(doCatalogo, vocabulario).slice(0, 6), 'catalogo', true);
+      else leitura = comChaves(b.nomes, 'canal', false);
+    }
+    leituras.set(k, leitura);
+    return leitura;
+  };
 }
