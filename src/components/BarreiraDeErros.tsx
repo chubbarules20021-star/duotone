@@ -24,7 +24,7 @@ type Props = {
   discreta?: boolean;
 };
 
-type Estado = { falhou: boolean; tentativas: number };
+type Estado = { falhou: boolean; tentativas: number; diagnostico?: string };
 
 const TENTATIVAS_SOZINHA = 3;
 const ESPERA_ANTES_DE_TENTAR_MS = 1500;
@@ -37,7 +37,11 @@ export class BarreiraDeErros extends React.Component<Props, Estado> {
     return { falhou: true };
   }
 
-  componentDidCatch(erro: unknown): void {
+  componentDidCatch(erro: unknown, info: React.ErrorInfo): void {
+    if (!this.props.discreta) {
+      const mensagem = erro instanceof Error ? `${erro.name}: ${erro.message}` : String(erro);
+      this.setState({ diagnostico: `${this.props.onde}\n${mensagem}\n${(info.componentStack ?? '').split('\n').slice(0, 7).join('\n')}`.slice(0, 900) });
+    }
     reportarErro(erro, this.props.onde);
     if (this.props.discreta && this.state.tentativas < TENTATIVAS_SOZINHA) {
       if (this.relogio) clearTimeout(this.relogio);
@@ -47,7 +51,7 @@ export class BarreiraDeErros extends React.Component<Props, Estado> {
 
   componentDidUpdate(anterior: Props): void {
     if (this.state.falhou && anterior.chave !== this.props.chave) {
-      this.setState({ falhou: false, tentativas: 0 });
+      this.setState({ falhou: false, tentativas: 0, diagnostico: undefined });
     }
   }
 
@@ -57,7 +61,7 @@ export class BarreiraDeErros extends React.Component<Props, Estado> {
 
   private recarregar = (): void => {
     this.relogio = null;
-    this.setState((s) => ({ falhou: false, tentativas: s.tentativas + 1 }));
+    this.setState((s) => ({ falhou: false, tentativas: s.tentativas + 1, diagnostico: undefined }));
   };
 
   render(): React.ReactNode {
@@ -67,6 +71,8 @@ export class BarreiraDeErros extends React.Component<Props, Estado> {
       <View style={estilos.caixa} accessibilityRole="alert">
         <Text style={estilos.titulo}>Something went wrong on this screen</Text>
         <Text style={estilos.texto}>The music keeps playing. The problem was reported.</Text>
+        <Text selectable style={estilos.texto}>V13 diagnostic build — {this.props.onde}</Text>
+        {this.state.diagnostico ? <Text selectable style={estilos.diagnostico}>{this.state.diagnostico}</Text> : null}
         <Pressable
           onPress={this.recarregar}
           accessibilityRole="button"
@@ -89,6 +95,7 @@ const estilos = StyleSheet.create({
   },
   titulo: { color: colors.text, fontSize: 17, fontWeight: '600', textAlign: 'center' },
   texto: { color: colors.textSecondary, fontSize: 14, textAlign: 'center' },
+  diagnostico: { color: colors.text, fontSize: 12, maxWidth: '100%', textAlign: 'left' },
   botao: {
     marginTop: spacing.sm,
     paddingHorizontal: spacing.xl,
