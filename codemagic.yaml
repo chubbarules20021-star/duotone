@@ -1,6 +1,6 @@
 workflows:
-  carplay-v13:
-    name: Duotone V13 CarPlay unsigned IPA
+  carplay-v14:
+    name: Duotone V14 CarPlay 7.8.0
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -38,16 +38,16 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V13-Hotfix2.ipa
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V14.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-CarPlay-V13-Hotfix2.ipa build-diagnostics/Duotone-CarPlay-V13-Hotfix2.ipa
+          cp ios/wax-output/Duotone-CarPlay-V14.ipa build-diagnostics/Duotone-CarPlay-V14.ipa
           cd build-diagnostics
-          zip -0 Duotone-CarPlay-V13-iPhone.zip Duotone-CarPlay-V13-Hotfix2.ipa
-          unzip -t Duotone-CarPlay-V13-iPhone.zip
+          zip -0 Duotone-CarPlay-V14-iPhone.zip Duotone-CarPlay-V14.ipa
+          unzip -t Duotone-CarPlay-V14-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-CarPlay-V13-iPhone.zip
+      - build-diagnostics/Duotone-CarPlay-V14-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-CarPlay-V13-Hotfix2.ipa
+      - ios/wax-output/Duotone-CarPlay-V14.ipa

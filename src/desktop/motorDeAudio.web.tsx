@@ -42,6 +42,11 @@ import { primeiraNota } from '../lib/tocarEnquantoDescarrega';
 import { registar as registarEvento } from '../lib/eventos';
 import { tituloDaFaixa } from '../lib/artistName';
 import { posicaoDeArranque } from '../lib/handoff';
+import { deveAgendar, descreverPlano, duracaoDaPassagem, impedimentoDoAutomix, planoDoAutomix, preparacaoDaCurva, type PlanoDoAutomix } from '../lib/automix';
+import { ACERTO_ATE_S, acertoDaEntrada, arranqueDaEntrada, curvasDoAutomix, esperadaDaEntrada, passoDaRampa, taxaDaDobra } from '../lib/automixNoPc';
+import { automixAVista } from '../lib/duasLuas';
+import { analisarRitmoComDiagnostico, definirLeitorDasJanelas } from '../lib/ritmoGuardado';
+import { agendarCurvas, lerJanelasNoPc, zerarCortes } from './automixNoPc.web';
 import type { Track } from '../types';
 
 const ponte = (): any => (typeof window !== 'undefined' ? (window as any).duotoneDesktop : undefined);
@@ -59,6 +64,8 @@ let fetchLigado = false;
 function ligarOFetch(): void {
   if (fetchLigado) return;
   fetchLigado = true;
+  // O AutoMix no PC (2/12): o ritmo lê-se do ficheiro que a casca serve.
+  definirLeitorDasJanelas(lerJanelasNoPc);
   // Sem a sonda de 2 bytes: um URL morto dá erro no `<audio>` e a faixa vai pelo IFrame.
   definirSondaDaCascata(false);
   definirFetchDoYouTube(async (url, init) => {
@@ -153,7 +160,12 @@ function ligarResolverComORato(): void {
 // página: o `createMediaElementSource` só pode ser chamado uma vez por elemento.
 // Os faders entram no grafo do `EQ_INSTALAR` do main.cjs. A voz ATIVA é a que
 // fala com a loja; a outra prepara a seguinte para o crossfade.
-type Voz = { audio: HTMLAudioElement; fader: GainNode; id: string | null };
+/**
+ * `cortes`: os dez filtros da passagem do AutoMix (2/12), nas bandas do EQ, entre
+ * o fader e o EQ da pessoa (que é um só para as duas vozes). A zero fora de uma
+ * passagem; nela, a troca dos graves e o filtro de DJ (`ganhosComPassagem`).
+ */
+type Voz = { audio: HTMLAudioElement; fader: GainNode; cortes: BiquadFilterNode[]; id: string | null };
 type Grafo = {
   ctx: AudioContext; vozes: [Voz, Voz]; ativa: 0 | 1; filtros: BiquadFilterNode[]; margem: GainNode; limitador: DynamicsCompressorNode;
   /**
@@ -217,8 +229,15 @@ function oGrafo(): Grafo {
     const fader = ctx.createGain();
     fader.gain.value = ganho;
     ctx.createMediaElementSource(audio).connect(fader);
-    fader.connect(filtros[0]);
-    return { audio, fader, id: null };
+    const cortes = bandas.map((f, i) => {
+      const b = ctx.createBiquadFilter();
+      b.type = tipos[i]; b.frequency.value = f; b.Q.value = 1; b.gain.value = 0;
+      return b;
+    });
+    cortes.reduce((antes, b) => { antes.connect(b); return b; });
+    fader.connect(cortes[0]);
+    cortes[cortes.length - 1].connect(filtros[0]);
+    return { audio, fader, cortes, id: null };
   };
   grafo = { ctx, vozes: [voz(1), voz(0)], ativa: 0, filtros, margem, limitador, eqAtivo: false };
   instalarLimitadorNovo(grafo);
@@ -272,6 +291,7 @@ function faderEm(g: Grafo, v: Voz, valor: number): void {
 /** Cala uma voz e larga o que tinha carregado (a memória e a ligação ao googlevideo). */
 function largarVoz(g: Grafo, v: Voz): void {
   faderEm(g, v, 0);
+  zerarCortes(g.ctx, v.cortes);
   v.id = null;
   try { v.audio.pause(); } catch { /* já parada */ }
   if (v.audio.getAttribute('src')) {
@@ -379,6 +399,34 @@ const ESPERA_PELA_ENTREGA_MS = 3000;
 type Seguinte = { sourceId: string; pronta: boolean; rate: number; falhou?: boolean; inicioS?: number };
 
 /**
+ * O AutoMix (2/12): a seguinte prepara-se mais cedo, para haver tempo de ler o
+ * ritmo das duas antes do instante do plano (que pode ser bem antes do fim, no
+ * fim de uma frase). O mesmo do iPhone (`prepararSeguinte`: mais 45 s).
+ */
+const AVANCO_DO_AUTOMIX_S = 45;
+/** Depois de uma passagem na batida, a que entrou volta à velocidade dela nisto (sem degrau). */
+const RAMPA_DA_VELOCIDADE_MS = 8000;
+
+/** O plano entre a faixa que toca e a seguinte, e onde vai. */
+type EstadoDoAutomix = { de: string; para: string; estado: 'a-calcular' | 'pronto' | 'agendado' | 'falhou'; plano: PlanoDoAutomix | null; desde?: number };
+/** Uma leitura do ritmo pendurada (a rede, o ficheiro) não segura a passagem mais do que isto. */
+const PRAZO_DO_PLANO_MS = 20_000;
+/** Uma passagem do AutoMix agendada: os tempos no relógio do `AudioContext`. */
+type PassagemDoAutomix = {
+  plano: PlanoDoAutomix;
+  /** O instante marcado (o "um" da que entra). */
+  instante: number;
+  /** Quando a que entra arranca, calada, para acertar a fase antes do instante. */
+  arrancaEm: number;
+  arrancou: boolean;
+  taxaSai: number;
+  /** A velocidade dela vezes o acerto do andamento (`acertoEntra`). */
+  taxaEntra: number;
+  /** À vista e longe demais: deixa-se de puxar a fase. */
+  desistiu: boolean;
+};
+
+/**
  * O motor de uma faixa. `aoFalhar` passa-a ao IFrame.
  *
  * O CROSSFADE (21/11), porta do do IFrame (`YouTubePlayerView.web.tsx`) com as
@@ -407,8 +455,12 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
   const renovacaoRef = useRef<{ id: string; vezes: number; renovar: (() => Promise<string | null>) | null } | null>(null);
   /** A faixa preparada na voz em espera; `pronta` quando já pode soar. */
   const seguinteRef = useRef<Seguinte | null>(null);
-  /** Há uma passagem a decorrer (a duração do fade dela). */
-  const passagemRef = useRef<{ fade: number } | null>(null);
+  /** Há uma passagem a decorrer (a duração do fade dela, e o plano se for do AutoMix). */
+  const passagemRef = useRef<{ fade: number; automix?: PassagemDoAutomix } | null>(null);
+  /** O plano do AutoMix para a seguinte (2/12). */
+  const automixRef = useRef<EstadoDoAutomix | null>(null);
+  /** A que entrou numa passagem na batida volta à velocidade dela devagar (`RAMPA_DA_VELOCIDADE_MS`). */
+  const rampaRef = useRef<{ id: string; de: number; para: number; inicio: number } | null>(null);
   /** A passagem acabou e pediu o `ended`; à espera que a loja mude de faixa. */
   const entregaRef = useRef<{ deQual: string } | null>(null);
   /** Já se saltou para o fim por causa do fim marcado à mão (1/12): uma vez por chegada. */
@@ -447,30 +499,53 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
     alinharRef.current = { id, saltou: false, prazo: setTimeout(soltarAlinhamento, PRAZO_DO_ALINHAMENTO_MS) };
   }, [soltarAlinhamento]);
 
+  /**
+   * O que uma passagem do AutoMix deixou nas vozes: os cortes agendados e a dobra
+   * da que sai (2/12). A que entrava volta à velocidade dela.
+   */
+  const desfazerAutomixNasVozes = React.useCallback((p: PassagemDoAutomix | undefined) => {
+    if (!p) return;
+    const g = oGrafo();
+    zerarCortes(g.ctx, ativa(g).cortes);
+    zerarCortes(g.ctx, emEspera(g).cortes);
+    try { ativa(g).audio.playbackRate = p.taxaSai; } catch { /* sem fonte */ }
+    try { emEspera(g).audio.playbackRate = seguinteRef.current?.rate ?? 1; } catch { /* sem fonte */ }
+  }, []);
+
   /** A que entrava cala-se e para; a que sai volta ao seu nível. `rebobinar`: a preparada volta ao 0. */
   const abortarPassagem = React.useCallback((rebobinar: boolean) => {
     const g = oGrafo();
-    if (passagemRef.current) desfazerPassagem();
+    const p = passagemRef.current;
+    if (p) desfazerPassagem();
     passagemRef.current = null;
+    desfazerAutomixNasVozes(p?.automix);
+    // Uma entrada do AutoMix desfeita (uma pausa, um salto): antes do instante o
+    // plano volta a valer; depois, o fim desta faixa fica com o crossfade (como no iPhone).
+    const a = automixRef.current;
+    if (p?.automix && a && a.plano === p.automix.plano) {
+      const antes = ativa(g).audio.currentTime < p.automix.plano.inicioS - preparacaoDaCurva(p.automix.plano.curva) - 0.4;
+      a.estado = antes ? 'pronto' : 'falhou';
+    }
     const e = emEspera(g);
     faderEm(g, e, 0);
     try { e.audio.pause(); } catch { /* já parada */ }
     // De volta ao início dela: o marcado à mão, se tiver (1/12).
     if (rebobinar) { try { e.audio.currentTime = seguinteRef.current?.inicioS ?? 0; } catch { /* sem metadados */ } }
     faderEm(g, ativa(g), 1);
-  }, []);
+  }, [desfazerAutomixNasVozes]);
 
   /** A preparada deixou de servir (outra faixa, fila mexida): calada e largada. */
   const largarSeguinte = React.useCallback(() => {
     const g = oGrafo();
     if (!seguinteRef.current && !passagemRef.current && !entregaRef.current && !emEspera(g).id) return;
     if (passagemRef.current) desfazerPassagem();
+    desfazerAutomixNasVozes(passagemRef.current?.automix);
     passagemRef.current = null;
     seguinteRef.current = null;
     entregaRef.current = null;
     largarVoz(g, emEspera(g));
     faderEm(g, ativa(g), 1);
-  }, []);
+  }, [desfazerAutomixNasVozes]);
 
   /** Carrega a seguinte na voz em espera, calada. Uma falha não se repete: a vez dela vai pelo caminho de sempre. */
   const prepararSeguinte = React.useCallback((t: Track) => {
@@ -499,7 +574,8 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
 
   /** A passagem chegou ao fim: a fila avança pelo `ended` de sempre. */
   const terminarPassagem = React.useCallback(() => {
-    if (!passagemRef.current) return;
+    const p = passagemRef.current;
+    if (!p) return;
     passagemRef.current = null;
     const g = oGrafo();
     const deQual = faixaRef.current.sourceId;
@@ -509,6 +585,14 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
     const sai = ativa(g);
     faderEm(g, sai, 0);
     try { sai.audio.pause(); } catch { /* já parada */ }
+    if (p.automix) {
+      // As curvas acabaram (a que entra sem cortes); nada fica agendado nas duas.
+      zerarCortes(g.ctx, emEspera(g).cortes);
+      zerarCortes(g.ctx, sai.cortes);
+      // A que entrou vem com o andamento acertado: volta ao dela devagar, depois de a fila mudar.
+      const e = emEspera(g);
+      if (e.id) rampaRef.current = { id: e.id, de: e.audio.playbackRate, para: e.audio.playbackRate, inicio: 0 };
+    }
     usePlayer.getState()._onYtStateChange('ended');
     // Rede de segurança: a fila não avançou para a preparada.
     setTimeout(() => {
@@ -518,6 +602,193 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       largarSeguinte();
     }, ESPERA_PELA_ENTREGA_MS);
   }, [largarSeguinte]);
+
+  /**
+   * O plano do AutoMix entre a que toca e a seguinte preparada (2/12, o do iPhone:
+   * `calcularPlanoDoAutomix` do YouTubePlayerView.tsx). O ritmo das duas vem do
+   * `ritmoGuardado` (guardado, ou lido agora do ficheiro: `lerJanelasNoPc`). A que
+   * sai lê-se do disco; só sem ela lá (à última hora) pela casca, que a vai buscar.
+   * A seguinte já está registada na casca (`prepararSeguinte`): ler `/audio/<id>`
+   * inteira também a deixa guardada em disco. Sem plano fica o crossfade.
+   */
+  const calcularPlanoDoAutomix = React.useCallback(async (seguinte: Track, duracao: number, suaveS: number) => {
+    const g = oGrafo();
+    const de = faixaRef.current.sourceId;
+    const para = seguinte.sourceId;
+    const pedido: EstadoDoAutomix = { de, para, estado: 'a-calcular', plano: null, desde: Date.now() };
+    automixRef.current = pedido;
+    let plano: PlanoDoAutomix | null = null;
+    let motivo = 'plan has no usable transition';
+    try {
+      const taxaSai = ativa(g).audio.playbackRate || 1;
+      const taxaEntra = seguinteRef.current?.rate ?? velocidadeDaFaixa(seguinte);
+      // Com o início ou o fim marcados à mão (1/12) fica o crossfade, como no iPhone.
+      const impedimento = corteAoTocar(faixaRef.current) || corteAoTocar(seguinte)
+        ? 'start or end set by hand'
+        : impedimentoDoAutomix({
+          duracaoS: duracao > 0 ? duracao : null, rateSai: taxaSai, rateEntra: taxaEntra,
+          localSai: true, localEntra: true, hls: false, comVelocidade: true,
+        });
+      if (impedimento) motivo = impedimento;
+      else {
+        let caminhoSai: string | null = null;
+        try { caminhoSai = (await ponte()?.audioNaCache(de))?.caminho ?? null; } catch { caminhoSai = null; }
+        const sai = await analisarRitmoComDiagnostico(de, caminhoSai ?? `/audio/${de}`);
+        const entra = await analisarRitmoComDiagnostico(para, `/audio/${para}`);
+        plano = planoDoAutomix({
+          sai: sai.ritmo?.fim ?? null,
+          entra: entra.ritmo?.inicio ?? null,
+          fimMusicalS: null,
+          duracaoSaiS: duracao,
+          suaveS,
+          taxaSai,
+          taxaEntra,
+          // O `<audio>` da que entra toca a qualquer velocidade: pode acertar o andamento.
+          podeAcertar: true,
+        });
+        const faltas: string[] = [];
+        if (!sai.ritmo?.fim) faltas.push(`current: ${sai.motivo ?? 'end has no usable rhythm (silence, steady sound or less than 8s)'}`);
+        if (!entra.ritmo?.inicio) faltas.push(`next: ${entra.motivo ?? 'start has no usable rhythm (silence, steady sound or less than 8s)'}`);
+        motivo = faltas.length ? faltas.join('; ') : `no room for transition (duration ${duracao}s, musical end ${sai.ritmo?.fim?.somS}s)`;
+      }
+    } catch (e: unknown) {
+      plano = null;
+      motivo = `planning failed while reading the audio (${String(e)})`;
+    }
+    // Uma resposta de uma passagem antiga não substitui a da fila atual.
+    if (automixRef.current !== pedido) return;
+    if (faixaRef.current.sourceId !== de || usePlayer.getState().proximaFaixaParaOMotor()?.sourceId !== para) {
+      automixRef.current = null;
+      return;
+    }
+    automixRef.current = { de, para, estado: plano ? 'pronto' : 'falhou', plano };
+    registarNaFila(plano ? `${de} -> ${para}: ${descreverPlano(plano)} (PC)`
+      : `${de} -> ${para}: automix without a plan: ${motivo} (crossfade instead, PC)`);
+  }, []);
+
+  /**
+   * Marca a passagem no relógio do áudio (2/12): as curvas das duas vozes de uma
+   * vez (`setValueCurveAtTime`), e a que entra no ponto dela, à velocidade dela
+   * (com o acerto do andamento), para arrancar calada um segundo antes do
+   * instante (`arranqueDaEntrada`) e acertar a fase (`cuidarDoAutomix`).
+   */
+  const agendarAutomix = React.useCallback((seguinte: Track, plano: PlanoDoAutomix) => {
+    const a = automixRef.current;
+    if (!a) return;
+    const g = oGrafo();
+    const sai = ativa(g);
+    const entra = emEspera(g);
+    const prep = seguinteRef.current;
+    if (!prep?.pronta || prep.falhou || entra.id !== seguinte.sourceId) { a.estado = 'falhou'; return; }
+    a.estado = 'agendado';
+    const st = usePlayer.getState();
+    const taxaSai = sai.audio.playbackRate || 1;
+    const taxaEntra = (prep.rate || 1) * plano.acertoEntra;
+    const agora = g.ctx.currentTime;
+    // O instante marcado no relógio do áudio: as duas vozes passam pelo mesmo grafo,
+    // por isso o atraso até à saída é o mesmo para as duas.
+    const instante = agora + (plano.inicioS - sai.audio.currentTime) / taxaSai;
+    const curvas = curvasDoAutomix(plano, -preparacaoDaCurva(plano.curva));
+    const quando = instante + curvas.deS / taxaSai;
+    const segundos = (curvas.ateS - curvas.deS) / taxaSai;
+    agendarCurvas(sai, curvas.sai, quando, segundos);
+    agendarCurvas(entra, curvas.entra, quando, segundos);
+    const { avancoS, posicaoS } = arranqueDaEntrada(plano, taxaEntra);
+    try { entra.audio.currentTime = posicaoS; } catch { /* sem metadados: o acerto corrige */ }
+    entra.audio.playbackRate = taxaEntra;
+    (entra.audio as any).preservesPitch = false;
+    entra.audio.volume = volumeDoMotor(st.volume);
+    passagemRef.current = {
+      fade: plano.duracaoS,
+      automix: { plano, instante, arrancaEm: instante - avancoS, arrancou: false, taxaSai, taxaEntra, desistiu: false },
+    };
+    void g.ctx.resume().catch(() => {});
+    // As Duas luas (C9): andam sozinhas a partir do instante.
+    anunciarPassagem({
+      de: faixaRef.current.sourceId, para: seguinte,
+      comecaEm: Date.now() + Math.max(0, instante - agora) * 1000,
+      duracaoMs: (plano.duracaoS * 1000) / taxaSai,
+      automix: automixAVista(plano),
+    });
+    registarNaFila(`${faixaRef.current.sourceId}: automix scheduled (${plano.tipo}, PC)`);
+  }, []);
+
+  /**
+   * Com a seguinte preparada, o AutoMix trata desta passagem (ou está a preparar-se
+   * para ela), ou fica o crossfade? (O `automixTrataDela` do iPhone.)
+   */
+  const automixTrata = React.useCallback((seguinte: Track, posicao: number, duracao: number, suaveS: number): boolean => {
+    const g = oGrafo();
+    const prep = seguinteRef.current;
+    // Sem a seguinte registada na voz em espera não há o que ler: decide o crossfade.
+    if (!prep || prep.sourceId !== seguinte.sourceId || prep.falhou || emEspera(g).id !== seguinte.sourceId) return false;
+    const a = automixRef.current;
+    if (!a || a.de !== faixaRef.current.sourceId || a.para !== seguinte.sourceId) {
+      void calcularPlanoDoAutomix(seguinte, duracao, suaveS);
+      return true;
+    }
+    if (a.estado === 'a-calcular' && Date.now() - (a.desde ?? 0) > PRAZO_DO_PLANO_MS) {
+      a.estado = 'falhou';
+      registarNaFila(`${a.de} -> ${a.para}: automix plan took too long (crossfade instead, PC)`);
+      return false;
+    }
+    if (a.estado === 'a-calcular' || a.estado === 'agendado') return true;
+    if (a.estado !== 'pronto' || !a.plano) return false;
+    const falta = a.plano.inicioS - preparacaoDaCurva(a.plano.curva) - posicao;
+    if (!prep.pronta) return falta > 0.4;
+    if (deveAgendar(a.plano, posicao)) {
+      agendarAutomix(seguinte, a.plano);
+      return true;
+    }
+    // Ainda falta para a hora: espera por ela. Já passou (um salto, um evento atrasado): fica o crossfade.
+    if (falta > 0.4) return true;
+    a.estado = 'falhou';
+    registarNaFila(`${faixaRef.current.sourceId}: automix too late (${posicao.toFixed(2)}s, planned ${a.plano.inicioS.toFixed(2)}s; crossfade instead, PC)`);
+    return false;
+  }, [agendarAutomix, calcularPlanoDoAutomix]);
+
+  /**
+   * Uma passagem do AutoMix a decorrer, a cada `timeupdate` (~4 por segundo): a que
+   * entra arranca calada na hora, a fase acerta-se até `ACERTO_ATE_S` depois do
+   * instante (calada pode saltar; à vista só a velocidade, no máximo 2 %), a que
+   * sai dobra-se se o plano o pedir, e no fim a fila avança.
+   */
+  const cuidarDoAutomix = React.useCallback((p: PassagemDoAutomix, posicao: number, repeatUma: boolean) => {
+    const g = oGrafo();
+    const { plano } = p;
+    const sai = ativa(g);
+    const entra = emEspera(g);
+    const agora = g.ctx.currentTime;
+    // Em segundos da que sai desde o instante marcado.
+    const decorrido = posicao - plano.inicioS;
+    if (repeatUma || decorrido < -preparacaoDaCurva(plano.curva) - 1.5) { abortarPassagem(true); return; }
+    if (!p.arrancou && agora >= p.arrancaEm - 0.05) {
+      p.arrancou = true;
+      entra.audio.play().catch(() => abortarPassagem(true));
+    }
+    if (p.arrancou && !p.desistiu && decorrido <= ACERTO_ATE_S) {
+      const esperada = esperadaDaEntrada(plano, posicao, p.taxaSai, p.taxaEntra);
+      const acerto = acertoDaEntrada(entra.audio.currentTime - esperada, agora < p.instante);
+      if (acerto.saltar) {
+        try { entra.audio.currentTime = Math.max(0, esperada); } catch { /* fica onde está */ }
+        entra.audio.playbackRate = p.taxaEntra;
+      } else if (acerto.desistir) {
+        p.desistiu = true;
+        entra.audio.playbackRate = p.taxaEntra;
+        registarNaFila(`${faixaRef.current.sourceId}: automix phase off by ${(entra.audio.currentTime - esperada).toFixed(3)}s at the cut, left as it is (PC)`);
+      } else {
+        entra.audio.playbackRate = p.taxaEntra * acerto.taxa;
+      }
+    } else if (p.arrancou && Math.abs(entra.audio.playbackRate - p.taxaEntra) > 1e-4) {
+      entra.audio.playbackRate = p.taxaEntra;
+    }
+    // A dobra da que sai (só na cauda e no suave, com as tonalidades a chocar).
+    if (plano.semitons && decorrido >= 0) {
+      const taxa = taxaDaDobra(plano.semitons, p.taxaSai, decorrido, plano.duracaoS);
+      if (Math.abs(sai.audio.playbackRate - taxa) > 1e-4) sai.audio.playbackRate = taxa;
+    }
+    if (decorrido >= plano.duracaoS || agora >= p.instante + plano.duracaoS / p.taxaSai + 0.25) terminarPassagem();
+  }, [abortarPassagem, terminarPassagem]);
 
   /** O crossfade, a cada `timeupdate` da voz ativa (~4 por segundo, também escondida). */
   const cuidarDaPassagem = React.useCallback((posicao: number, duracao: number) => {
@@ -547,9 +818,12 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       }
       return;
     }
-    // Longe do fim não há nada a decidir (são ~4 leituras por segundo).
-    const fade = st.crossfadeSegundos ?? 0;
-    const longe = duracao > 0 ? fimQueConta - posicao > Math.max(0, fade) + ANTECEDENCIA_DO_PC_S + 2 : fade <= 0;
+    // Longe do fim não há nada a decidir (são ~4 leituras por segundo). Com o
+    // AutoMix (2/12) a passagem dura o que ele diz (sem crossfade, a suave de 6 s),
+    // e a seguinte prepara-se mais cedo, para ler o ritmo das duas a tempo.
+    const fade = duracaoDaPassagem({ automix: st.automix, crossfadeSegundos: st.crossfadeSegundos ?? 0 });
+    const avanco = ANTECEDENCIA_DO_PC_S + (st.automix ? AVANCO_DO_AUTOMIX_S : 0);
+    const longe = duracao > 0 ? fimQueConta - posicao > Math.max(0, fade) + avanco + 2 : fade <= 0;
     if (!passagemRef.current && !seguinteRef.current && longe) return;
     const seguinte = st.proximaFaixaParaOMotor();
     const prep = seguinteRef.current;
@@ -571,6 +845,7 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       mesmoDisco: seguemNoMesmoDisco(faixaRef.current, seguinte),
     };
     const passagem = passagemRef.current;
+    if (passagem?.automix) { cuidarDoAutomix(passagem.automix, posicao, c.repeatUma); return; }
     if (passagem) {
       const decorrido = decorridoDaPassagem({ ...c, duracaoDoFade: passagem.fade });
       if (decorrido < -0.5 || c.repeatUma) { abortarPassagem(true); return; }
@@ -582,7 +857,9 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
     // a seguinte prepara-se na mesma: no `ended` troca-se de voz sem carregar
     // nada, e a música seguinte entra logo (21/11; num disco ao vivo, sem buraco).
     const semPassagem = !podeCrossfade(c) && c.temFaixaSeguinte && !c.repeatUma && posicao > 0 && duracao > 0 && fimQueConta - posicao <= ANTECEDENCIA_DO_PC_S;
-    if (seguinte && !seguinteRef.current && (devePrepararSeguinte(c, ANTECEDENCIA_DO_PC_S) || semPassagem)) prepararSeguinte(seguinte);
+    if (seguinte && !seguinteRef.current && (devePrepararSeguinte(c, avanco) || semPassagem)) prepararSeguinte(seguinte);
+    // O AutoMix primeiro (2/12): com plano, a passagem é dele; sem plano, o crossfade de sempre.
+    if (seguinte && st.automix && c.temFaixaSeguinte && !c.repeatUma && !c.mesmoDisco && automixTrata(seguinte, posicao, duracao, fade)) return;
     if (seguinte && deveComecarCrossfade(c)) {
       const e = emEspera(g);
       const rate = seguinteRef.current?.rate ?? 1;
@@ -598,7 +875,7 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       // As Duas luas (C9): daqui em diante andam sozinhas, o motor só diz se a desfaz.
       anunciarPassagem({ de: faixaRef.current.sourceId, para: seguinte, comecaEm: Date.now(), duracaoMs: (c.duracaoDoFade * 1000) / velocidade, automix: null });
     }
-  }, [abortarPassagem, largarSeguinte, prepararSeguinte, terminarPassagem]);
+  }, [abortarPassagem, automixTrata, cuidarDoAutomix, largarSeguinte, prepararSeguinte, terminarPassagem]);
   const cuidarRef = useRef(cuidarDaPassagem);
   cuidarRef.current = cuidarDaPassagem;
 
@@ -708,6 +985,16 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       if (!daAtiva(ev) || ativa(g).id !== faixaRef.current.sourceId) return;
       progresso();
       const a = ativa(g).audio;
+      // A rampa da velocidade depois de uma passagem na batida (2/12).
+      const rampa = rampaRef.current;
+      if (rampa && rampa.inicio > 0) {
+        if (rampa.id !== faixaRef.current.sourceId) rampaRef.current = null;
+        else {
+          const decorridoMs = performance.now() - rampa.inicio;
+          a.playbackRate = passoDaRampa(rampa.de, rampa.para, decorridoMs, RAMPA_DA_VELOCIDADE_MS);
+          if (decorridoMs >= RAMPA_DA_VELOCIDADE_MS) rampaRef.current = null;
+        }
+      }
       const duracao = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (faixaRef.current.durationSeconds || 0);
       cuidarRef.current(a.currentTime, duracao);
       // A voz a andar confirma o som (22/11), como no IFrame e no iPhone: um
@@ -779,7 +1066,16 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
       largarVoz(g, sai);
       faderEm(g, e, 1);
       e.audio.volume = volumeDoMotor(st.volume);
-      e.audio.playbackRate = velocidadeDoMotor();
+      // Depois de uma passagem na batida (2/12) ela vem com o andamento acertado (até
+      // 4 %): volta ao dela numa rampa, e não de um degrau que se ouvia.
+      const alvo = velocidadeDoMotor();
+      const r = rampaRef.current;
+      if (r && r.id === id && Math.abs(e.audio.playbackRate / alvo - 1) > 0.0005 && Math.abs(e.audio.playbackRate / alvo - 1) < 0.05) {
+        rampaRef.current = { id, de: e.audio.playbackRate, para: alvo, inicio: performance.now() };
+      } else {
+        rampaRef.current = null;
+        e.audio.playbackRate = alvo;
+      }
       aCarregarRef.current = false;
       st.setError(null);
       st._setBuffering(false);
@@ -864,7 +1160,10 @@ function MotorDeAudio({ track, aoFalhar, recurso }: { track: Track; aoFalhar: (s
   const velocidade = ritmoSeguido ?? velocidadeNaSessao(velocidadeEscolhida || 1, emJam);
   useEffect(() => {
     const g = oGrafo();
-    ativa(g).audio.playbackRate = velocidade;
+    // A meio da rampa de uma passagem na batida (2/12), a rampa é que lá chega.
+    const rampa = rampaRef.current;
+    if (rampa && rampa.inicio > 0 && rampa.id === ativa(g).id) rampa.para = velocidade;
+    else ativa(g).audio.playbackRate = velocidade;
     for (const v of g.vozes) (v.audio as any).preservesPitch = false;
   }, [velocidade]);
   // Sair da Jam a meio de um arranque calado devolve o som logo.

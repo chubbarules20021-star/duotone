@@ -65,9 +65,13 @@ caso('o segundo é a Daily mix: quatro capas a dois tons, e toca a lista com a o
   assert.match(ENTRADAS, /leitor\.tocarLista\(\[\.\.\.faixas\], leitor\.shuffle, leitor\.shuffleInteligente, \{ tipo: 'prateleira', nome: 'Daily mix' \}\)/);
   assert.match(ENTRADAS, /if \(faixas\.length < 1\) return null;/);
 });
-caso('sem faixa nem Daily mix, não há cartões; os dois levam o brilho e levantam-se com o rato', () => {
-  assert.match(ENTRADAS, /if \(!temAtual && misturaDoDia\.length < 1\) return null;/);
+caso('sem faixa nem Daily mix (nem o cartão do ano), não há cartões; os dois levam o brilho e levantam-se com o rato', () => {
+  assert.match(ENTRADAS, /if \(!temAtual && misturaDoDia\.length < 1 && ano === null\) return null;/);
   assert.equal((ENTRADAS.match(/marcar\('cartao', 'brilho'\)/g) ?? []).length, 2);
+});
+caso('o "Your 2026" (3/12/2026): na época, por cima do Continue e da Daily mix, com o brilho', () => {
+  assert.match(ENTRADAS, /\{ano !== null \? <CartaoDoAno ano=\{ano\} \/> : null\}\s*<Continuar \/>\s*<DailyMix/);
+  assert.match(ler('src/desktop/CartaoDoAno.web.tsx'), /marcar\('cartao', 'brilho'\)/);
 });
 
 console.log('\na barra de comando');

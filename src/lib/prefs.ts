@@ -816,6 +816,17 @@ export async function setResumoVistoEm(chave: string): Promise<void> {
 }
 
 /**
+ * O último ano cuja story ("Your 2026", 2/12/2026) já apareceu sozinha. Viaja pela
+ * conta, como o do resumo: vista no iPhone, o PC não a mostra outra vez.
+ */
+export async function getAnoVistoEm(): Promise<string | null> {
+  return AsyncStorage.getItem('pref:anoVistoEm');
+}
+export async function setAnoVistoEm(ano: string): Promise<void> {
+  await AsyncStorage.setItem('pref:anoVistoEm', ano);
+}
+
+/**
  * No modo carro, o ecra fica ligado?
  *
  * Ligado por omissao, porque e metade do que o modo carro e: um ecra que

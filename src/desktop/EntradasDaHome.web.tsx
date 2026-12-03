@@ -8,6 +8,8 @@ import { usePlayer } from '../state/player';
 import type { Track } from '../types';
 import { useDestinos } from '../navigation/destinos';
 import { CapaDuotone } from './duotone.web';
+import { CartaoDoAno } from './CartaoDoAno.web';
+import { useAnoNaHome } from '../components/HistoriaDoAno';
 import { COR, ESP, FONT, RAIO, TIPO } from './tokens.web';
 import { Button, capaDaFaixa, marcar } from './ui.web';
 
@@ -81,8 +83,11 @@ function DailyMix({ faixas }: { faixas: readonly Track[] }) {
 
 export function EntradasDaHome({ misturaDoDia }: { misturaDoDia: readonly Track[] }) {
   const temAtual = usePlayer((s) => !!s.current);
-  if (!temAtual && misturaDoDia.length < 1) return null;
+  // "Your 2026" (3/12/2026): na época, a toda a largura, por cima dos dois.
+  const ano = useAnoNaHome((s) => s.ano);
+  if (!temAtual && misturaDoDia.length < 1 && ano === null) return null;
   return <View {...marcar('bloco')} style={estilos.linha}>
+    {ano !== null ? <CartaoDoAno ano={ano} /> : null}
     <Continuar />
     <DailyMix faixas={misturaDoDia} />
   </View>;

@@ -12,6 +12,8 @@ import { BotaoVoltar, ContentScroll, Empty, Page } from '../ui.web';
 import { Carregando } from '../Carregando.web';
 import { COR, ESTADO, RAIO } from '../tokens.web';
 import { StatCell, StatsChart } from './ProfilePage.web';
+import { BotaoDaHistoria } from '../../components/BotaoDaHistoria';
+import { useAuth } from '../../state/auth';
 
 const P = Pressable as any;
 const V = View as any;
@@ -25,6 +27,9 @@ export function RetrospetivaPage({ back, play, userId, ano: anoInicial }: {
   back: () => void; play: CommonPageProps['play']; userId?: string; ano?: number;
 }) {
   const theme = useTheme((s) => s.theme);
+  const meuId = useAuth((s) => s.session?.user?.id);
+  // A story do ano só existe para as tuas escutas.
+  const minhas = !userId || userId === meuId;
   const [ano, setAno] = useState<number | undefined>(anoInicial);
   const [resultado, setResultado] = useState<ResultadoRetrospetiva | null>(null);
   const [aCarregar, setACarregar] = useState(true);
@@ -63,6 +68,8 @@ export function RetrospetivaPage({ back, play, userId, ano: anoInicial }: {
             <Text style={styles.statsHeroValue}>{'≈'} {formatListeningTime(r.base.estimatedMinutes)} of music</Text>
             <Text style={styles.statsHeroNote}>estimated from {r.base.totalPlays} plays</Text>
           </V>
+          {/* "Your 2026": a story do ano em faixas de metal (2/12/2026). */}
+          {minhas && <BotaoDaHistoria ano={r.ano} style={{ marginTop: 14, alignSelf: 'flex-start', paddingHorizontal: 28 }} />}
 
           {(r.mesMaior || r.horaPreferida) && <Text style={{ color: COR.texto, fontSize: 18, fontWeight: '600', lineHeight: 26, marginTop: 22 }}>
             {fraseDoAno(r.mesMaior?.nome ?? null, r.horaPreferida?.hora ?? null)}

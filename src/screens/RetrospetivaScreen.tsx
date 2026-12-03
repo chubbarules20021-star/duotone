@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchRetrospetiva, type ResultadoRetrospetiva } from '../api/retrospetiva';
 import { EmptyState } from '../components/EmptyState';
 import { SkeletonDeEstatisticas } from '../components/Skeleton';
+import { BotaoDaHistoria } from '../components/BotaoDaHistoria';
+import { useAuth } from '../state/auth';
 import { Screen, useCabecalhoQueEncolhe } from '../components/Screen';
 import { formatListeningTime } from '../lib/listeningStats';
 import { fraseDoAno } from '../lib/retrospetiva';
@@ -34,6 +36,9 @@ export function RetrospetivaScreen({ navigation, route }: Props) {
   const cab = useCabecalhoQueEncolhe();
   const insets = useSafeAreaInsets();
   const tema = useTheme((s) => s.theme);
+  const meuId = useAuth((s) => s.session?.user?.id);
+  // A story do ano só existe para as tuas escutas.
+  const minhas = !route.params?.userId || route.params.userId === meuId;
   // Tocar numa música: com "Start Radio from a song" é o Radio (ver `tocarMusica`).
   const tocarMusica = usePlayer((s) => s.tocarMusica);
 
@@ -130,6 +135,9 @@ export function RetrospetivaScreen({ navigation, route }: Props) {
                 estimated from {r.base.totalPlays} plays
               </Text>
             </LinearGradient>
+
+            {/* "Your 2026": a story do ano em faixas de metal (2/12/2026). */}
+            {minhas && <BotaoDaHistoria ano={r.ano} style={{ marginHorizontal: spacing.md, marginTop: spacing.md }} />}
 
             {(r.mesMaior || r.horaPreferida) && (
               <View style={styles.frase}>

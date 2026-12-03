@@ -44,6 +44,8 @@ import { EmptyState } from '../components/EmptyState';
 import { SkeletonDeFaixas, SkeletonDePrateleira } from '../components/Skeleton';
 import { AmigosAOuvir } from '../components/AmigosAOuvir';
 import { CartaoDaMisturaDoDia } from '../components/CartaoDaMisturaDoDia';
+import { CartaoDoAno } from '../components/CartaoDoAno';
+import { useAnoNaHome } from '../components/HistoriaDoAno';
 import { BotaoDoRefrao } from '../components/BotaoDoRefrao';
 import { NovosLancamentos } from '../components/NovosLancamentos';
 import { legendaDoLancamento } from '../lib/novosLancamentos';
@@ -240,6 +242,7 @@ export function SearchScreen() {
   ]), [recentes, atalhos]);
   const secoesDaHome = useAparencia(useShallow((s) => secoesVisiveis(s)));
   const temMisturaDoDia = useMisturaDoDia((s) => !(s.estado === 'vazio' || (s.estado === 'pronto' && s.faixas.length === 0)));
+  const temAno = useAnoNaHome((s) => s.ano !== null);
   // O mesmo `destinoDoRecente` do "Jump back in" do PC (lib/destinos.ts).
   const voltarA = useCallback((r: Recente) => {
     const destino = destinoDoRecente(r);
@@ -627,7 +630,8 @@ export function SearchScreen() {
       // a capa grande e os artistas dela. Some quando não há mix. Sem título
       // por cima (4/10): o cartão já diz "Your Daily mix".
       case 'misturaDoDia': return (
-        <View style={{ paddingHorizontal: spacing.xl, marginTop: temMisturaDoDia ? spacing.xl : 0 }}>
+        <View style={{ paddingHorizontal: spacing.xl, marginTop: temMisturaDoDia || temAno ? spacing.xl : 0 }}>
+          <CartaoDoAno style={temMisturaDoDia ? { marginBottom: spacing.md } : undefined} />
           <CartaoDaMisturaDoDia
             destaque
             aoAbrir={() => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } })}

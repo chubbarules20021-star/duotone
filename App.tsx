@@ -79,6 +79,7 @@ import { aquecerPerfilProprio, hidratarPerfilProprio, limparCachePerfil } from '
 import { sincronizarPreferencias } from './src/lib/prefsSync';
 import { reporOQueEDaConta } from './src/state/prefsDaConta';
 import { ResumoDoMes } from './src/components/ResumoDoMes';
+import { HistoriaDoAno } from './src/components/HistoriaDoAno';
 import { Abertura } from './src/components/Abertura';
 import { iniciarEventos } from './src/lib/eventos';
 import { garantirPrivacidade } from './src/state/privacidade';
@@ -501,6 +502,8 @@ export default function App() {
           mudança de separador. Decide sozinho se aparece; ver
           `components/ResumoDoMes.tsx`. */}
       <ResumoDoMes />
+      {/* Your 2026: the annual music story takes precedence over the monthly recap. */}
+      <HistoriaDoAno />
       <UpdateSheet />
       {/* A Live Activity (26/11, item 8 do plano): a Jam, o temporizador e o AutoMix no
           ecrã bloqueado, só quando os há. Num componente só dela, para não redesenhar a raiz. */}

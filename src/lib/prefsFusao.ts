@@ -52,6 +52,8 @@ export const DA_CONTA: ReadonlySet<string> = new Set([
   'pref:gostoDoSpotify',
   // O último resumo do mês que essa conta viu.
   'pref:resumoVistoEm',
+  // O último "Your 2026" que essa conta viu (3/12/2026): aparece sozinho uma vez por conta.
+  'pref:anoVistoEm',
 ]);
 
 /**

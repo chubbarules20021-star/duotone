@@ -22,6 +22,7 @@ import { usePlayer } from '../state/player';
 import { useTheme } from '../state/theme';
 import type { Track } from '../types';
 import { DentroDeUmModal } from './dentroDeUmModal';
+import { useHistoriaDoAnoAFrente } from './HistoriaDoAno';
 import { PAGINAS_DO_RESUMO } from './PaginasDoResumo';
 import { useTeclasDoResumo } from './teclasDoResumo';
 
@@ -63,6 +64,8 @@ export function nomeDoResumo(agora = new Date()): string {
 export function ResumoDoMes() {
   const sessao = useAuth((s) => s.session);
   const tapado = useAbertura((s) => s.aFrente);
+  // Em dezembro a story do ano vem primeiro; o mês aparece quando ela fechar.
+  const anoAFrente = useHistoriaDoAnoAFrente((s) => s.aFrente);
   const pedido = usePedidoDoResumo((s) => s.pedido);
   const [resumo, setResumo] = useState<Resumo | null>(null);
 
@@ -98,7 +101,7 @@ export function ResumoDoMes() {
     return () => { vivo = false; };
   }, [pedido, sessao]);
 
-  if (!resumo || tapado) return null;
+  if (!resumo || tapado || anoAFrente) return null;
   return <StoryDoResumo resumo={resumo} aoFechar={() => setResumo(null)} />;
 }
 

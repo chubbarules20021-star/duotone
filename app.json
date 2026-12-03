@@ -2,7 +2,7 @@
   "expo": {
     "name": "Duotone",
     "slug": "duotone-carplay",
-    "version": "7.7.5",
+    "version": "7.8.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "duotone",
@@ -99,7 +99,7 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-native-9",
+    "runtimeVersion": "midnight-ios-v14-native-9",
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",

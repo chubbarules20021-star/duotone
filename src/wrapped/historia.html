@@ -1,0 +1,1359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Your year</title>
+<!--
+  "Your 2026": a story do ano, em faixas de metal (docs/wrapped-faixas-maquete.html).
+
+  Esta página é a FONTE. A app não a lê daqui: o scripts/gerar-historia-do-ano.mjs
+  embute-lhe as fontes e escreve src/wrapped/historiaDoAno.gerado.ts, que o iPhone
+  mostra numa WebView e o PC num iframe. Mexer aqui pede correr o gerador outra vez
+  (o scripts/test-historia-do-ano.mjs falha se o gerado ficar para trás).
+
+  Os dados chegam em window.__ANO__ (lib/anoEmMusica.ts). Sem eles (aberta à mão, ou
+  na maquete) usa os de exemplo, os mesmos da maquete.
+-->
+<style>
+@font-face { font-family: 'Archivo'; font-weight: 100 900; font-stretch: 62% 125%; font-display: block;
+  src: url('../../assets/fonts/archivo-largura-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Public Sans'; font-weight: 100 900; font-display: block;
+  src: url('../../assets/fonts/publicsans-latin.woff2') format('woff2'); }
+@property --shx { syntax: '<percentage>'; inherits: false; initial-value: 110%; }
+
+:root {
+  --texto: #E9EAEE;
+  --t2: rgba(233,234,238,.62);
+  --t3: rgba(233,234,238,.52);
+  --display: 'Archivo', system-ui, sans-serif;
+  --corpo: 'Public Sans', system-ui, sans-serif;
+  /* As letras pequenas são as do "PLAYING FROM" do leitor: a do sistema no iPhone (SF Pro) e,
+     no PC, a Public Sans do texto da app (o -apple-system não existe no Windows). */
+  --rotulo: -apple-system, BlinkMacSystemFont, 'Public Sans', sans-serif;
+  --metal: radial-gradient(circle at 50% 36%, #c4c7ce 0%, #8f929b 48%, #5c5f68 100%);
+  --arestas: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(0,0,0,.25), 0 4px 10px rgba(0,0,0,.4);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #060608; color: var(--texto); font-family: var(--corpo); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+
+.ecra { position: fixed; inset: 0; overflow: hidden; background: #060608;
+  --H: 844px; --c1: #8B5CF6; --c2: #EC4899; --px: 0; --py: 0; --st: 54px; --sb: 20px;
+  --c1t: color-mix(in srgb, var(--c1) 70%, #fff);
+  --brilho: color-mix(in srgb, var(--c1) 55%, transparent);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; isolation: isolate; }
+canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+.camada { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.camada button { pointer-events: auto; }
+
+/* ---------------------------------------------------------------- o topo */
+.topo { position: absolute; left: 0; right: 0; top: 0; z-index: 3; padding: calc(var(--st) + 8px) 14px 26px; pointer-events: none;
+  background: linear-gradient(rgba(6,6,8,.78) 0, rgba(6,6,8,.5) 60%, rgba(6,6,8,0)); }
+.barras { display: flex; gap: 4px; padding: 0 4px; }
+.barras i { flex: 1; height: 2.5px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
+.barras i b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8f929b, #e9eaee); box-shadow: 0 0 6px rgba(255,255,255,.5); }
+.linha { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 0 2px; }
+.linha .titulo { flex: 1; font: 800 11.5px/1 var(--display); font-stretch: 125%; letter-spacing: .16em; text-transform: uppercase; color: var(--t2); text-shadow: 0 1px 6px rgba(0,0,0,.9); }
+.simbolo { display: block; }
+/* o disco de metal do play da app (DiscoDeMetal), aqui como pausa */
+.disco { pointer-events: auto; position: relative; width: 34px; height: 34px; border-radius: 50%; border: 0; padding: 0;
+  background: var(--metal); box-shadow: var(--arestas); overflow: hidden; isolation: isolate; display: grid; place-items: center; color: #15161a; }
+.disco::before { content: ''; position: absolute; inset: 0; border-radius: 50%; z-index: -1; opacity: .6; mix-blend-mode: screen;
+  background: repeating-radial-gradient(circle, #fff 0 .6px, rgba(255,255,255,.78) .6px 1.3px);
+  -webkit-mask-image: conic-gradient(from 0deg, transparent 0deg, #fff 45deg, transparent 90deg, transparent 180deg, #fff 225deg, transparent 270deg);
+          mask-image: conic-gradient(from 0deg, transparent 0deg, #fff 45deg, transparent 90deg, transparent 180deg, #fff 225deg, transparent 270deg);
+  transform: rotate(calc(var(--px) * 60deg)); }
+.fechar { pointer-events: auto; width: 34px; height: 34px; border: 0; padding: 0; background: none; display: grid; place-items: center; color: #fff; filter: drop-shadow(0 1px 4px rgba(0,0,0,.8)); }
+.dica { position: absolute; left: 0; right: 0; bottom: calc(var(--sb) + 22px); z-index: 3; text-align: center; font: 600 11px/1 var(--rotulo); letter-spacing: .11em; text-transform: uppercase; color: var(--t2); text-shadow: 0 1px 8px rgba(0,0,0,.9); transition: opacity .4s; pointer-events: none; }
+.dica.some { opacity: 0; }
+
+/* ---------------------------------------------------------------- a tipografia */
+.pagina { position: absolute; inset: 0; }
+.lin { position: absolute; left: 0; right: 0; transform: translateY(-50%); text-align: center; padding: 0 26px; }
+/* a entrada usa translate/scale (e não transform) para não estragar a centragem de quem já usa transform */
+.ap { opacity: 0; translate: 0 26px; scale: .97; filter: blur(10px);
+  transition: opacity .7s ease var(--d, 0s), translate 1s cubic-bezier(.16,1,.3,1) var(--d, 0s), scale 1s cubic-bezier(.16,1,.3,1) var(--d, 0s), filter .8s ease var(--d, 0s); }
+.on .ap { opacity: 1; translate: 0 0; scale: 1; filter: none; }
+.sai .ap { opacity: 0 !important; translate: 0 -18px !important; scale: .98 !important; filter: blur(8px) !important; transition-duration: .26s !important; transition-delay: 0s !important; }
+
+.k { font: 800 12.5px/1.25 var(--display); font-stretch: 125%; letter-spacing: .16em; text-transform: uppercase; color: var(--c1t); text-shadow: 0 1px 10px rgba(0,0,0,.85); }
+.t { font: 800 27px/1.06 var(--display); font-stretch: 125%; letter-spacing: -.012em; color: var(--c1t); text-wrap: balance; }
+.t.claro { color: var(--texto); }
+.n { font: 900 78px/.95 var(--display); font-stretch: 125%; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n.grande { font-size: 128px; }
+.b { font: 500 15px/1.45 var(--corpo); color: rgba(233,234,238,.8); text-wrap: balance; }
+.b strong { color: var(--c1t); font-weight: 700; }
+.b.fraco { color: var(--t3); font-size: 13.5px; }
+.t2 { font: 900 34px/1.02 var(--display); font-stretch: 118%; letter-spacing: -.02em; }
+.cr { display: inline-block; color: transparent; -webkit-background-clip: text; background-clip: text; padding: .06em .04em;
+  background-image:
+    linear-gradient(102deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%),
+    linear-gradient(180deg, #ffffff 0%, #eceef2 22%, #a6aab3 44%, #1f2128 50%, #3d4049 56%, var(--c1t) 80%, #fafbfd 100%);
+  background-size: 300% 100%, 100% 150%; background-repeat: no-repeat;
+  background-position: var(--shx) 0, 0 calc(50% - var(--py) * 45%);
+  animation: luz 4.2s cubic-bezier(.45,0,.2,1) infinite; animation-delay: var(--sd, .9s); }
+.cr.leve { background-image:
+    linear-gradient(102deg, transparent 42%, rgba(255,255,255,.95) 50%, transparent 58%),
+    linear-gradient(180deg, #ffffff 0%, #e6e8ed 38%, #a4a8b1 52%, #d3d6dc 66%, var(--c1t) 95%); }
+@keyframes luz { 0% { --shx: 110% } 45%, 100% { --shx: -10% } }
+.brilha { filter: drop-shadow(0 0 22px var(--brilho)) drop-shadow(0 2px 0 rgba(0,0,0,.35)); }
+.ano { position: relative; display: inline-block; }
+.ano .n { position: relative; font-size: 112px; }
+.ano .n.sombra { position: absolute; inset: 0; padding: .06em .04em; color: #0b0912; -webkit-text-stroke: 14px color-mix(in srgb, var(--c1) 28%, #07060c); filter: drop-shadow(0 0 26px var(--brilho)); }
+
+/* as placas de metal das perguntas (retângulos de metal escovado, não pílulas) */
+.opcoes { position: absolute; left: 22px; right: 22px; display: grid; gap: 10px; transform: translateY(-50%); }
+.opcoes.tres { grid-template-columns: repeat(3, 1fr); }
+.placa { pointer-events: auto; position: relative; width: 100%; min-height: 50px; padding: 8px 10px; border-radius: 14px; border: 0; overflow: hidden;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.02)),
+    rgba(10,10,14,.78);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), inset 0 1px 0 rgba(255,255,255,.24), 0 10px 26px rgba(0,0,0,.45);
+  font: 800 14.5px/1.15 var(--display); font-stretch: 112%; letter-spacing: .01em; color: var(--texto);
+  transition: transform .25s cubic-bezier(.2,.9,.1,1), opacity .4s, background .3s, color .3s; }
+.placa:active { transform: scale(.97); }
+.placa.metal, .placa.escolhida { color: #121318;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.07) 0 1px, rgba(0,0,0,.04) 1px 2px, transparent 2px 4px),
+    linear-gradient(180deg, #dfe1e6 0%, #b3b6be 46%, #8f929b 54%, #c8cad1 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), inset 0 -1px 0 rgba(0,0,0,.3), 0 0 26px var(--brilho), 0 8px 20px rgba(0,0,0,.4); }
+.placa.fora { opacity: .22; transform: scale(.97); }
+.placa[disabled] { cursor: default; }
+.respondido .opcoes .placa { pointer-events: none; }
+
+.etq { position: absolute; left: 0; top: 0; white-space: nowrap; font: 800 12px/1 var(--display); font-stretch: 112%; letter-spacing: .06em; text-transform: uppercase;
+  color: rgba(12,10,16,.8); text-shadow: 0 1px 0 rgba(255,255,255,.35); opacity: 0; transition: opacity .6s; will-change: transform; }
+.etq.ve { opacity: 1; }
+.rotulo { position: absolute; left: 50%; border-radius: 50%; transform: translate(-50%, -50%); overflow: hidden; box-shadow: 0 0 0 2px rgba(0,0,0,.55), 0 6px 18px rgba(0,0,0,.5); }
+.rotulo .gira { position: absolute; inset: 0; border-radius: 50%; animation: gira 4.5s linear infinite; background-size: cover; background-position: center; }
+.rotulo .gira::after { content: ''; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: #060608; box-shadow: inset 0 1px 1px rgba(255,255,255,.3); }
+@keyframes gira { to { transform: rotate(360deg); } }
+.lista5 { position: absolute; left: 34px; right: 34px; margin: 0; padding: 0; list-style: none; counter-reset: n 1; }
+.lista5 li { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; border-top: 1px solid rgba(255,255,255,.07); font: 600 13.5px/1.2 var(--corpo); color: var(--texto); }
+.lista5 li::before { counter-increment: n; content: counter(n); font: 800 12px/1 var(--display); font-stretch: 125%; color: var(--c1t); width: 14px; flex: none; }
+.lista5 li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lista5 li em { font-style: normal; color: var(--t3); font-weight: 500; margin-left: auto; white-space: nowrap; padding-left: 8px; }
+.fila { position: absolute; left: 24px; right: 24px; transform: translateY(-50%); display: flex; align-items: baseline; gap: 12px; }
+.fila .pos { font: 900 15px/1 var(--display); font-stretch: 125%; color: var(--c1t); width: 16px; flex: none; }
+.fila .nome { font: 800 22px/1 var(--display); font-stretch: 120%; letter-spacing: -.01em; color: var(--texto); transition: filter .6s, opacity .6s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fila .nome.oculto { filter: blur(7px); opacity: .7; }
+.minutos { position: absolute; transform: translateY(-50%); font: 600 11.5px/1 var(--rotulo); letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--t2); white-space: nowrap; transition: opacity .6s; }
+.minutos.oculto { opacity: 0; }
+.foto { position: absolute; left: 50%; transform: translate(-50%, -50%); border-radius: 50%; display: grid; place-items: center; background-size: cover; background-position: center;
+  font: 900 46px/1 var(--display); font-stretch: 125%; color: rgba(255,255,255,.9); letter-spacing: -.02em;
+  box-shadow: 0 0 60px var(--brilho), 0 10px 30px rgba(0,0,0,.6); }
+.nome1 { font: 900 58px/.92 var(--display); font-stretch: 125%; letter-spacing: -.035em; white-space: nowrap; }
+.caras { position: absolute; left: 50%; transform: translate(-50%, -50%); display: flex; }
+.caras span { width: 38px; height: 38px; border-radius: 50%; margin-left: -9px; box-shadow: 0 0 0 2.5px #060608; display: grid; place-items: center; background-size: cover; background-position: center; font: 800 11px/1 var(--display); font-stretch: 125%; color: rgba(255,255,255,.85); }
+.caras span:first-child { margin-left: 0; box-shadow: 0 0 0 2.5px #060608, 0 0 22px var(--brilho); }
+.mes { position: absolute; transform: translate(-50%, -50%); font: 600 11px/1 var(--rotulo); letter-spacing: .06em; color: var(--t3); }
+.mes.alto { color: var(--c1t); }
+.etiqueta-mes { position: absolute; transform: translate(-50%, -50%); font: 600 12px/1 var(--rotulo); letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--c1t); white-space: nowrap; text-shadow: 0 0 14px var(--brilho); }
+
+.cartao { position: absolute; left: 22px; right: 22px; transform: translateY(-50%); border-radius: 22px; padding: 18px 18px 14px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(20,20,28,.96), rgba(10,10,14,.97));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.22), 0 0 50px var(--brilho), 0 24px 60px rgba(0,0,0,.6); }
+.cartao .faixas { height: 14px; margin: -18px -18px 14px; background:
+    linear-gradient(180deg, transparent 0 2px, #e9eaee 2px 3px, #5c5f68 3px 5px, transparent 5px 6px, #c4c7ce 6px 7px, #8f929b 7px 9px, transparent 9px 10px, var(--c1t) 10px 11px, color-mix(in srgb, var(--c1) 60%, #000) 11px 13px, transparent 13px); }
+/* o 2026 e o símbolo na mesma linha: o símbolo pequeno (60% da altura dos algarismos), à altura do meio deles
+   (1,5 px acima do meio da caixa) e a meio entre o fim do 2026 e a borda do cartão (o -18 px desfaz o padding) */
+.c-ano { display: flex; align-items: center; margin: 2px -18px 0 0; }
+.c-ano .n { padding-right: 0; flex: none; }
+.c-simbolo { flex: 1; display: flex; justify-content: center; }
+.c-simbolo .simbolo { translate: 0 -1.5px; flex: none; }
+.c-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.cartao h6 { margin: 0 0 6px; font: 600 10.5px/1 var(--rotulo); letter-spacing: .11em; text-transform: uppercase; color: var(--t3); }
+.cartao ol { margin: 0; padding: 0; list-style: none; counter-reset: c; }
+.cartao li { counter-increment: c; display: flex; gap: 7px; font: 600 12.5px/1.6 var(--corpo); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cartao li::before { content: counter(c); font: 800 11px/1.8 var(--display); font-stretch: 125%; color: var(--c1t); width: 9px; flex: none; }
+.cartao li span { overflow: hidden; text-overflow: ellipsis; }
+.c-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.08); }
+.c-nums b { font: 900 24px/1 var(--display); font-stretch: 118%; letter-spacing: -.02em; white-space: nowrap; }
+.c-pe { display: flex; justify-content: space-between; margin-top: 16px; font: 600 10.5px/1 var(--rotulo); letter-spacing: .11em; text-transform: uppercase; color: var(--t3); }
+.acoes { position: absolute; left: 22px; right: 22px; transform: translateY(-50%); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* a pré-visualização da imagem (só quando não há app por fora: a maquete) */
+.previa { position: absolute; inset: 0; z-index: 9; background: rgba(6,6,8,.92); display: grid; place-items: center; padding: 70px 24px 40px; pointer-events: auto; cursor: default; }
+.previa img { max-width: 100%; max-height: calc(100% - 70px); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.1); }
+.previa p { margin: 14px 0 0; text-align: center; font: 600 11px/1.4 var(--rotulo); letter-spacing: .11em; text-transform: uppercase; color: var(--t2); }
+.aviso { position: absolute; left: 50%; bottom: calc(var(--sb) + 80px); z-index: 8; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: rgba(20,20,28,.95); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); font: 600 13px/1.2 var(--corpo); white-space: nowrap; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.aviso.ve { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cr { animation: none; }
+  .ap { transition-duration: .3s; filter: none; translate: none; scale: none; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lua-e" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5f626b"/><stop offset="1" stop-color="#a7aab1"/></linearGradient>
+    <linearGradient id="lua-d" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#bfc1c7"/><stop offset="1" stop-color="#dcdee2"/></linearGradient>
+    <clipPath id="lua-ce"><rect x="-2" y="-2" width="1.986" height="4"/></clipPath>
+    <clipPath id="lua-cd"><rect x="0.014" y="-2" width="2" height="4"/></clipPath>
+  </defs>
+</svg>
+<div class="ecra" id="ecra">
+  <canvas id="gl"></canvas>
+  <div class="camada" id="camada"></div>
+  <div class="topo">
+    <div class="barras" id="barras"></div>
+    <div class="linha">
+      <span id="marca"></span>
+      <span class="titulo" id="titulo"></span>
+      <button class="disco" id="pausa" aria-label="Pause"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path id="icone" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+      <button class="fechar" id="fechar" aria-label="Close"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </div>
+  <div class="dica" id="dica">Tap to start</div>
+  <div class="aviso" id="aviso"></div>
+</div>
+
+<!--__DADOS_DO_ANO__-->
+<script>
+'use strict';
+
+// ============================================================ o sombreador das faixas
+const FRAG = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform vec2 R;
+uniform float T;
+uniform vec2 P;
+uniform int S;
+uniform float IN;
+uniform float PULSE;
+uniform float IRID;
+uniform float K;
+uniform float Q;
+uniform float SW;
+uniform vec3 C1;
+uniform vec3 C2;
+uniform float D[12];
+
+const float PI = 3.14159265;
+const vec3 HI = vec3(0.769, 0.780, 0.808);
+const vec3 MID = vec3(0.561, 0.573, 0.608);
+const vec3 LO = vec3(0.361, 0.373, 0.408);
+const vec3 GEN[6] = vec3[6](
+  vec3(1.00, 0.45, 0.38), vec3(0.68, 0.55, 1.00), vec3(0.35, 0.82, 0.97),
+  vec3(0.74, 0.95, 0.38), vec3(1.00, 0.74, 0.32), vec3(0.96, 0.52, 0.82));
+vec2 gP;
+float gFloor = 1.0;
+
+float sq(float x) { return x * x; }
+float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec2 rot(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
+float eo(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x); }
+
+// O estúdio que o cromo reflete: céu claro, a linha escura do horizonte, a cor da página no chão,
+// a segunda cor numa parede e duas caixas de luz. Roda com o dedo, e os reflexos escorregam.
+vec3 env(vec3 r) {
+  vec3 q = r;
+  q.xz = rot(q.xz, P.x * 0.45);
+  q.yz = rot(q.yz, -0.38 - P.y * 0.3);
+  float y = q.y, x = q.x;
+  vec3 c = mix(vec3(0.03, 0.031, 0.04), LO * 0.6, ss(-0.15, 0.25, y));
+  c = mix(c, HI, ss(0.2, 0.85, y));
+  c = mix(c, vec3(1.04), ss(0.84, 1.0, y));
+  c *= 1.0 - 0.8 * exp(-sq((y - 0.06) * 10.0));
+  c += C1 * 1.2 * gFloor * ss(0.0, -0.7, y);
+  c += C2 * 0.8 * ss(0.3, 0.95, -x) * ss(-0.5, 0.3, y);
+  c += vec3(0.95) * ss(0.09, 0.0, abs(x - 0.6)) * ss(-0.25, 0.15, y);
+  c += vec3(0.5) * ss(0.05, 0.0, abs(x + 0.4)) * ss(-0.1, 0.35, y);
+  return c;
+}
+
+vec3 metal(vec3 n, float id, float al, float bl, vec3 tint, float ta) {
+  n = normalize(n);
+  vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+  vec3 c = env(r);
+  vec3 L = normalize(vec3(P.x * 0.9 - 0.2, P.y * 0.9 + 0.4, 0.8));
+  float sp = max(dot(r, L), 0.0);
+  c += vec3(1.0, 0.985, 0.97) * (pow(sp, mix(140.0, 16.0, bl)) * 1.9 + pow(sp, 7.0) * 0.18);
+  float g = clamp(1.0 - n.z, 0.0, 1.0);
+  vec3 film = 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + g * 1.3 + id * 0.25 + T * 0.03));
+  c = mix(c, c * (0.35 + film * 1.4), IRID * ss(0.0, 0.75, g));
+  c = mix(c, c * tint * 1.7 + tint * 0.05, ta);
+  c *= 0.93 + 0.07 * hash(vec2(floor(al * 900.0), floor(id) + 7.0));
+  float band = exp(-sq((gP.x * 0.55 + gP.y - SW) * 9.0));
+  c += band * 0.6 * (0.35 + 0.65 * g);
+  return c;
+}
+
+vec2 tube(float s, float gap, float aa) {
+  float u = fract(s) * 2.0 - 1.0;
+  float w = 1.0 - gap;
+  float uu = u / w;
+  float e = aa * 2.0 / w + 1e-4;
+  float a = 1.0 - ss(1.0 - e, 1.0, abs(uu));
+  return vec2(a, clamp(uu, -1.0, 1.0));
+}
+vec3 tn(vec2 dir, float uu) { return vec3(dir * uu, sqrt(max(0.0, 1.0 - uu * uu))); }
+
+void ribbons(inout vec3 col, vec2 p, vec2 c, float ang, float amp, float fq, float sp, float ph,
+             float n, float w, float gap, float bl, float head, float glow) {
+  vec2 q = rot(p - c, -ang);
+  float t = T * sp + ph;
+  float a1 = q.x * fq + t, a2 = q.x * fq * 1.9 - t * 1.3 + 1.7;
+  float yc = amp * (sin(a1) + 0.45 * sin(a2));
+  float dy = amp * fq * (cos(a1) + 0.855 * cos(a2));
+  float k = inversesqrt(1.0 + dy * dy);
+  float d = (q.y - yc) * k;
+  float s = d / w + n * 0.5;
+  float aa = fwidth(s) * 1.2 + bl;
+  float id = floor(s);
+  vec2 tb = tube(s, gap, aa);
+  float ins = step(0.0, s) * (1.0 - step(n, s));
+  float hx = head - clamp(id, 0.0, n) * 0.03;
+  float vis = ss(hx + 0.04, hx - 0.04, q.x);
+  float a = tb.x * ins * vis;
+  float od = max(max(-s, s - n), 0.0) * w;
+  col += C1 * glow * exp(-od * 16.0) * vis * (1.0 - a);
+  vec2 dir = rot(vec2(-dy, 1.0) * k, ang);
+  col = mix(col, metal(tn(dir, tb.y), id, d, bl, vec3(1.0), 0.0), a);
+}
+
+// O símbolo da Duotone: dois discos sem a parte comum, duas luas de frente uma para a outra.
+// Medido no assets/icon.png, em raios do disco: os centros a 0.392 do meio, o corte a 0.643
+// com raio 1.067, e uma fenda de 0.014 entre as pontas. Devolve a distância e o gradiente (para fora).
+float lua(vec2 q, out vec2 g) {
+  vec2 a = q - vec2(-0.392, 0.0); float la = length(a);
+  vec2 b = q - vec2(0.643, 0.0); float lb = length(b);
+  float d1 = la - 1.0, d2 = 1.067 - lb, d3 = q.x + 0.014;
+  float d = max(max(d1, d2), d3);
+  g = d == d1 ? a / max(la, 1e-4) : (d == d2 ? -b / max(lb, 1e-4) : vec2(1.0, 0.0));
+  return d;
+}
+void simbolo(inout vec3 col, vec2 p, vec2 c, float r, float e) {
+  for (int k = 0; k < 2; k++) {
+    float lado = k == 0 ? 1.0 : -1.0;
+    vec2 q0 = (p - c) / r + vec2(lado * (1.0 - e) * 2.6, 0.0);
+    vec2 q = vec2(q0.x * lado, q0.y);
+    vec2 g; float d = lua(q, g);
+    g.x *= lado;
+    float fw = fwidth(d);
+    float a = 1.0 - ss(-fw, fw, d);
+    col += C1 * 0.22 * exp(-max(d, 0.0) * r * 22.0) * (1.0 - a) * e;
+    float bev = ss(-0.08, 0.0, d);
+    vec3 n = normalize(vec3(g * bev * 1.7, 1.0));
+    // o tom de cada lua, como no ícone: a da esquerda mais escura por fora, a da direita clara
+    vec3 tom = k == 0 ? mix(vec3(0.36, 0.37, 0.41), vec3(0.63, 0.64, 0.68), ss(-1.4, 0.0, q0.x))
+                      : mix(vec3(0.70, 0.71, 0.74), vec3(0.83, 0.84, 0.86), ss(0.0, 1.4, q0.x));
+    float brilho = exp(-sq((q0.x * 0.45 + q0.y * 0.3 - P.x * 0.9) * 2.0)) * 0.22;
+    vec3 face = tom * 0.8 + metal(n, float(k), p.y, 0.0, vec3(1.0), 0.0) * 0.28 + brilho;
+    col = mix(col, face, a);
+  }
+}
+
+void intro(inout vec3 col, vec2 p) {
+  float e = eo(IN);
+  ribbons(col, p, vec2(-0.05, 0.385), -0.32, 0.035, 7.0, 0.45, 0.0, 6.0, 0.021, 0.2, 0.0, mix(-0.9, 0.95, e), 0.18);
+  ribbons(col, p, vec2(0.06, -0.415), -0.32, 0.045, 5.5, -0.38, 2.0, 5.0, 0.027, 0.22, 0.35, mix(-0.9, 0.95, e), 0.18);
+  simbolo(col, p, vec2(0.0, 0.09), 0.1, e);
+}
+
+float fieldB(vec2 p) {
+  float f = 0.0;
+  for (int i = 0; i < 10; i++) {
+    float fi = float(i);
+    float sd = i < 5 ? 1.0 : -1.0;
+    float j = mod(fi, 5.0);
+    vec2 b = sd * vec2(-0.25 + j * 0.072, 0.44 - 0.05 * sin(j * 2.3 + 0.5) - j * 0.014);
+    b += 0.04 * vec2(sin(T * 0.42 + fi * 1.9), cos(T * 0.35 + fi * 2.7));
+    float rr = (0.078 + 0.028 * sin(fi * 3.1 + 1.0)) * mix(0.15, 1.0, eo(IN)) * (1.0 + PULSE * 0.15);
+    f += rr * rr / max(dot(p - b, p - b), 1e-6);
+  }
+  return f;
+}
+float hB(vec2 p) { float f = fieldB(p); return sqrt(max(0.0, 1.0 - 1.0 / max(f, 1e-4))); }
+void blobs(inout vec3 col, vec2 p) {
+  float f = fieldB(p);
+  float fw = fwidth(f);
+  float a = ss(1.0 - fw, 1.0 + fw, f);
+  col += C1 * 0.09 * ss(0.72, 1.0, f) * (1.0 - a);
+  col += C2 * 0.05 * ss(0.35, 0.8, f) * (1.0 - a);
+  if (f > 0.85) {
+    float e = 1.5 / R.y;
+    float hx = hB(p + vec2(e, 0.0)) - hB(p - vec2(e, 0.0));
+    float hy = hB(p + vec2(0.0, e)) - hB(p - vec2(0.0, e));
+    vec3 n = normalize(vec3(-hx, -hy, 2.0 * e / 0.13));
+    float hc = sqrt(max(0.0, 1.0 - 1.0 / max(f, 1e-4)));
+    n.xy += 0.22 * ss(0.35, 0.95, hc) * vec2(sin(p.y * 38.0 + T * 1.5 + p.x * 9.0), cos(p.x * 34.0 - T * 1.2 + p.y * 7.0));
+    gFloor = 0.22;
+    col = mix(col, metal(n, 0.0, 0.0, 0.0, vec3(1.0), 0.0), a);
+  }
+}
+
+void ripples(inout vec3 col, vec2 p) {
+  vec2 c = p.y > 0.0 ? vec2(0.0, 0.74) : vec2(0.0, -0.76);
+  vec2 v = p - c; float r = length(v);
+  float w = 0.06;
+  float s = (r - T * 0.03 - PULSE * 0.12) / w;
+  float rmax = mix(0.08, 0.5, eo(IN));
+  float bl = ss(0.28, 0.5, r) * 0.7;
+  float aa = fwidth(s) * 1.2 + bl * 0.5;
+  float id = floor(s);
+  vec2 tb = tube(s, 0.42, aa);
+  float fade = ss(rmax, rmax - 0.1, r) * ss(0.06, 0.14, r);
+  float a = tb.x * fade;
+  col += C1 * (0.1 + PULSE * 0.25) * fade * (1.0 - a);
+  col = mix(col, metal(tn(v / max(r, 1e-4), tb.y), id, r, bl, C2, 0.0), a);
+}
+
+void genres(inout vec3 col, vec2 p) {
+  vec2 c = vec2(0.0, -0.04); float ang = 0.42, amp = 0.028, fq = 6.5, sp = 0.35, W = 0.32;
+  vec2 q = rot(p - c, -ang);
+  float t = T * sp;
+  float a1 = q.x * fq + t, a2 = q.x * fq * 1.9 - t * 1.3 + 1.7;
+  float yc = amp * (sin(a1) + 0.45 * sin(a2));
+  float dy = amp * fq * (cos(a1) + 0.855 * cos(a2));
+  float k = inversesqrt(1.0 + dy * dy);
+  float s = (q.y - yc) * k / W + 0.5;
+  float fw = fwidth(s);
+  float cum = 0.0, a = 0.0, uu = 0.0, id = -1.0;
+  for (int i = 0; i < 6; i++) {
+    float wi = D[i];
+    if (wi > 0.0 && s >= cum && s < cum + wi) {
+      id = float(i);
+      float u = ((s - cum) / wi) * 2.0 - 1.0;
+      float gu = min(0.4, 0.016 / wi);
+      uu = u / (1.0 - gu);
+      float e = 2.0 * fw / (wi * (1.0 - gu)) + 1e-4;
+      a = 1.0 - ss(1.0 - e, 1.0, abs(uu));
+      uu = clamp(uu, -1.0, 1.0);
+    }
+    cum += wi;
+  }
+  float head = mix(-0.8, 0.95, eo(IN));
+  float vis = ss(head - max(id, 0.0) * 0.04 + 0.04, head - max(id, 0.0) * 0.04 - 0.04, q.x);
+  a *= vis;
+  float od = max(max(-s, s - 1.0), 0.0) * W;
+  col += mix(C1, C2, step(0.5, s)) * 0.2 * exp(-od * 14.0) * ss(head + 0.04, head - 0.04, q.x) * (1.0 - a);
+  if (id >= 0.0) {
+    vec2 dir = rot(vec2(-dy, 1.0) * k, ang);
+    col = mix(col, metal(tn(dir, uu), id, s * W, 0.0, GEN[int(id)], 0.78), a);
+  }
+}
+
+void vinyl(inout vec3 col, vec2 p) {
+  vec2 c = vec2(0.0, 0.06);
+  vec2 v = p - c; float r = length(v);
+  float R0 = 0.24 * mix(0.7, 1.0, eo(IN));
+  float fw = fwidth(r);
+  float a = (1.0 - ss(R0 - fw, R0 + fw, r)) * ss(0.0, 0.25, IN);
+  col += C1 * 0.3 * exp(-max(r - R0, 0.0) * 11.0) * (1.0 - a) * IN;
+  float th = atan(v.y, v.x);
+  float rg = length(p - (c + vec2(0.0, R0 * 0.28))) / (R0 * 1.25);
+  vec3 base = rg < 0.48 ? mix(HI, MID, rg / 0.48) : mix(MID, LO, (rg - 0.48) / 0.52);
+  base = mix(base, LO * 0.75, ss(1.0, 1.3, rg));
+  float la = PI * 0.25 + P.x * 0.9 + T * 0.05;
+  float lobe = pow(max(0.0, cos(2.0 * (th - la))), 7.0);
+  float gr = 0.82 + 0.18 * sin(r * 2.0 * PI / 0.0042);
+  gr = mix(1.0, gr, ss(1.2, 0.4, fwidth(r / 0.0042)));
+  vec3 m = base * gr * 0.85 + vec3(1.0) * lobe * 0.55 * gr + C1 * 0.28 * lobe * ss(0.1, 0.24, r);
+  for (int i = 0; i < 4; i++) {
+    float rgp = R0 * (0.5 + 0.12 * float(i));
+    m = mix(m, m * 0.35, 0.8 * exp(-sq((r - rgp) / 0.0022)));
+    m += vec3(0.35) * exp(-sq((r - rgp - 0.004) / 0.002)) * lobe;
+  }
+  float spk = hash(vec2(floor(r * 700.0), floor(mod(th - T * 1.4, 2.0 * PI) * 60.0)));
+  m += vec3(1.0) * step(0.985, spk) * 0.3 * (0.3 + lobe);
+  float rim = ss(R0 - 0.012, R0, r);
+  m = mix(m, metal(tn(v / max(r, 1e-4), rim * 2.0 - 1.0), 0.0, r, 0.0, vec3(1.0), 0.0), rim);
+  float lr = 0.088;
+  float la2 = 1.0 - ss(0.006 - fw, 0.006 + fw, abs(r - lr));
+  m = mix(m, metal(tn(v / max(r, 1e-4), clamp((r - lr) / 0.006, -1.0, 1.0)), 1.0, r, 0.0, C1, 0.35), la2);
+  m = mix(m, vec3(0.02), step(r, lr - 0.006));
+  col = mix(col, m, a);
+}
+
+void hbars(inout vec3 col, vec2 p) {
+  float x0 = -0.5 * R.x / R.y - 0.03;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float yc = 0.2 - fi * 0.092;
+    float st = eo(clamp(IN * 1.7 - (4.0 - fi) * 0.12, 0.0, 1.0));
+    float L = D[i] * st;
+    if (i == 0) L = mix(D[0] * (0.42 + 0.1 * sin(T * 2.3)), D[0], Q) * st;
+    float xe = x0 + max(L, 0.0001);
+    float hw = 0.0165;
+    vec2 dv = p - vec2(clamp(p.x, x0, xe), yc);
+    float dl = length(dv);
+    float fw = fwidth(dl);
+    float a = (1.0 - ss(hw - fw, hw + fw, dl)) * step(0.0001, D[i]);
+    float uu = clamp(dl / hw, 0.0, 1.0);
+    vec2 dir = dl > 1e-5 ? dv / dl : vec2(0.0, 1.0);
+    float one = i == 0 ? 1.0 : 0.0;
+    col += C1 * (0.12 + one * (0.2 + PULSE * 0.4)) * exp(-max(dl - hw, 0.0) * 40.0) * (1.0 - a) * st * step(0.0001, D[i]);
+    col = mix(col, metal(tn(dir, uu), fi, p.y, 0.0, mix(vec3(1.0), C1, one), one * (0.25 + 0.5 * Q)), a);
+  }
+}
+
+void rays(inout vec3 col, vec2 p) {
+  vec2 c = vec2(0.0, 0.13);
+  vec2 v = p - c; float r = length(v);
+  float th = atan(v.y, v.x);
+  float N = 16.0;
+  float s = th / (2.0 * PI) * N * 2.0 + T * 0.25 + PULSE * 1.5;
+  float bl = ss(0.22, 0.6, r) * 0.55;
+  float aa = (N * 2.0 / (2.0 * PI)) / max(r, 1e-3) / R.y * 1.3;
+  float id = floor(s);
+  vec2 tb = tube(s, 0.12, aa + bl * 0.4);
+  float on = 1.0 - mod(id, 2.0);
+  float rOut = mix(0.13, 0.85, eo(IN));
+  float fade = ss(0.115, 0.14, r) * ss(rOut, rOut - 0.15, r) * ss(0.02, 0.13, p.y);
+  float a = tb.x * on * fade;
+  col += C1 * 0.16 * fade * (1.0 - a) * (1.0 - on * 0.5);
+  col = mix(col, metal(tn(vec2(-v.y, v.x) / max(r, 1e-4), tb.y), id, th * 0.08, bl, C2, 0.28), a);
+  float fr = fwidth(r);
+  float ra = (1.0 - ss(0.007 - fr, 0.007 + fr, abs(r - 0.109))) * ss(0.0, 0.3, IN);
+  col = mix(col, metal(tn(v / max(r, 1e-4), clamp((r - 0.109) / 0.007, -1.0, 1.0)), 2.0, r, 0.0, C2, 0.3), ra);
+}
+
+void sheet(inout vec3 col, vec2 p) {
+  float e = eo(IN);
+  float eT = 0.5 - 0.2 * e + 0.025 * sin(p.x * 11.0 + T * 0.9);
+  float eB = -0.5 + 0.27 * e + 0.03 * sin(p.x * 9.0 - T * 0.8 + 1.0);
+  float ph = p.y * 15.0 + 2.4 * sin(p.x * 4.5 + T * 0.55) + T * 0.9;
+  float ph2 = p.y * 9.0 - 1.6 * sin(p.x * 6.5 - T * 0.4) - T * 0.5 + p.x * 3.0;
+  float A = 0.022, B = 0.014;
+  float hx = A * cos(ph) * 2.4 * 4.5 * cos(p.x * 4.5 + T * 0.55) + B * cos(ph2) * (-1.6 * 6.5 * cos(p.x * 6.5 - T * 0.4) + 3.0);
+  float hy = A * cos(ph) * 15.0 + B * cos(ph2) * 9.0;
+  vec3 n = normalize(vec3(-hx, -hy, 1.0));
+  float fw = 1.5 / R.y;
+  float aT = ss(eT - fw, eT + fw, p.y);
+  float aB = 1.0 - ss(eB - fw, eB + fw, p.y);
+  float a = max(aT, aB);
+  col += C1 * 0.3 * (exp(-max(eT - p.y, 0.0) * 16.0) * (1.0 - aT) + exp(-max(p.y - eB, 0.0) * 16.0) * (1.0 - aB));
+  float de = min(abs(p.y - eT), abs(p.y - eB));
+  float bev = ss(0.022, 0.0, de);
+  n = normalize(mix(n, vec3(0.0, p.y > 0.0 ? -1.0 : 1.0, 0.45), bev * 0.85));
+  col = mix(col, metal(n, 0.0, 0.0, 0.1, vec3(1.0), 0.0), a);
+}
+
+void spiral(inout vec3 col, vec2 p) {
+  vec2 c = vec2(0.085, 0.25);
+  vec2 v = p - c; float r = length(v); float th = atan(v.y, v.x);
+  float arms = 4.0, tw = 2.4;
+  float s = th / (2.0 * PI) * arms + log(max(r, 1e-3)) * tw - T * 0.16;
+  float gs = sqrt(sq(arms / (2.0 * PI)) + tw * tw) / max(r, 1e-3);
+  float bl = ss(0.16, 0.5, r) * 0.6;
+  float aa = gs / R.y * 1.3 + bl * 0.5;
+  float id = floor(s);
+  vec2 tb = tube(s, 0.38, aa);
+  float rOut = mix(0.07, 0.62, eo(IN));
+  float fade = ss(0.07, 0.1, r) * ss(rOut, rOut - 0.2, r) * ss(-0.12, 0.06, p.y);
+  float a = tb.x * fade;
+  col += C1 * 0.14 * fade * (1.0 - a);
+  vec2 gd = normalize((arms / (2.0 * PI)) * vec2(-v.y, v.x) + tw * v);
+  col = mix(col, metal(tn(gd, tb.y), id, r, bl, C2, 0.0), a);
+  float mr = 0.058 * mix(0.3, 1.0, eo(IN));
+  float fr = fwidth(r);
+  float ma = 1.0 - ss(mr - fr, mr + fr, r);
+  col += C1 * 0.5 * exp(-max(r - mr, 0.0) * 28.0) * (1.0 - ma);
+  vec2 mv = v / mr;
+  col = mix(col, metal(vec3(mv, sqrt(max(0.0, 1.0 - dot(mv, mv)))), 2.0, 0.0, 0.0, vec3(1.0), 0.0), ma);
+}
+
+void vbars(inout vec3 col, vec2 p) {
+  float Wd = 0.4, slot = Wd / 12.0, base = -0.16, hw = slot * 0.32;
+  float fi = clamp(floor((p.x + Wd * 0.5) / slot), 0.0, 11.0);
+  float h = D[int(fi)] * 0.36 * eo(clamp(IN * 1.8 - fi * 0.06, 0.0, 1.0));
+  float cx = -Wd * 0.5 + (fi + 0.5) * slot;
+  float hi = abs(fi - K) < 0.5 ? 1.0 : 0.0;
+  float refl = p.y < base ? 1.0 : 0.0;
+  float py = refl > 0.5 ? 2.0 * base - p.y : p.y;
+  vec2 dv = vec2(p.x, py) - vec2(cx, clamp(py, base + hw, base + max(h, 2.0 * hw) - hw));
+  float dl = length(dv);
+  float fw = 1.8 / R.y;
+  float a = (1.0 - ss(hw - fw, hw + fw, dl)) * step(0.002, h);
+  float uu = clamp(dl / hw, 0.0, 1.0);
+  vec2 dir = dl > 1e-5 ? dv / dl : vec2(1.0, 0.0);
+  if (refl > 0.5) { a *= 0.24 * ss(0.12, 0.0, base - p.y); dir.y = -dir.y; }
+  float kx = -Wd * 0.5 + (K + 0.5) * slot;
+  float kh = D[int(clamp(K, 0.0, 11.0))] * 0.36 * eo(clamp(IN * 1.8 - K * 0.06, 0.0, 1.0));
+  vec2 kd = p - vec2(kx, clamp(p.y, base + hw, base + max(kh, 2.0 * hw) - hw));
+  col += C1 * (0.5 + PULSE * 0.4) * exp(-max(length(kd) - hw, 0.0) * 22.0) * (1.0 - a) * step(0.0, K) * step(0.002, kh);
+  col = mix(col, metal(tn(dir, uu), fi, p.x, 0.0, mix(vec3(1.0), C1, hi), hi * 0.72), a);
+}
+
+void finale(inout vec3 col, vec2 p) {
+  float e = eo(IN);
+  ribbons(col, p, vec2(0.0, 0.47), -0.18, 0.03, 6.0, 0.4, 0.5, 5.0, 0.02, 0.2, 0.0, mix(-0.9, 0.95, e), 0.2);
+  ribbons(col, p, vec2(0.0, -0.465), -0.18, 0.04, 5.0, -0.35, 2.5, 6.0, 0.022, 0.2, 0.25, mix(-0.9, 0.95, e), 0.2);
+}
+
+void main() {
+  vec2 p = (gl_FragCoord.xy - 0.5 * R) / R.y;
+  gP = p;
+  vec3 col = vec3(0.024, 0.024, 0.031);
+  col += C2 * 0.045 * ss(0.8, 0.0, length(p - vec2(0.0, 0.05)));
+  col += C1 * 0.035 * ss(0.9, 0.1, length(p - vec2(0.0, -0.3)));
+  if (S == 0) intro(col, p);
+  else if (S == 1) blobs(col, p);
+  else if (S == 2) ripples(col, p);
+  else if (S == 3) genres(col, p);
+  else if (S == 4) vinyl(col, p);
+  else if (S == 5) hbars(col, p);
+  else if (S == 6) rays(col, p);
+  else if (S == 7) sheet(col, p);
+  else if (S == 8) spiral(col, p);
+  else if (S == 9) vbars(col, p);
+  else finale(col, p);
+  col *= 1.0 - 0.35 * ss(0.38, 0.75, length(p * vec2(1.7, 1.0)));
+  col += (hash(gl_FragCoord.xy + fract(T * 7.13) * 311.0) - 0.5) * 0.05;
+  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+// ============================================================ os dados
+// Os de exemplo são os da maquete. A app manda os verdadeiros em window.__ANO__.
+const EXEMPLO = {
+  ano: 2026, plays: 14860, minutos: 48212, diasNonStop: 33, diasComMusica: 311,
+  linhaDosMinutos: "You played music on <strong>311 days</strong>.<br>That's <strong>33 days</strong> of nonstop music.",
+  idade: { atual: 24, anterior: 27, anoDePico: 2020 },
+  generos: [['Rap/Hip Hop', 58], ['Pop', 13], ['Electro', 11], ['Alternative', 9], ['R&B', 5], ['Reggaeton', 4]],
+  totalDeGeneros: 17,
+  musicas: [
+    { titulo: 'Calipo De Cerveja', artista: 'Isak', plays: 312, capa: null, primeira: 'Feb 11' },
+    { titulo: 'FOMDJ', artista: 'Playboi Carti', plays: 214, capa: null, primeira: 'Jan 3' },
+    { titulo: 'dancingwiththestars', artista: 'GUNNR', plays: 204, capa: null, primeira: 'May 3' },
+    { titulo: 'Bar Da Praia', artista: 'Isak', plays: 188, capa: null, primeira: 'Feb 20' },
+    { titulo: 'Futsal Shuffle 2020', artista: 'Lil Uzi Vert', plays: 160, capa: null, primeira: 'Jan 9' },
+  ],
+  artistas: [
+    { nome: 'Playboi Carti', minutos: 3912, plays: 1104, foto: null, primeira: 'Jan 3', mesMaior: 'March' },
+    { nome: 'Isak', minutos: 2870, plays: 812, foto: null, primeira: 'Feb 11', mesMaior: 'August' },
+    { nome: 'Yeat', minutos: 2104, plays: 590, foto: null, primeira: 'Jan 1', mesMaior: 'May' },
+    { nome: 'GUNNR', minutos: 1688, plays: 470, foto: null, primeira: 'May 3', mesMaior: 'November' },
+    { nome: 'Lil Uzi Vert', minutos: 1402, plays: 402, foto: null, primeira: 'Jan 9', mesMaior: 'June' },
+  ],
+  iscas: ['Travis Scott', 'Ken Carson'],
+  descobertas: { total: 143, melhor: { nome: 'GUNNR', minutos: 1688, desde: 'May 3', foto: null }, caras: [null, null, null, null] },
+  personalidade: { tipo: 'The Night Owl', linha: 'Most of your plays happened <strong>at 11 pm</strong>.<br>Your latest one: <strong>4:52 am</strong>.', frase: 'The world goes quiet. You turn it up.' },
+  meses: [3420, 1980, 4310, 3640, 4050, 3780, 4620, 5940, 4180, 3950, 4560, 3782],
+  mesMaior: 7, fraseDosMeses: 'You never went a month under<br><strong>1,980 minutes</strong>.',
+  modo: 'telefone', margens: null, lista: true,
+};
+const A = Object.assign({}, EXEMPLO, window.__ANO__ || {});
+// Aberta à mão (a maquete): ?modo=pc mostra a versão do PC.
+if (!window.__ANO__ && /[?&]modo=pc(&|$)/.test(location.search)) A.modo = 'pc';
+const ANFITRIAO = !!(window.ReactNativeWebView || (window.parent && window.parent !== window));
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const url = (u) => (u ? `url("${String(u).replace(/["\\\n]/g, '')}")` : 'none');
+const iniciais = (nome) => esc(String(nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase());
+const FUNDOS = ['linear-gradient(160deg,#C8202B,#5A0A10)', 'linear-gradient(170deg,#3E9BB0,#15485A)', 'linear-gradient(160deg,#5FD3C6,#1E5F66)', 'linear-gradient(160deg,#B48AE8,#4A2A7A)', 'linear-gradient(135deg,#9CFF4A,#2E7A12)', 'linear-gradient(160deg,#F2D49A,#8A6A3A)'];
+const fundoDe = (foto, i) => (foto ? `background-image:${url(foto)}` : `background:${FUNDOS[i % FUNDOS.length]}`);
+const POR_EXTENSO = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const extenso = (n) => POR_EXTENSO[n] || String(n);
+
+// O símbolo em SVG (o mesmo do sombreador): as duas luas.
+// As pontas de cada lua passam um pouco do meio (x = ±0.0586); o corte a ±0.014 abre a fenda.
+const SIMBOLO = (l = 34, a = 21) => `<svg class="simbolo" viewBox="-1.45 -1.04 2.9 2.08" width="${l}" height="${a}" aria-hidden="true">
+  <path d="M0.0586 -0.8928 A1 1 0 1 0 0.0586 0.8928 A1.067 1.067 0 0 1 0.0586 -0.8928Z" clip-path="url(#lua-ce)" fill="url(#lua-e)"/>
+  <path d="M-0.0586 -0.8928 A1 1 0 1 1 -0.0586 0.8928 A1.067 1.067 0 0 0 -0.0586 -0.8928Z" clip-path="url(#lua-cd)" fill="url(#lua-d)"/></svg>`;
+
+// ============================================================ as páginas
+const at = (y) => `top:calc((0.5 - ${y}) * var(--H))`;
+const lin = (y, dentro, d = 0) => `<div class="lin" style="${at(y)}"><div class="ap" style="--d:${d}s">${dentro}</div></div>`;
+const MAX_BARRA = 0.33;
+const NOMES_DOS_MESES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function adjetivo(min) {
+  if (min >= 40000) return 'Relentless';
+  if (min >= 20000) return 'Unstoppable';
+  if (min >= 10000) return 'Devoted';
+  if (min >= 4000) return 'Tuned in';
+  return 'Warming up';
+}
+
+function construirPaginas() {
+  const p = [];
+  p.push({
+    id: 'abertura', S: 0, c1: '#8B5CF6', c2: '#EC4899', irid: 0.45, dur: 6200, dica: 'Tap to start',
+    html: () => `
+      ${lin(0.255, '<div class="k">Your year in music</div>', 0.2)}
+      ${lin(-0.1, `<div class="ano"><span class="n sombra" aria-hidden="true">${A.ano}</span><span class="n cr brilha">${A.ano}</span></div>`, 0.6)}
+      ${lin(-0.222, `<div class="b">${fmt(A.plays)} plays. Let's see what stuck.</div>`, 0.95)}`,
+  });
+  p.push({
+    id: 'minutos', S: 1, c1: '#B7F34A', c2: '#3FD0FF', irid: 0.3, dur: 7200,
+    html: () => `
+      ${lin(0.14, `<div class="t">${adjetivo(A.minutos)}</div>`, 0.15)}
+      ${lin(0.048, `<div class="n cr brilha" data-conta="${Math.round(A.minutos)}">0</div>`, 0.35)}
+      ${lin(-0.045, '<div class="t">minutes listened</div>', 0.6)}
+      ${lin(-0.135, `<div class="b">${A.linhaDosMinutos}</div>`, 0.9)}`,
+  });
+  if (A.idade) {
+    const id = A.idade;
+    const pergunta = typeof id.anterior === 'number';
+    const certa = !pergunta ? null : id.atual < id.anterior ? 'younger' : id.atual > id.anterior ? 'older' : 'same';
+    const diferenca = pergunta ? Math.abs(id.atual - id.anterior) : 0;
+    const veredicto = !pergunta ? '' : certa === 'same' ? 'Right where you were.' : `${certa === 'younger' ? 'Younger' : 'Older'} by ${extenso(diferenca)}.`;
+    const fraseDoPico = `Most of what you played came out <strong>around ${esc(id.anoDePico)}</strong>.`;
+    p.push({
+      id: 'idade', S: 2, c1: '#9B8CFF', c2: '#A6F05A', irid: 0.5, dur: pergunta ? 5200 : 7000, quiz: pergunta,
+      html: () => pergunta ? `
+        ${lin(0.2, '<div class="t" id="idT">Your listening age<br>last year was</div>', 0.15)}
+        ${lin(0.065, `<div class="n grande cr brilha" id="idN">${esc(id.anterior)}</div>`, 0.4)}
+        ${lin(-0.05, '<div class="b" id="idQ">But what about this year?</div>', 0.65)}
+        <div class="opcoes" style="${at(-0.19)}">
+          <div class="ap" style="--d:.8s"><button class="placa" data-op="younger">Younger</button></div>
+          <div class="ap" style="--d:.9s"><button class="placa" data-op="same">The same</button></div>
+          <div class="ap" style="--d:1s"><button class="placa" data-op="older">Older</button></div>
+        </div>
+        ${lin(-0.16, '<div class="b fraco" id="idF"></div>', 0)}` : `
+        ${lin(0.2, '<div class="t">Your listening age<br>this year is</div>', 0.15)}
+        ${lin(0.065, `<div class="n grande cr brilha">${esc(id.atual)}</div>`, 0.4)}
+        ${lin(-0.06, `<div class="b">${fraseDoPico}</div>`, 0.7)}`,
+      enter(el) {
+        if (!pergunta) return;
+        el.querySelectorAll('[data-op]').forEach((b) => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (el.classList.contains('respondido')) return;
+          el.classList.add('respondido');
+          el.querySelectorAll('[data-op]').forEach((o) => o.classList.add(o === b ? 'escolhida' : 'fora'));
+          const acertou = b.dataset.op === certa;
+          setTimeout(() => {
+            st.PULSE = 1;
+            trocar(el.querySelector('#idT'), 'This year, your<br>listening age is');
+            contar(el.querySelector('#idN'), id.atual, 1100, id.anterior);
+            trocar(el.querySelector('#idQ'), `${veredicto} ${fraseDoPico}`);
+            const op = el.querySelector('.opcoes'); op.style.transition = 'opacity .5s'; op.style.opacity = '0';
+            el.querySelector('#idF').innerHTML = acertou ? 'You called it.' : `Not quite. ${certa === 'same' ? 'It held steady.' : `You went ${certa}.`}`;
+            responder();
+          }, 380);
+        }));
+      },
+    });
+  }
+  if (A.generos && A.generos.length >= 3) {
+    const gens = A.generos.slice(0, 6);
+    const larg = (() => { const l = gens.map(([, v]) => Math.max(v, 7)); const s = l.reduce((a, b) => a + b, 0); return l.map((v) => v / s); })();
+    const [topo, parte] = gens[0];
+    p.push({
+      id: 'generos', S: 3, c1: '#FF7A66', c2: '#8B5CF6', irid: 0.22, dur: 7600, D: larg, etiquetas: gens,
+      html: () => `
+        ${lin(0.35, '<div class="k">You moved through</div>', 0.1)}
+        ${lin(0.298, `<div class="t claro"><span class="cr brilha" style="font-size:40px;font-weight:900">${fmt(A.totalDeGeneros || gens.length)}</span> ${(A.totalDeGeneros || gens.length) === 1 ? 'genre' : 'genres'}</div>`, 0.3)}
+        <div class="etqs">${gens.map(([g, v], i) => `<span class="etq" data-i="${i}">${esc(g)} · ${Math.round(v)}%</span>`).join('')}</div>
+        ${lin(-0.4, `<div class="b">But <strong>${esc(topo)}</strong> ${parte >= 40 ? 'never left the building' : 'led the way'}:<br><strong>${Math.round(parte)}%</strong> of your year.</div>`, 1.1)}`,
+    });
+  }
+  if (A.musicas && A.musicas.length) {
+    const m = A.musicas[0];
+    p.push({
+      id: 'musica', S: 4, c1: '#E8B04B', c2: '#FF7A45', irid: 0.28, dur: 7600,
+      html: () => `
+        ${lin(0.35, '<div class="k">Your song of the year</div>', 0.1)}
+        <div class="rotulo" style="${at(0.06)};width:calc(.164 * var(--H));height:calc(.164 * var(--H))"><div class="gira" style="${m.capa ? `background-image:${url(m.capa)}` : 'background:radial-gradient(circle at 60% 40%,#F4E3B5 0,#D8A64B 30%,transparent 60%),linear-gradient(160deg,#5B3A1A,#1E120A)'}"></div></div>
+        ${lin(-0.226, `<div class="t2 cr brilha" style="font-size:${m.titulo.length > 18 ? 24 : 30}px;font-stretch:110%;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis">${esc(m.titulo)}</div>`, 0.5)}
+        ${lin(-0.27, `<div class="b">${esc(m.artista)} · <strong>${fmt(m.plays)} plays</strong> · first one on ${esc(m.primeira)}</div>`, 0.7)}
+        <ol class="lista5 ap" style="${at(-0.296)};--d:1s">${A.musicas.slice(1, 5).map((x) => `<li><span>${esc(x.titulo)}</span><em>${esc(x.artista)}</em></li>`).join('')}</ol>`,
+    });
+  }
+  const arts = A.artistas || [];
+  if (arts.length >= 5) {
+    const quiz = (A.iscas || []).length >= 2;
+    const ops = quiz ? [A.iscas[0], arts[0].nome, A.iscas[1]] : [];
+    p.push({
+      id: 'artistas', S: 5, c1: '#FF5FB0', c2: '#6C8CFF', irid: 0.35, dur: quiz ? 2600 : 7200, quiz,
+      D: arts.slice(0, 5).map((a) => (a.minutos / Math.max(1, arts[0].minutos)) * MAX_BARRA),
+      Q: quiz ? 0 : 1,
+      html: () => `
+        ${lin(0.35, '<div class="k">Your top artists</div>', 0.1)}
+        ${arts.slice(0, 5).map((a, i) => {
+          const yc = 0.2 - i * 0.092;
+          const atraso = 0.25 + (4 - i) * 0.12;
+          const fim = (a.minutos / Math.max(1, arts[0].minutos)) * MAX_BARRA - 0.03 + 0.0165;
+          const escondido = i === 0 && quiz;
+          return `<div class="fila ap" style="${at(yc + 0.036)};--d:${atraso}s"><span class="pos">${i + 1}</span><span class="nome ${escondido ? 'oculto' : ''}" ${i === 0 ? 'id="um"' : ''}>${esc(a.nome)}</span></div>
+            <div class="minutos ${escondido ? 'oculto' : ''}" ${i === 0 ? 'id="umMin"' : ''} style="${at(yc)};left:calc(${fim.toFixed(4)} * var(--H) + 10px)">${fmt(a.minutos)} min</div>`;
+        }).join('')}
+        ${quiz ? `${lin(-0.255, '<div class="k">Who was your #1?</div>', 1.0)}
+        <div class="opcoes tres" style="${at(-0.325)}">
+          ${ops.map((o, i) => `<div class="ap" style="--d:${1.1 + i * 0.1}s"><button class="placa" data-op="${i === 1 ? 'certo' : 'errado'}">${esc(o)}</button></div>`).join('')}
+        </div>
+        ${lin(-0.405, '<div class="b fraco" id="umF"></div>', 0)}` : ''}`,
+      enter(el) {
+        if (!quiz) return;
+        el.querySelectorAll('[data-op]').forEach((b) => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (el.classList.contains('respondido')) return;
+          el.classList.add('respondido');
+          el.querySelectorAll('[data-op]').forEach((o) => o.classList.add(o === b ? 'escolhida' : 'fora'));
+          const acertou = b.dataset.op === 'certo';
+          setTimeout(() => {
+            st.Qt = 1; st.PULSE = 1;
+            el.querySelector('#um').classList.remove('oculto');
+            el.querySelector('#umMin').classList.remove('oculto');
+            el.querySelector('#umF').innerHTML = acertou ? 'You knew it.' : `It was ${esc(arts[0].nome)}, by a mile.`;
+            responder();
+          }, 380);
+        }));
+      },
+    });
+  }
+  if (arts.length) {
+    const a = arts[0];
+    const partes = String(a.nome).split(/\s+/);
+    const duasLinhas = partes.length >= 2 && a.nome.length > 9;
+    const l1 = duasLinhas ? partes.slice(0, Math.ceil(partes.length / 2)).join(' ') : a.nome;
+    const l2 = duasLinhas ? partes.slice(Math.ceil(partes.length / 2)).join(' ') : '';
+    const maior = Math.max(l1.length, l2.length);
+    const tam = maior <= 7 ? 58 : maior <= 9 ? 48 : maior <= 12 ? 38 : 30;
+    p.push({
+      id: 'um', S: 6, c1: '#FF4545', c2: '#FFB547', irid: 0.3, dur: 7600,
+      html: () => `
+        <div class="foto ap" style="${at(0.13)};--d:.15s;width:calc(.2 * var(--H));height:calc(.2 * var(--H));${fundoDe(a.foto, 0)}">${a.foto ? '' : iniciais(a.nome)}</div>
+        ${lin(0.0, '<div class="k">Your #1 artist</div>', 0.3)}
+        ${duasLinhas
+          ? `${lin(-0.066, `<div class="nome1 cr brilha" style="font-size:${tam}px">${esc(l1)}</div>`, 0.45)}${lin(-0.129, `<div class="nome1 cr brilha" style="font-size:${tam}px;--sd:1.05s">${esc(l2)}</div>`, 0.55)}`
+          : lin(-0.09, `<div class="nome1 cr brilha" style="font-size:${tam}px">${esc(l1)}</div>`, 0.45)}
+        ${lin(-0.212, `<div class="t" style="font-size:21px"><span data-conta="${Math.round(a.minutos)}" data-atraso="900">0</span> minutes together</div>`, 0.8)}
+        ${lin(-0.268, `<div class="b"><strong>${fmt(a.plays)} plays</strong> · the first one on ${esc(a.primeira)}.</div>`, 1.0)}
+        ${lin(-0.322, `<div class="b fraco">Biggest month: ${esc(a.mesMaior)}</div>`, 1.15)}`,
+    });
+  }
+  const desc = A.descobertas;
+  if (desc && desc.total > 0) {
+    p.push({
+      id: 'descobertas', S: 7, c1: '#57E3B5', c2: '#4FA3FF', irid: 0.5, dur: 7000,
+      html: () => `
+        ${lin(0.215, '<div class="k">You found</div>', 0.1)}
+        ${lin(0.12, `<div class="n grande cr brilha" data-conta="${desc.total}" style="${desc.total >= 1000 ? 'font-size:96px' : ''}">0</div>`, 0.3)}
+        ${lin(0.02, `<div class="t">new ${desc.total === 1 ? 'artist' : 'artists'}</div>`, 0.55)}
+        ${desc.melhor ? lin(-0.065, `<div class="b">Your best find: <strong>${esc(desc.melhor.nome)}</strong>.<br>${fmt(desc.melhor.minutos)} minutes since ${esc(desc.melhor.desde)}.</div>`, 0.8) : ''}
+        ${desc.melhor ? `<div class="caras ap" style="${at(-0.15)};--d:1s"><span style="${fundoDe(desc.melhor.foto, 1)}">${desc.melhor.foto ? '' : iniciais(desc.melhor.nome)}</span>${(desc.caras || []).slice(0, 4).map((f, i) => `<span style="${fundoDe(f, i + 2)}"></span>`).join('')}</div>` : ''}`,
+    });
+  }
+  const pers = A.personalidade;
+  if (pers) {
+    p.push({
+      id: 'personalidade', S: 8, c1: '#5B7CFF', c2: '#B48AE8', irid: 0.45, dur: 7000,
+      html: () => `
+        ${lin(-0.015, '<div class="k">Your listening personality</div>', 0.2)}
+        ${lin(-0.09, `<div class="t2 cr brilha" style="font-size:${pers.tipo.length > 14 ? 32 : 40}px;font-stretch:115%;white-space:nowrap">${esc(pers.tipo)}</div>`, 0.45)}
+        ${lin(-0.18, `<div class="b">${pers.linha}</div>`, 0.75)}
+        ${lin(-0.27, `<div class="b fraco">${esc(pers.frase)}</div>`, 1.0)}`,
+    });
+  }
+  if (A.meses && A.meses.filter((m) => m > 0).length >= 3) {
+    const max = Math.max(...A.meses, 1);
+    const k = A.mesMaior;
+    const Wd = 0.4, slot = Wd / 12, letras = 'JFMAMJJASOND';
+    p.push({
+      id: 'meses', S: 9, c1: '#FF9F43', c2: '#FFD39A', irid: 0.3, dur: 7400, K: k, D: A.meses.map((m) => m / max),
+      html: () => `
+        ${lin(0.355, '<div class="k">Your year, month by month</div>', 0.1)}
+        ${lin(0.285, `<div class="t claro">${NOMES_DOS_MESES[k]} was<br>the loudest</div>`, 0.3)}
+        <div class="etiqueta-mes ap" style="${at(-0.16 + 0.36 + 0.022)};left:calc(50% + ${(-Wd / 2 + (k + 0.5) * slot).toFixed(4)} * var(--H));--d:1.2s">${fmt(A.meses[k])} min</div>
+        ${A.meses.map((_, i) => `<div class="mes ${i === k ? 'alto' : ''}" style="${at(-0.185)};left:calc(50% + ${(-Wd / 2 + (i + 0.5) * slot).toFixed(4)} * var(--H))">${letras[i]}</div>`).join('')}
+        ${A.fraseDosMeses ? lin(-0.3, `<div class="b">${A.fraseDosMeses}</div>`, 1.0) : ''}`,
+    });
+  }
+  const pc = A.modo === 'pc';
+  p.push({
+    id: 'fim', S: 10, c1: '#8B5CF6', c2: '#57E3B5', irid: 0.45, dur: 99999,
+    html: () => `
+      <div class="cartao ap" style="${at(0.04)};--d:.15s">
+        <div class="faixas"></div>
+        <div class="k" style="color:var(--t2)">Your</div>
+        <div class="c-ano"><span class="n cr brilha" style="font-size:66px">${A.ano}</span><span class="c-simbolo">${SIMBOLO(40, 29)}</span></div>
+        <div class="c-cols">
+          <div><h6>Top artists</h6><ol>${arts.slice(0, 5).map((a) => `<li><span>${esc(a.nome)}</span></li>`).join('')}</ol></div>
+          <div><h6>Top songs</h6><ol>${(A.musicas || []).slice(0, 5).map((m) => `<li><span>${esc(m.titulo)}</span></li>`).join('')}</ol></div>
+        </div>
+        <div class="c-nums">
+          <div><h6>Minutes</h6><b class="cr leve">${fmt(A.minutos)}</b></div>
+          <div><h6>Top genre</h6><b class="cr leve" style="font-size:${A.generos && A.generos[0] && A.generos[0][0].length > 11 ? 15 : 19}px">${A.generos && A.generos[0] ? esc(A.generos[0][0]) : '—'}</b></div>
+          <div><h6>Listening age</h6><b class="cr leve">${A.idade ? esc(A.idade.atual) : '—'}</b></div>
+          <div><h6>New artists</h6><b class="cr leve">${desc ? fmt(desc.total) : '—'}</b></div>
+        </div>
+        <div class="c-pe"><span>duotone</span><span>${A.ano}</span></div>
+      </div>
+      <div class="acoes ap" style="${at(-0.33)};--d:.5s">
+        <button class="placa metal" id="partilhar">${pc ? 'Save image' : 'Share'}</button>
+        <button class="placa" id="guardarLista">${A.lista ? 'Save playlist' : 'Done'}</button>
+      </div>`,
+    enter(el) {
+      const b1 = el.querySelector('#partilhar');
+      b1.addEventListener('click', (e) => { e.stopPropagation(); partilhar(b1); });
+      const b2 = el.querySelector('#guardarLista');
+      b2.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!A.lista) { enviar({ tipo: 'fechar' }); return; }
+        if (b2.disabled) return;
+        b2.disabled = true; b2.textContent = 'Saving…';
+        enviar({ tipo: 'guardarLista' });
+        if (!ANFITRIAO) setTimeout(() => window.historia.listaGuardada(true), 700);
+      });
+    },
+  });
+  return p;
+}
+const PAGINAS = construirPaginas();
+
+// ============================================================ o WebGL
+const ecra = document.getElementById('ecra');
+const camada = document.getElementById('camada');
+const cv = document.getElementById('gl');
+function criarPrograma(gl) {
+  const sh = (tipo, src) => { const s = gl.createShader(tipo); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }'));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); return null; }
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const la = gl.getAttribLocation(prog, 'a');
+  gl.enableVertexAttribArray(la);
+  gl.vertexAttribPointer(la, 2, gl.FLOAT, false, 0, 0);
+  const U = {};
+  ['R', 'T', 'P', 'S', 'IN', 'PULSE', 'IRID', 'K', 'Q', 'SW', 'C1', 'C2'].forEach((n) => { U[n] = gl.getUniformLocation(prog, n); });
+  U.D = gl.getUniformLocation(prog, 'D[0]');
+  return U;
+}
+function pintar(gl, U, w, h, s) {
+  gl.viewport(0, 0, w, h);
+  gl.uniform2f(U.R, w, h);
+  gl.uniform1f(U.T, s.T);
+  gl.uniform2f(U.P, s.P[0], s.P[1]);
+  gl.uniform1i(U.S, s.S);
+  gl.uniform1f(U.IN, s.IN);
+  gl.uniform1f(U.PULSE, s.PULSE);
+  gl.uniform1f(U.IRID, s.IRID);
+  gl.uniform1f(U.K, s.K);
+  gl.uniform1f(U.Q, s.Q);
+  gl.uniform1f(U.SW, s.SW);
+  gl.uniform3fv(U.C1, s.C1);
+  gl.uniform3fv(U.C2, s.C2);
+  gl.uniform1fv(U.D, s.D);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false });
+const U = gl ? criarPrograma(gl) : null;
+if (!U) ecra.style.background = 'radial-gradient(circle at 30% 10%, #2a2440, #060608 60%)';
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const st = { T: 0, IN: 0, PULSE: 0, IRID: 0.4, K: -1, Q: 0, Qt: 0, SW: -3, S: 0, C1: hex('#8B5CF6'), C2: hex('#EC4899'), D: new Float32Array(12), P: [0, 0] };
+const alvoP = [0, 0];
+
+function medir() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(ecra.clientWidth * dpr), h = Math.round(ecra.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  ecra.style.setProperty('--H', `${ecra.clientHeight}px`);
+}
+
+// ============================================================ a story
+const barras = document.getElementById('barras');
+barras.innerHTML = PAGINAS.map(() => '<i><b></b></i>').join('');
+const enchimentos = [...barras.querySelectorAll('b')];
+const dica = document.getElementById('dica');
+document.getElementById('marca').innerHTML = SIMBOLO(30, 21);
+document.getElementById('titulo').textContent = `Your ${A.ano}`;
+if (A.margens) {
+  ecra.style.setProperty('--st', `${Math.max(0, A.margens.topo)}px`);
+  ecra.style.setProperty('--sb', `${Math.max(0, A.margens.baixo)}px`);
+} else if (A.modo === 'pc') {
+  ecra.style.setProperty('--st', '6px'); ecra.style.setProperty('--sb', '6px');
+}
+
+let idx = 0, decorrido = 0, dur = 6000, aEsperar = false, ocupado = false, parado = false, segurar = false, escala = 1;
+let tw = null, swT0 = 0, ultimoMov = -1e9;
+const reduz = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const easeIn = (k) => k * k;
+const easeOut = (k) => 1 - Math.pow(1 - k, 3);
+function animarIN(para, ms, ease, depois) { tw = { de: st.IN, para, t0: performance.now(), ms: Math.max(1, ms), ease, depois }; }
+
+function contar(el, alvo, ms = 1700, de = 0) {
+  const t0 = performance.now();
+  const passo = (t) => {
+    const k = Math.min(1, (t - t0) / ms);
+    el.textContent = fmt(de + (alvo - de) * (1 - Math.pow(1 - k, 4)));
+    if (k < 1) requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+function trocar(el, html) {
+  el.style.transition = 'opacity .25s, filter .25s';
+  el.style.opacity = '0'; el.style.filter = 'blur(6px)';
+  setTimeout(() => { el.innerHTML = html; el.style.opacity = '1'; el.style.filter = 'none'; }, 260);
+}
+function responder() { aEsperar = false; decorrido = 0; }
+
+// Os números e os nomes grandes cabem sempre na largura (um iPhone SE tem 320 px, o cartão do PC
+// uns 400): a letra encolhe até caber, medida com o valor final dos contadores. Sem isto o "2026"
+// a 112 px (361 px de largo) passava da caixa (338) e transbordava para a direita, fora do centro.
+function ajustar(raiz) {
+  if (!raiz) return;
+  raiz.querySelectorAll('.n, .nome1, .t2').forEach((e) => {
+    if (e.classList.contains('sombra')) return;
+    const caixa = e.closest('.lin, .c-ano');
+    if (!caixa) return;
+    const cs = getComputedStyle(caixa);
+    let livre = caixa.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    if (caixa.classList.contains('c-ano')) livre -= 70;
+    const sombra = e.parentElement && e.parentElement.querySelector('.sombra');
+    if (e.dataset.tam === undefined) e.dataset.tam = e.style.fontSize;
+    e.style.fontSize = e.dataset.tam;
+    if (sombra) sombra.style.fontSize = '';
+    const texto = e.textContent;
+    if (e.dataset.conta) e.textContent = fmt(+e.dataset.conta);
+    const largura = Math.max(e.offsetWidth, e.scrollWidth);
+    if (e.dataset.conta) e.textContent = texto;
+    if (largura > livre && largura > 0) {
+      e.style.fontSize = `${(parseFloat(getComputedStyle(e).fontSize) * (livre / largura)).toFixed(1)}px`;
+      if (sombra) sombra.style.fontSize = e.style.fontSize;
+    }
+  });
+}
+
+let etiquetas = null;
+function montar(n) {
+  idx = n;
+  const pg = PAGINAS[n];
+  st.S = pg.S; st.C1 = hex(pg.c1); st.C2 = hex(pg.c2); st.IRID = pg.irid; st.K = pg.K ?? -1;
+  st.Q = pg.Q ?? 0; st.Qt = pg.Q ?? 0; st.PULSE = 0;
+  st.D.fill(0); (pg.D || []).forEach((v, i) => { st.D[i] = v; });
+  ecra.style.setProperty('--c1', pg.c1); ecra.style.setProperty('--c2', pg.c2);
+  camada.innerHTML = `<div class="pagina p-${pg.id}">${pg.html()}</div>`;
+  const el = camada.firstElementChild;
+  ajustar(el);
+  document.fonts.ready.then(() => { if (camada.firstElementChild === el) ajustar(el); });
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+  el.querySelectorAll('[data-conta]').forEach((c) => setTimeout(() => contar(c, +c.dataset.conta), +(c.dataset.atraso || 650)));
+  decorrido = 0; dur = pg.dur; aEsperar = !!pg.quiz;
+  dica.textContent = pg.dica || '';
+  dica.classList.toggle('some', !pg.dica);
+  etiquetas = pg.etiquetas ? { els: [...el.querySelectorAll('.etq')], larg: pg.D } : null;
+  if (pg.enter) pg.enter(el);
+  enviar({ tipo: 'pagina', i: n, total: PAGINAS.length });
+}
+
+function ir(n) {
+  if (n < 0 || ocupado) return;
+  if (n >= PAGINAS.length) return;
+  ocupado = true;
+  const el = camada.firstElementChild;
+  if (el) el.classList.add('sai');
+  animarIN(0, st.IN > 0.05 ? 300 : 1, easeIn, () => {
+    montar(n);
+    swT0 = performance.now();
+    ocupado = false;
+    animarIN(1, 1400, easeOut, null);
+  });
+}
+
+// ---- as etiquetas dos géneros seguem a mesma onda do sombreador
+const GEN = { cx: 0, cy: -0.04, ang: 0.42, amp: 0.028, fq: 6.5, sp: 0.35, W: 0.32 };
+function posicionarEtiquetas() {
+  if (!etiquetas) return;
+  const H = ecra.clientHeight, W = ecra.clientWidth;
+  const t = st.T * GEN.sp;
+  const cabeca = -0.8 + 1.75 * easeOut(Math.min(1, st.IN));
+  let acc = 0;
+  etiquetas.els.forEach((e, i) => {
+    const w = etiquetas.larg[i];
+    const meio = acc + w / 2; acc += w;
+    const qx = -0.075 + i * 0.012;
+    const a1 = qx * GEN.fq + t, a2 = qx * GEN.fq * 1.9 - t * 1.3 + 1.7;
+    const yc = GEN.amp * (Math.sin(a1) + 0.45 * Math.sin(a2));
+    const dy = GEN.amp * GEN.fq * (Math.cos(a1) + 0.855 * Math.cos(a2));
+    const k = 1 / Math.sqrt(1 + dy * dy);
+    const d = (meio - 0.5) * GEN.W;
+    const fx = qx - dy * k * d, fy = yc + k * d;
+    const c = Math.cos(GEN.ang), s = Math.sin(GEN.ang);
+    const sx = GEN.cx + c * fx - s * fy, sy = GEN.cy + s * fx + c * fy;
+    const ang = GEN.ang + Math.atan(dy);
+    const px = W / 2 + sx * H, py = H / 2 - sy * H;
+    const tam = Math.max(9.5, Math.min(21, w * GEN.W * H * 0.42));
+    e.style.fontSize = `${tam}px`;
+    e.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) rotate(${-ang}rad)`;
+    e.classList.toggle('ve', cabeca - i * 0.04 > qx + 0.12);
+  });
+}
+
+// ---- a ponte com a app (iPhone: WebView; PC: iframe)
+function enviar(m) {
+  try {
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(m));
+    else if (window.parent && window.parent !== window) window.parent.postMessage({ duotoneAno: m }, '*');
+  } catch { /* sem app por fora */ }
+}
+function avisar(texto) {
+  const a = document.getElementById('aviso');
+  a.textContent = texto; a.classList.add('ve');
+  clearTimeout(avisar.t); avisar.t = setTimeout(() => a.classList.remove('ve'), 2200);
+}
+function alternarPausa() {
+  parado = !parado;
+  ecra.classList.toggle('parado', parado);
+  document.getElementById('icone').setAttribute('d', parado ? 'M7.381 4v16l13.856-8z' : 'M6 4h4v16H6zM14 4h4v16h-4z');
+}
+window.historia = {
+  comando(c) {
+    if (c === 'seguinte') ir(idx + 1);
+    else if (c === 'anterior') ir(idx - 1);
+    else if (c === 'pausa') alternarPausa();
+    else if (c === 'fim') ir(PAGINAS.length - 1);
+  },
+  listaGuardada(ok) {
+    const b = document.getElementById('guardarLista');
+    if (!b) return;
+    if (ok) { b.textContent = 'Saved'; b.classList.add('metal'); avisar(`Saved as "Your ${A.ano} · Top songs"`); }
+    else { b.disabled = false; b.textContent = 'Save playlist'; avisar("Couldn't save the playlist"); }
+  },
+};
+window.addEventListener('message', (e) => {
+  const c = e.data && e.data.duotoneAnoComando;
+  if (typeof c === 'string') window.historia.comando(c);
+  else if (e.data && typeof e.data.duotoneAnoLista === 'boolean') window.historia.listaGuardada(e.data.duotoneAnoLista);
+});
+
+// ---- toques: direita avança, esquerda volta, segurar pára
+let tToque = 0, xToque = 0, temporizador = 0;
+ecra.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button') || e.target.closest('.previa')) return;
+  tToque = performance.now(); xToque = e.clientX;
+  temporizador = setTimeout(() => { segurar = true; ecra.classList.add('parado'); }, 230);
+});
+const soltar = (e) => {
+  if (!tToque) return;
+  clearTimeout(temporizador);
+  const foi = segurar;
+  segurar = false; ecra.classList.toggle('parado', parado);
+  tToque = 0;
+  if (foi || e.type === 'pointercancel') return;
+  const r = ecra.getBoundingClientRect();
+  if ((xToque - r.left) / r.width < 0.3) ir(idx - 1); else ir(idx + 1);
+};
+ecra.addEventListener('pointerup', soltar);
+ecra.addEventListener('pointercancel', soltar);
+ecra.addEventListener('pointermove', (e) => {
+  const r = ecra.getBoundingClientRect();
+  alvoP[0] = ((e.clientX - r.left) / r.width) * 2 - 1;
+  alvoP[1] = -(((e.clientY - r.top) / r.height) * 2 - 1);
+  ultimoMov = performance.now();
+});
+document.getElementById('pausa').addEventListener('click', (e) => { e.stopPropagation(); alternarPausa(); });
+document.getElementById('fechar').addEventListener('click', (e) => { e.stopPropagation(); enviar({ tipo: 'fechar' }); });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { e.preventDefault(); ir(idx + 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); ir(idx - 1); }
+  else if (e.key === ' ') { e.preventDefault(); alternarPausa(); }
+  else if (e.key === 'Escape') enviar({ tipo: 'fechar' });
+});
+
+// ============================================================ a imagem para partilhar (1080 × 1920)
+function fundoParaPartilhar(W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+  if (!g) return null;
+  const u = criarPrograma(g);
+  if (!u) return null;
+  const fim = PAGINAS[PAGINAS.length - 1];
+  pintar(g, u, W, H, { T: st.T, P: [0.25, 0.15], S: 10, IN: 1, PULSE: 0, IRID: fim.irid, K: -1, Q: 0, SW: -3, C1: hex(fim.c1), C2: hex(fim.c2), D: new Float32Array(12) });
+  return c;
+}
+function retangulo(x, X, Y, L, A2, r) {
+  x.beginPath();
+  x.moveTo(X + r, Y); x.arcTo(X + L, Y, X + L, Y + A2, r); x.arcTo(X + L, Y + A2, X, Y + A2, r); x.arcTo(X, Y + A2, X, Y, r); x.arcTo(X, Y, X + L, Y, r);
+  x.closePath();
+}
+function cromado(x, y0, y1, c1t) {
+  const g = x.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.22, '#eceef2'); g.addColorStop(0.44, '#a6aab3'); g.addColorStop(0.5, '#2a2c33');
+  g.addColorStop(0.56, '#474a53'); g.addColorStop(0.8, c1t); g.addColorStop(1, '#fafbfd');
+  return g;
+}
+function cromadoLeve(x, y0, y1, c1t) {
+  const g = x.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.38, '#e6e8ed'); g.addColorStop(0.52, '#a4a8b1'); g.addColorStop(0.66, '#d3d6dc'); g.addColorStop(0.95, c1t);
+  return g;
+}
+function cortar(x, texto, max) {
+  let t = String(texto);
+  if (x.measureText(t).width <= max) return t;
+  while (t.length > 1 && x.measureText(`${t}…`).width > max) t = t.slice(0, -1);
+  return `${t}…`;
+}
+function desenharSimbolo(x, cx, cy, r) {
+  const luas = [[-1, ['#5f626b', '#a7aab1']], [1, ['#bfc1c7', '#dcdee2']]];
+  for (const [lado, cores] of luas) {
+    x.save();
+    x.translate(cx, cy); x.scale(r, r);
+    // A meia-folha do lado (com a fenda), o disco, e o corte como buraco: disco menos corte.
+    x.beginPath(); x.rect(lado < 0 ? -2 : 0.014, -2, 1.986, 4); x.clip();
+    x.beginPath(); x.arc(lado * 0.392, 0, 1, 0, Math.PI * 2); x.clip();
+    x.beginPath();
+    x.rect(-3, -3, 6, 6);
+    x.arc(-lado * 0.643, 0, 1.067, 0, Math.PI * 2);
+    const g = x.createLinearGradient(-1.4, 0, 1.4, 0);
+    if (lado < 0) { g.addColorStop(0, cores[0]); g.addColorStop(0.5, cores[1]); } else { g.addColorStop(0.5, cores[0]); g.addColorStop(1, cores[1]); }
+    x.fillStyle = g; x.fill('evenodd');
+    x.restore();
+  }
+}
+async function imagemParaPartilhar(tipo) {
+  try { await document.fonts.ready; } catch { /* segue com o que houver */ }
+  const W = 1080, H = 1920, k = W / 390;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#060608'; x.fillRect(0, 0, W, H);
+  const fundo = fundoParaPartilhar(W, H);
+  if (fundo) x.drawImage(fundo, 0, 0);
+  const fim = PAGINAS[PAGINAS.length - 1];
+  const c1 = fim.c1;
+  const c1t = (() => { const [r, g, b] = hex(c1); return `rgb(${Math.round((r * 0.7 + 0.3) * 255)},${Math.round((g * 0.7 + 0.3) * 255)},${Math.round((b * 0.7 + 0.3) * 255)})`; })();
+  const fonte = (peso, tam, fam, larga) => { x.font = `${peso} ${tam * k}px ${fam}`; try { x.fontStretch = larga ? 'expanded' : 'normal'; } catch { /* sem fontStretch */ } };
+  const arts = (A.artistas || []).slice(0, 5), mus = (A.musicas || []).slice(0, 5);
+  const L = 346, X0 = 22, pad = 20;
+  const LINHA = 24, BLOCO = 54;
+  const altura = 14 + 20 + 66 + 18 + 18 + Math.max(arts.length, mus.length, 1) * LINHA + 24 + 2 * BLOCO + 30 + 2 * pad;
+  const Y0 = (693 - altura) / 2 - 6;
+  // o cartão
+  x.save();
+  x.shadowColor = c1; x.shadowBlur = 50 * k;
+  retangulo(x, X0 * k, Y0 * k, L * k, altura * k, 22 * k);
+  const gc = x.createLinearGradient(0, Y0 * k, 0, (Y0 + altura) * k);
+  gc.addColorStop(0, 'rgba(20,20,28,0.97)'); gc.addColorStop(1, 'rgba(10,10,14,0.98)');
+  x.fillStyle = gc; x.fill();
+  x.restore();
+  x.save(); retangulo(x, X0 * k, Y0 * k, L * k, altura * k, 22 * k); x.clip();
+  const faixas = [[2, 1, '#e9eaee'], [3, 2, '#5c5f68'], [6, 1, '#c4c7ce'], [7, 2, '#8f929b'], [10, 1, c1t], [11, 2, c1]];
+  for (const [y, h, cor] of faixas) { x.fillStyle = cor; x.fillRect(X0 * k, (Y0 + y) * k, L * k, h * k); }
+  x.restore();
+  retangulo(x, X0 * k, Y0 * k, L * k, altura * k, 22 * k);
+  x.strokeStyle = 'rgba(255,255,255,0.14)'; x.lineWidth = 1.2 * k; x.stroke();
+  let y = Y0 + 14 + pad;
+  const X = X0 + 18;
+  x.textBaseline = 'top';
+  fonte(800, 12.5, 'Archivo', true); x.fillStyle = 'rgba(233,234,238,0.62)';
+  try { x.letterSpacing = `${0.16 * 12.5 * k}px`; } catch { /* sem letterSpacing */ }
+  x.fillText('YOUR', X * k, y * k);
+  try { x.letterSpacing = '0px'; } catch { /* idem */ }
+  y += 18;
+  fonte(900, 66, 'Archivo', true);
+  // O símbolo pequeno (60% da altura dos algarismos), ao meio deles e encostado à direita, como no cartão da página.
+  x.textBaseline = 'alphabetic';
+  const mAno = x.measureText(String(A.ano));
+  const linhaDeBase = y * k + mAno.fontBoundingBoxAscent;
+  x.fillStyle = cromado(x, y * k, (y + 66) * k, c1t);
+  x.fillText(String(A.ano), X * k, linhaDeBase);
+  const raio = (mAno.actualBoundingBoxAscent / 2) * 0.6;
+  // A meio entre o fim dos algarismos e a borda do cartão.
+  const fimDoAno = X * k + mAno.actualBoundingBoxRight;
+  desenharSimbolo(x, (fimDoAno + (X0 + L) * k) / 2, linhaDeBase - mAno.actualBoundingBoxAscent / 2, raio);
+  x.textBaseline = 'top';
+  y += 66 + 16;
+  const colL = (L - 36 - 14) / 2;
+  // As letras pequenas: as do "PLAYING FROM" (a do sistema no iPhone, a Public Sans no PC).
+  const ROTULO = '-apple-system, BlinkMacSystemFont, "Public Sans", sans-serif';
+  const titulo = (t, xx, yy) => { fonte(600, 10.5, ROTULO, false); x.fillStyle = 'rgba(233,234,238,0.52)'; try { x.letterSpacing = `${0.11 * 10.5 * k}px`; } catch { /* */ } x.fillText(t, xx * k, yy * k); try { x.letterSpacing = '0px'; } catch { /* */ } };
+  titulo('TOP ARTISTS', X, y); titulo('TOP SONGS', X + colL + 14, y);
+  y += 18;
+  const linhas = (lista, xx) => lista.forEach((t, i) => {
+    fonte(800, 12, 'Archivo', true); x.fillStyle = c1t; x.fillText(String(i + 1), xx * k, (y + i * LINHA + 2) * k);
+    fonte(600, 14, '"Public Sans"', false); x.fillStyle = '#E9EAEE';
+    x.fillText(cortar(x, t, (colL - 18) * k), (xx + 16) * k, (y + i * LINHA) * k);
+  });
+  linhas(arts.map((a) => a.nome), X); linhas(mus.map((m) => m.titulo), X + colL + 14);
+  y += Math.max(arts.length, mus.length, 1) * LINHA + 10;
+  x.fillStyle = 'rgba(255,255,255,0.08)'; x.fillRect(X * k, y * k, (L - 36) * k, 1 * k);
+  y += 14;
+  const nums = [['MINUTES', fmt(A.minutos)], ['TOP GENRE', A.generos && A.generos[0] ? A.generos[0][0] : '—'], ['LISTENING AGE', A.idade ? String(A.idade.atual) : '—'], ['NEW ARTISTS', A.descobertas ? fmt(A.descobertas.total) : '—']];
+  nums.forEach(([t, v], i) => {
+    const xx = X + (i % 2) * (colL + 14), yy = y + Math.floor(i / 2) * BLOCO;
+    titulo(t, xx, yy);
+    // o maior que couber: "Rap/Hip Hop" encolhe em vez de ser cortado
+    let tam = 28;
+    fonte(900, tam, 'Archivo', true);
+    while (tam > 14 && x.measureText(v).width > colL * k) { tam -= 1; fonte(900, tam, 'Archivo', true); }
+    x.fillStyle = cromadoLeve(x, (yy + 16) * k, (yy + 16 + tam) * k, c1t);
+    x.fillText(cortar(x, v, colL * k), xx * k, (yy + 16 + (28 - tam) / 2) * k);
+  });
+  y += 2 * BLOCO + 8;
+  titulo('DUOTONE', X, y);
+  fonte(600, 10.5, ROTULO, false); x.textAlign = 'right'; x.fillStyle = 'rgba(233,234,238,0.52)';
+  try { x.letterSpacing = `${0.11 * 10.5 * k}px`; } catch { /* sem letterSpacing */ }
+  x.fillText(String(A.ano), (X0 + L - 18) * k, y * k); x.textAlign = 'left';
+  try { x.letterSpacing = '0px'; } catch { /* idem */ }
+  return tipo === 'png' ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.92);
+}
+async function partilhar(botao) {
+  if (botao.disabled) return;
+  const texto = botao.textContent;
+  botao.disabled = true; botao.textContent = 'Preparing…';
+  try {
+    const pc = A.modo === 'pc';
+    const imagem = await imagemParaPartilhar(pc ? 'png' : 'jpeg');
+    if (ANFITRIAO) enviar({ tipo: 'partilhar', imagem, nome: `your-${A.ano}-on-duotone.${pc ? 'png' : 'jpg'}` });
+    else mostrarPrevia(imagem);
+  } catch (e) {
+    avisar("Couldn't make the image");
+  } finally {
+    botao.disabled = false; botao.textContent = texto;
+  }
+}
+function mostrarPrevia(imagem) {
+  const d = document.createElement('div');
+  d.className = 'previa';
+  d.innerHTML = `<div style="display:grid;place-items:center;max-height:100%"><img alt="" src="${imagem}"><p>The image that gets shared · tap to close</p></div>`;
+  d.addEventListener('click', (e) => { e.stopPropagation(); d.remove(); });
+  d.addEventListener('pointerdown', (e) => e.stopPropagation());
+  ecra.appendChild(d);
+}
+window.historia.imagem = imagemParaPartilhar;
+
+// ---- o ciclo
+window.addEventListener('resize', () => { medir(); ajustar(camada.firstElementChild); });
+let antes = performance.now();
+function ciclo(agora) {
+  const dt = Math.min(0.05, (agora - antes) / 1000); antes = agora;
+  const alvoEsc = (segurar ? 0.1 : parado ? 0.3 : 1) * (reduz ? 0.35 : 1);
+  escala += (alvoEsc - escala) * Math.min(1, dt * 5);
+  st.T += dt * escala;
+  if (tw) {
+    const k = Math.min(1, (agora - tw.t0) / tw.ms);
+    st.IN = tw.de + (tw.para - tw.de) * tw.ease(k);
+    if (k >= 1) { const f = tw.depois; tw = null; if (f) f(); }
+  }
+  st.Q += (st.Qt - st.Q) * Math.min(1, dt * 3.2);
+  st.PULSE *= Math.exp(-dt * 2.2);
+  if (swT0) { const k = (agora - swT0) / 1150; st.SW = k > 1 ? -3 : -1.05 + 2.2 * easeOut(k); }
+  if (agora - ultimoMov > 2500) { const t = agora / 1000; alvoP[0] = 0.45 * Math.sin(t * 0.37); alvoP[1] = 0.3 * Math.cos(t * 0.29); }
+  st.P[0] += (alvoP[0] - st.P[0]) * Math.min(1, dt * 4);
+  st.P[1] += (alvoP[1] - st.P[1]) * Math.min(1, dt * 4);
+  ecra.style.setProperty('--px', st.P[0].toFixed(3));
+  ecra.style.setProperty('--py', st.P[1].toFixed(3));
+  if (!parado && !segurar && !aEsperar && !ocupado && idx < PAGINAS.length - 1) {
+    decorrido += dt * 1000;
+    if (decorrido >= dur) ir(idx + 1);
+  }
+  enchimentos.forEach((b, i) => { b.style.width = i < idx ? '100%' : i > idx ? '0%' : `${Math.min(100, (decorrido / dur) * 100)}%`; });
+  posicionarEtiquetas();
+  if (U) pintar(gl, U, cv.width, cv.height, st);
+  requestAnimationFrame(ciclo);
+}
+
+medir();
+montar(0);
+swT0 = performance.now();
+animarIN(1, 1600, easeOut, null);
+requestAnimationFrame(ciclo);
+enviar({ tipo: 'pronta' });
+</script>
+</body>
+</html>

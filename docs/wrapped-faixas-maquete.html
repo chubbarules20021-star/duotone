@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your 2026 · faixas de metal</title>
+<!--
+  A maquete mostra a story VERDADEIRA: a página src/wrapped/historia.html, a mesma que a
+  app carrega (numa WebView no iPhone, num iframe no PC), aqui com os dados de exemplo.
+  Abrir com um servidor na raiz do repositório (as fontes vêm de ../assets/fonts):
+    python -m http.server 8123 --directory .   →   http://localhost:8123/docs/wrapped-faixas-maquete.html
+-->
+<style>
+@font-face { font-family: 'Archivo'; font-weight: 100 900; font-stretch: 62% 125%; src: url('../assets/fonts/archivo-largura-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Public Sans'; font-weight: 100 900; src: url('../assets/fonts/publicsans-latin.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400 800; src: url('../assets/fonts/jetbrainsmono-latin.woff2') format('woff2'); }
+:root { --texto: #E9EAEE; --t2: rgba(233,234,238,.62); --t3: rgba(233,234,238,.52); --apagado: #A5A6AB; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #060608; color: var(--texto); font-family: 'Public Sans', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.palco { min-height: 100vh; display: flex; gap: 56px; justify-content: center; align-items: flex-start; padding: 28px 24px; }
+.moldura { flex: none; position: sticky; top: 24px; }
+
+/* o iPhone */
+.telefone { width: 414px; height: 868px; border-radius: 60px; padding: 12px; transform-origin: top left;
+  background: linear-gradient(145deg, #2b2c33, #0c0c0f 60%, #1b1c21);
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.13), inset 0 0 0 5px #050506, 0 40px 90px rgba(0,0,0,.65); }
+.telefone iframe { width: 390px; height: 844px; border: 0; border-radius: 48px; display: block; background: #060608; }
+
+/* o PC: a janela da Duotone, com a story por cima (o mesmo PalcoDaHistoria.web.tsx) */
+.janela { width: 1180px; height: 760px; border-radius: 12px; overflow: hidden; position: relative; transform-origin: top left;
+  background: #0b0b0f; box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 40px 90px rgba(0,0,0,.65); }
+.janela .barra { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: #0a0a0d; border-bottom: 1px solid rgba(255,255,255,.06); font: 700 12px 'Archivo'; color: var(--t2); }
+.janela .app { position: absolute; inset: 34px 0 0; display: grid; grid-template-columns: 230px 1fr; }
+.janela .lado { background: #09090c; border-right: 1px solid rgba(255,255,255,.05); padding: 18px 14px; }
+.janela .lado i { display: block; height: 10px; border-radius: 4px; background: rgba(255,255,255,.06); margin: 0 0 14px; }
+.janela .conteudo { padding: 28px; }
+.janela .conteudo i { display: block; height: 120px; border-radius: 12px; background: rgba(255,255,255,.04); margin-bottom: 16px; }
+.janela .fundo { position: absolute; inset: 34px 0 0; background: rgba(0,0,0,.85); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.janela .fila { display: flex; align-items: center; gap: 20px; }
+.janela .seta { width: 44px; height: 44px; border-radius: 22px; border: 0; background: rgba(255,255,255,.1); display: grid; place-items: center; color: #fff; }
+.janela .seta:hover { background: rgba(255,255,255,.18); }
+.janela .cartao { width: 368px; height: 654px; border-radius: 22px; overflow: hidden; background: #060608; }
+.janela .cartao iframe { width: 100%; height: 100%; border: 0; display: block; }
+.janela .teclas { margin-top: 18px; font-size: 11px; letter-spacing: 1px; color: rgba(233,234,238,.5); }
+
+/* o painel */
+.painel { width: 420px; max-width: 100%; padding-top: 8px; }
+.painel h1 { margin: 0; font: 900 30px/1.05 'Archivo'; font-stretch: 118%; letter-spacing: -.02em; }
+.painel h2 { margin: 30px 0 10px; font: 700 11px/1 'JetBrains Mono'; letter-spacing: .16em; text-transform: uppercase; color: var(--t3); }
+.painel p { font: 400 14.5px/1.6 'Public Sans'; color: rgba(233,234,238,.78); margin: 12px 0 0; }
+.painel p b { color: var(--texto); }
+.painel code { font: 500 12.5px 'JetBrains Mono'; color: var(--texto); }
+/* seletores em texto com a linha de aço por baixo do ativo (nada de pílulas) */
+.vistas { display: flex; gap: 22px; margin-top: 20px; border-bottom: 1px solid rgba(255,255,255,.07); }
+.vistas button { position: relative; border: 0; background: none; padding: 10px 0; font: 650 15px 'Public Sans'; color: var(--apagado); }
+.vistas button.ativa { color: var(--texto); }
+.vistas button.ativa::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #5c5f68, #e9eaee 40%, #8f929b); box-shadow: 0 0 10px rgba(233,234,238,.45); }
+.teclas2 { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; }
+.teclas2 button { border: 0; background: none; padding: 4px 0; font: 650 14px 'Public Sans'; color: var(--apagado); border-bottom: 1px solid rgba(255,255,255,.14); }
+.teclas2 button:hover { color: var(--texto); border-bottom-color: rgba(233,234,238,.6); }
+.partilha { margin-top: 14px; border-radius: 16px; background: #101016; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); padding: 14px; display: grid; place-items: center; min-height: 120px; }
+.partilha img { width: 100%; max-width: 300px; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.1); }
+.partilha span { font: 600 12px 'JetBrains Mono'; color: var(--t3); letter-spacing: .08em; text-transform: uppercase; }
+.lista { margin: 0; padding-left: 18px; }
+.lista li { font: 400 14px/1.6 'Public Sans'; color: rgba(233,234,238,.78); }
+@media (max-width: 900px) { .palco { flex-direction: column; align-items: center; } .moldura { position: relative; top: 0; } }
+</style>
+</head>
+<body>
+<main class="palco">
+  <div class="moldura" id="moldura"></div>
+  <aside class="painel">
+    <h1>Your 2026, em faixas de metal</h1>
+    <p>Esta é a <b>story verdadeira</b>: a página <code>src/wrapped/historia.html</code>, a mesma que a app carrega, aqui com os números de exemplo. Na app entram as tuas escutas.</p>
+    <nav class="vistas" id="vistas">
+      <button data-v="iphone" class="ativa">iPhone</button>
+      <button data-v="pc">PC</button>
+    </nav>
+    <div class="teclas2">
+      <button id="b-reco">Recomeçar</button>
+      <button id="b-fim">Ir para o cartão</button>
+      <button id="b-img">Ver a imagem partilhada</button>
+    </div>
+
+    <h2>A imagem que se partilha</h2>
+    <div class="partilha" id="partilha"><span>Carrega em Share no cartão final</span></div>
+    <p>Sai 1080 × 1920 (o tamanho das Stories do Instagram), com as faixas da última página, o símbolo e o cartão. No iPhone abre a folha de partilha; no PC fica guardada como PNG.</p>
+
+    <h2>O que mudou nesta volta</h2>
+    <ul class="lista">
+      <li>O símbolo da Duotone (as duas luas) na abertura, no topo de cada página e no cartão, em vez dos dois aros.</li>
+      <li>Os minutos dos artistas encostados à ponta da barra, centrados com ela.</li>
+      <li>"Save playlist" guarda as 50 mais ouvidas do ano como playlist.</li>
+      <li>Sem "Top 8% dos ouvintes": pedia uma função nova no Supabase. No lugar, os dias em que ouviste.</li>
+    </ul>
+
+    <h2>Na app</h2>
+    <p>Aparece sozinha <b>uma vez</b>: em dezembro a do ano que está a acabar, e de 1 a 7 de janeiro a do ano que acabou. Depois revê-se no <b>Year in review</b> ("Watch your 2026"). O resumo do mês espera que ela feche.</p>
+    <p>A idade musical e os géneros vêm do catálogo de faixas (o ano do álbum e o género do Deezer). Quando o catálogo conhece menos de 30% do que ouviste, essas páginas não aparecem. A pergunta da idade só aparece quando há o ano anterior para comparar.</p>
+  </aside>
+</main>
+
+<script>
+'use strict';
+const HISTORIA = '../src/wrapped/historia.html';
+const moldura = document.getElementById('moldura');
+let vista = 'iphone';
+let frame = null;
+
+function montar() {
+  if (vista === 'iphone') {
+    moldura.innerHTML = `<div class="telefone" id="caixa"><iframe src="${HISTORIA}" title="Your 2026" allow="clipboard-write"></iframe></div>`;
+  } else {
+    moldura.innerHTML = `<div class="janela" id="caixa">
+      <div class="barra"><svg viewBox="-1.45 -1.04 2.9 2.08" width="22" height="16"><path d="M0.0586 -0.8928 A1 1 0 1 0 0.0586 0.8928 A1.067 1.067 0 0 1 0.0586 -0.8928Z" fill="#8f929b"/><path d="M-0.0586 -0.8928 A1 1 0 1 1 -0.0586 0.8928 A1.067 1.067 0 0 0 -0.0586 -0.8928Z" fill="#c4c7ce"/></svg>Duotone</div>
+      <div class="app"><div class="lado"><i></i><i style="width:70%"></i><i style="width:80%"></i><i style="width:60%"></i></div><div class="conteudo"><i></i><i></i><i></i></div></div>
+      <div class="fundo">
+        <div class="fila">
+          <button class="seta" data-c="anterior" aria-label="Previous"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <div class="cartao"><iframe src="${HISTORIA}?modo=pc" title="Your 2026"></iframe></div>
+          <button class="seta" data-c="seguinte" aria-label="Next page"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
+        <div class="teclas">←  →   ·   SPACE PAUSES   ·   ESC CLOSES</div>
+      </div>
+    </div>`;
+    moldura.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => frame.contentWindow.historia.comando(b.dataset.c)));
+  }
+  frame = moldura.querySelector('iframe');
+  encaixar();
+}
+
+function encaixar() {
+  const caixa = document.getElementById('caixa');
+  if (!caixa) return;
+  const [l, a] = vista === 'iphone' ? [414, 868] : [1180, 760];
+  const k = Math.min(1, (window.innerHeight - 56) / a, vista === 'pc' ? (window.innerWidth - 520) / l : 1);
+  caixa.style.transform = `scale(${Math.max(0.4, k)})`;
+  moldura.style.width = `${l * Math.max(0.4, k)}px`; moldura.style.height = `${a * Math.max(0.4, k)}px`;
+}
+window.addEventListener('resize', encaixar);
+
+// O que a story manda para fora (na app vai para o React Native; aqui fica no painel).
+window.addEventListener('message', (e) => {
+  if (!frame || e.source !== frame.contentWindow) return;
+  const m = e.data && e.data.duotoneAno;
+  if (!m) return;
+  if (m.tipo === 'partilhar') mostrarImagem(m.imagem);
+  else if (m.tipo === 'guardarLista') setTimeout(() => frame.contentWindow.postMessage({ duotoneAnoLista: true }, '*'), 700);
+  else if (m.tipo === 'fechar') frame.contentWindow.location.reload();
+});
+function mostrarImagem(src) {
+  document.getElementById('partilha').innerHTML = `<img alt="A imagem partilhada" src="${src}">`;
+}
+
+document.getElementById('vistas').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.dataset.v === vista) return;
+  vista = b.dataset.v;
+  document.querySelectorAll('#vistas button').forEach((x) => x.classList.toggle('ativa', x === b));
+  montar();
+});
+document.getElementById('b-reco').addEventListener('click', () => frame.contentWindow.location.reload());
+document.getElementById('b-fim').addEventListener('click', () => frame.contentWindow.historia.comando('fim'));
+document.getElementById('b-img').addEventListener('click', async () => {
+  document.getElementById('partilha').innerHTML = '<span>A fazer a imagem…</span>';
+  mostrarImagem(await frame.contentWindow.historia.imagem('jpeg'));
+});
+montar();
+</script>
+</body>
+</html>

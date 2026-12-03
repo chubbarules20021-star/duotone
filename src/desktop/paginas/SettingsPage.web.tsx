@@ -58,13 +58,14 @@ import { EscolhaDoModelo, LinhaDoRecomendado } from '../RecomendadoDoEq.web';
 import { usePresets } from '../../state/presets';
 import { chaveDaFaixa, PLANO } from '../../lib/equalizer';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
-import { getCapaMetal3D, getCorNaJanela, getEcraAmbiente, setEcraAmbiente, getDiscordRichPresence, getDisposicaoDoLeitor, getDoisTons, getFundoDoLeitor, setCapaMetal3D, setCorNaJanela, setCrossfadeSegundos, setDiscordRichPresence, setDisposicaoDoLeitor, setDoisTons, setFundoDoLeitor, setIntensidadeDoSmartShuffle, setPreAmpAutomatico as guardarPreAmpAutomatico, type CorDoLeitor } from '../../lib/prefs';
+import { getCapaMetal3D, getCorNaJanela, getEcraAmbiente, setEcraAmbiente, getDiscordRichPresence, getDisposicaoDoLeitor, getDoisTons, getFundoDoLeitor, setCapaMetal3D, setCorNaJanela, setAutomix, setCrossfadeSegundos, setDiscordRichPresence, setDisposicaoDoLeitor, setDoisTons, setFundoDoLeitor, setIntensidadeDoSmartShuffle, setPreAmpAutomatico as guardarPreAmpAutomatico, type CorDoLeitor } from '../../lib/prefs';
 import { lerDisposicaoEscolhida, lerFundoDoLeitor, type DisposicaoEscolhida, type FundoDoLeitor } from '../../lib/leitorDoPc';
 import { definirDisposicaoDoLeitor, definirFundoDoLeitor } from '../aparenciaDoLeitor.web';
 import { definirDoisTons } from '../doisTons.web';
 import { definirCapaMetal } from '../CapaMetal3D.web';
 import { DURACOES_DO_CROSSFADE, type DuracaoDoCrossfade } from '../../lib/crossfade';
-import { efeitoDaMarcaDoRefrao, efeitoDasExplicitas, efeitoDoPreAmp, efeitoDoCrossfade, efeitoDoDiscord, efeitoDoEcraAmbiente, efeitoDoOutroAparelho, efeitoDoPadrao, efeitoDoRadio, efeitoDoRecomendado, efeitoDoSmartShuffle, efeitoDoTemporizador } from '../../lib/efeitoDasDefinicoes';
+import { haMotorSoDeAudio } from '../motorDeAudio.web';
+import { efeitoDaMarcaDoRefrao, efeitoDasExplicitas, efeitoDoAutomix, efeitoDoPreAmp, efeitoDoCrossfade, efeitoDoDiscord, efeitoDoEcraAmbiente, efeitoDoOutroAparelho, efeitoDoPadrao, efeitoDoRadio, efeitoDoRecomendado, efeitoDoSmartShuffle, efeitoDoTemporizador } from '../../lib/efeitoDasDefinicoes';
 import { lerPermitirExplicitas, permitirExplicitas, usePermitirExplicitas } from '../../state/explicitas';
 import { lerMarcaDoRefrao, ligarMarcaDoRefrao, useMarcaDoRefrao } from '../../state/refrao';
 import { lerMostrarOutroAparelho, mostrarOutroAparelho, useMostrarOutroAparelho } from '../../state/outroAparelho';
@@ -268,6 +269,8 @@ export function SettingsPage({ notify, navigate }: { notify: (s: string) => void
   const ajusteDaFaixa = usePlayer((s) => (s.current ? s.ajustesPorFaixa[chaveDaFaixa(s.current)] : undefined));
   const radioActivo = usePlayer((s) => s.radioActive);
   const crossfade = usePlayer((s) => s.crossfadeSegundos);
+  // O AutoMix (2/12): só com o motor só de áudio do Tauri, que lê o ritmo do ficheiro.
+  const automix = usePlayer((s) => s.automix);
   const repeatUma = usePlayer((s) => s.repeatMode === 'one');
   const intensidadeSmart = usePlayer((s) => s.intensidadeSmartShuffle);
   const smartLigado = usePlayer((s) => s.shuffle && s.shuffleInteligente);
@@ -294,6 +297,7 @@ export function SettingsPage({ notify, navigate }: { notify: (s: string) => void
     radio: efeitoDoRadio({ ligado: autoplayRadio, aTocarRadio: radioActivo }),
     temporizador: efeitoDoTemporizador({ restanteS: sleepLeft, agora: new Date(), noFimDaFaixa: pararNoFimDaFaixa }),
     crossfade: efeitoDoCrossfade({ segundos: crossfade, repeatUma }),
+    automix: efeitoDoAutomix({ ligado: automix, crossfadeS: crossfade, aPoupar: false }),
     ambiente: efeitoDoEcraAmbiente(ecraAmbiente),
     velocidade: efeitoDoPadrao({
       tipo: 'velocidade', temFaixa: !!atual,
@@ -507,6 +511,10 @@ export function SettingsPage({ notify, navigate }: { notify: (s: string) => void
                   value={String(crossfade)} choices={DURACOES_DO_CROSSFADE.map((d) => [String(d), d === 0 ? 'Off' : `${d} s`] as [string, string])}
                   onChange={(v) => { const d = Number(v) as DuracaoDoCrossfade; usePlayer.setState({ crossfadeSegundos: d }); void setCrossfadeSegundos(d); }}
                   efeito={efeitos.crossfade} />
+                {haMotorSoDeAudio() ? (
+                  <ToggleLine label={ROTULOS.automix} description="Blend songs like a DJ, on the beat when the tempos match."
+                    value={automix} onChange={(v) => { usePlayer.setState({ automix: v }); void setAutomix(v); }} efeito={efeitos.automix} />
+                ) : null}
                 <ToggleLine label={ROTULOS.autoplay} description="When the queue ends, keep playing music like it instead of stopping." value={autoplayRadio} onChange={(v) => { usePlayer.getState().setAutoplayRadio(v); persistAutoplayRadio(v); }} efeito={efeitos.radio} />
                 <ToggleLine label={ROTULOS.explicitas} description="Turn off for clean versions where both exist, and Radio and mixes without explicit songs. Your library stays as it is." value={comExplicitas} onChange={permitirExplicitas} efeito={efeitos.explicitas} />
                 <ToggleLine label={ROTULOS.refraoNaBarra} description="A thin mark where the chorus starts." value={marcaDoRefrao} onChange={ligarMarcaDoRefrao} efeito={efeitos.refrao} />

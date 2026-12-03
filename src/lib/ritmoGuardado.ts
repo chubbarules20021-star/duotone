@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { analisarRitmoNativo, temAutomixNativo } from '../../modules/duotone-audio';
 import { estadoDeEnergia } from '../../modules/duotone-diagnostico';
 import { quantoPoupar } from './adiantarFaixas';
-import { compactar, descompactar, energiasDoNativo, ritmoDaJanela, type Ritmo, type RitmoCompacto } from './ritmo';
+import { compactar, descompactar, energiasDoNativo, ritmoDaJanela, type EnergiasDaJanela, type Ritmo, type RitmoCompacto } from './ritmo';
 
 /**
  * O ritmo de cada faixa já analisada, para o AutoMix (25/10): o do início
@@ -30,8 +30,20 @@ const CHAVE = 'automix:ritmos';
 // (26/10, relatório da 5.4.3) a estabilidade do andamento.
 const VERSAO = 6;
 const MAXIMO = 400;
-const JANELA_DO_INICIO_S = 40;
-const JANELA_DO_FIM_S = 45;
+export const JANELA_DO_INICIO_S = 40;
+export const JANELA_DO_FIM_S = 45;
+
+/**
+ * Quem lê as duas janelas de uma faixa onde não há o módulo nativo (29/11, o
+ * AutoMix no PC: `desktop/automixNoPc.web.ts`, que descodifica o ficheiro que a
+ * casca tem em disco). As mesmas energias do Swift (`energiasComCroma`); a
+ * decisão é a de sempre (`ritmoDaJanela`). `uri` é o que o motor lhe passar.
+ */
+export type LeitorDasJanelas = (id: string, uri: string) => Promise<{ inicio: EnergiasDaJanela | null; fim: EnergiasDaJanela | null }>;
+let leitorDasJanelas: LeitorDasJanelas | null = null;
+export function definirLeitorDasJanelas(f: LeitorDasJanelas | null): void { leitorDasJanelas = f; }
+/** Há quem analise o ritmo aqui: o Swift no iPhone, ou um leitor das janelas (o PC). */
+export const haAnaliseDoRitmo = (): boolean => temAutomixNativo || !!leitorDasJanelas;
 
 type Guardado = { v: number; faixas: Record<string, { i: RitmoCompacto; f: RitmoCompacto; visto: number }> };
 
@@ -104,7 +116,7 @@ export async function analisarRitmoComDiagnostico(id: string, uri: string): Prom
   const g = await ler();
   const ja = g.faixas[id];
   if (ja) return { ritmo: { inicio: descompactar(ja.i), fim: descompactar(ja.f) }, motivo: null };
-  if (!temAutomixNativo) return { ritmo: null, motivo: 'native analysis unavailable' };
+  if (!haAnaliseDoRitmo()) return { ritmo: null, motivo: 'native analysis unavailable' };
   if (!uri) return { ritmo: null, motivo: 'local audio missing' };
   const chave = `${id}:${uri}`;
   const falha = falhas.get(chave);
@@ -119,9 +131,15 @@ export async function analisarRitmoComDiagnostico(id: string, uri: string): Prom
     }
     try {
       // Uma janela de cada vez: duas leituras de disco em paralelo só subiam
-      // o pico de CPU, e há tempo de sobra até a passagem.
-      const inicio = energiasDoNativo(await analisarRitmoNativo(uri, 0, JANELA_DO_INICIO_S));
-      const fim = energiasDoNativo(await analisarRitmoNativo(uri, -1, JANELA_DO_FIM_S));
+      // o pico de CPU, e há tempo de sobra até a passagem. Sem o nativo (o PC),
+      // o leitor das janelas descodifica o ficheiro uma vez e dá as duas.
+      let inicio: EnergiasDaJanela | null, fim: EnergiasDaJanela | null;
+      if (!temAutomixNativo && leitorDasJanelas) {
+        ({ inicio, fim } = await leitorDasJanelas(id, uri));
+      } else {
+        inicio = energiasDoNativo(await analisarRitmoNativo(uri, 0, JANELA_DO_INICIO_S));
+        fim = energiasDoNativo(await analisarRitmoNativo(uri, -1, JANELA_DO_FIM_S));
+      }
       const r: RitmoDaFaixa = {
         inicio: inicio ? ritmoDaJanela(inicio, 'inicio') : null,
         fim: fim ? ritmoDaJanela(fim, 'fim') : null,
