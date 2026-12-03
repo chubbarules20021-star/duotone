@@ -12,6 +12,11 @@ workflows:
     scripts:
       - name: Install JavaScript dependencies
         script: npm install --no-audit --no-fund
+      - name: Capture TypeScript compatibility report
+        script: |
+          mkdir -p build-diagnostics
+          npm run typecheck > build-diagnostics/typescript.txt 2>&1 || true
+          cat build-diagnostics/typescript.txt
       - name: Generate iOS project
         script: npx expo prebuild --platform ios --clean --no-install
       - name: Register CarPlay scene
@@ -31,6 +36,7 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V13.ipa
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V13-Diagnostic.ipa
     artifacts:
+      - build-diagnostics/typescript.txt
       - ios/wax-output/Duotone-CarPlay-V13.ipa
