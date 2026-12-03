@@ -414,14 +414,13 @@ export function LibraryGroupScreen({ route, navigation }: Props) {
         <MusicasDoArtistaSheet
           visible={verTodas}
           onClose={() => setVerTodas(false)}
-          nome={name}
           musicas={musicas}
-          chavesTuas={chavesTuas}
           ordem={ordem}
           mostrarOrdem={mostrarOrdem}
           aoMudarOrdem={escolherOrdem}
           detalhe={detalheDe}
           aoTocar={tocarDaPagina}
+          origem={origemDaPagina}
           aoTocarTudo={(baralhar) => void tocarLista(musicas, baralhar || shuffleLigado, shuffleInteligente, { tipo: 'artista', nome: name })}
           aoMudarBiblioteca={load}
         />
