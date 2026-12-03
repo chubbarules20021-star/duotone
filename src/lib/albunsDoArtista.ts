@@ -169,16 +169,26 @@ export const FORMA_DA_CONTINUACAO = /^[\w%=-]{16,4000}$/;
  */
 export function lerPaginaDaPlaylist(resposta: unknown): {
   titulo: string | null; cancoes: CancaoComArtistas[]; continuacao: string | null;
+  /** O canal no cabeçalho: num ÁLBUM é o artista dele; numa playlist é o dono (1/12). */
+  artista: string | null;
 } {
   const cabecalho = acharTodos(resposta, 'musicResponsiveHeaderRenderer')[0]
     ?? acharTodos(resposta, 'musicDetailHeaderRenderer')[0];
   const titulo = texto(cabecalho?.title).trim() || null;
+  let artista: string | null = null;
+  for (const r of acharTodos(cabecalho, 'runs').flat()) {
+    const id = r?.navigationEndpoint?.browseEndpoint?.browseId;
+    if (typeof id === 'string' && FORMA_DO_CANAL.test(id) && typeof r?.text === 'string' && r.text.trim()) {
+      artista = r.text.trim();
+      break;
+    }
+  }
   let continuacao: string | null = null;
   for (const c of acharTodos(resposta, 'continuationItemRenderer')) {
     const token = c?.continuationEndpoint?.continuationCommand?.token;
     if (typeof token === 'string' && FORMA_DA_CONTINUACAO.test(token)) { continuacao = token; break; }
   }
-  return { titulo, cancoes: lerCancoesComArtistas(resposta), continuacao };
+  return { titulo, cancoes: lerCancoesComArtistas(resposta), continuacao, artista };
 }
 
 export function lerCancoesComArtistas(resposta: unknown): CancaoComArtistas[] {
