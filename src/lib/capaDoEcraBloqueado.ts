@@ -77,3 +77,15 @@ export function urlsDaCapa(artworkUrl: string | null | undefined): string[] {
   ];
   return candidatos.filter((u, i) => candidatos.indexOf(u) === i);
 }
+
+export function capasDaFaixaPartilhada(t: { source: string; sourceId: string; artworkUrl?: string | null }): string[] {
+  const lista: string[] = [];
+  const guardada = capaParaLista(t.artworkUrl);
+  if (guardada) lista.push(guardada);
+  if (t.source === 'youtube' && /^[A-Za-z0-9_-]{6,}$/.test(t.sourceId)) {
+    const doVideo = `https://i.ytimg.com/vi/${t.sourceId}/mqdefault.jpg`;
+    if (!lista.includes(doVideo)) lista.push(doVideo);
+  }
+  return lista;
+}
+
