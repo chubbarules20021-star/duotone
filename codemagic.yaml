@@ -39,6 +39,15 @@ workflows:
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
           ditto -c -k --keepParent Payload Duotone-CarPlay-V13-Hotfix2.ipa
+      - name: Package IPA for iPhone Files download
+        script: |
+          set -euo pipefail
+          mkdir -p build-diagnostics
+          cp ios/wax-output/Duotone-CarPlay-V13-Hotfix2.ipa build-diagnostics/Duotone-CarPlay-V13-Hotfix2.ipa
+          cd build-diagnostics
+          zip -0 Duotone-CarPlay-V13-iPhone.zip Duotone-CarPlay-V13-Hotfix2.ipa
+          unzip -t Duotone-CarPlay-V13-iPhone.zip
     artifacts:
+      - build-diagnostics/Duotone-CarPlay-V13-iPhone.zip
       - build-diagnostics/typescript.txt
       - ios/wax-output/Duotone-CarPlay-V13-Hotfix2.ipa
