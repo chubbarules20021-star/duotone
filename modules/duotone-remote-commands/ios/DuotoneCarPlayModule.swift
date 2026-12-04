@@ -76,6 +76,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private var activeSearchTemplate: CPSearchTemplate?
   private var keyboardCallbacks = 0
   private var searchText = ""
+  private var recentQueries: [String] = []
+  private weak var searchPageTemplate: CPListTemplate?
+  private var searchStatus: CPListItem?
   private var sessionConfiguration: CPSessionConfiguration?
   private var searchItem: CPListItem?
   private weak var homeTemplate: CPListTemplate?
@@ -378,6 +381,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     library.tabTitle = "Library"
     library.tabImage = UIImage(systemName: "music.note.list")
     let searchPage = CPListTemplate(title: "Search", sections: [CPListSection(items: [search])])
+    searchPageTemplate = searchPage
     searchPage.tabTitle = "Search"
     searchPage.tabImage = UIImage(systemName: "magnifyingglass")
     if CPTabBarTemplate.maximumTabCount >= 3 {
@@ -391,7 +395,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CPNowPlayingTemplate.shared.upNextTitle = "Up Next"
     CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons() }
     updatePlaybackButtons()
-    CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome() }
+    CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome(); self?.refreshSearchPage() }
     CarPlayRequests.shared.homeInvalidated = { [weak self] in
       guard let self = self else { return }
       self.homeGeneration = UUID()
@@ -400,8 +404,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       self.libraryShelves.removeAll()
       self.renderHome()
       self.refreshHome()
+      self.recentQueries.removeAll()
+      self.refreshSearchPage()
     }
     refreshHome()
+    refreshSearchPage()
   }
 
   private func updatePlaybackButtons() {
@@ -435,6 +442,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     controller = nil
     sessionConfiguration = nil
     searchItem = nil
+    searchPageTemplate = nil
+    searchStatus = nil
+    recentQueries.removeAll()
     searchText = ""
     activeSearchTemplate = nil
     homeTemplate = nil
@@ -482,31 +492,73 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func updateSearchAvailability() {
     let restricted = sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) == true
-    let detail = restricted ? "Keyboard restricted by vehicle" : (keyboardCallbacks > 0 ? "Keyboard input received" : "Find songs and artists")
-    searchItem?.setDetailText(detail)
+    let detail: String
+    if restricted { detail = "Keyboard restricted by vehicle" }
+    else if keyboardCallbacks > 0 { detail = "Input received: \(keyboardCallbacks) text updates" }
+    else { detail = "No text updates received yet" }
+    searchStatus?.setDetailText(detail)
+    searchItem?.setDetailText(restricted ? "Use recent searches or browse" : "Type a song or artist when parked")
+  }
+
+  private func refreshSearchPage() {
+    guard searchPageTemplate != nil else { return }
+    let session = connection
+    CarPlayRequests.shared.request("search-history", timeout: 5) { [weak self] rows in
+      guard let self = self, self.connection == session else { return }
+      self.recentQueries = rows.compactMap { $0["title"] }.filter { !$0.isEmpty }
+      // Updating the backing list while the keyboard is active can disrupt its focus.
+      guard !(self.controller?.topTemplate is CPSearchTemplate) else { return }
+      self.renderSearchPage()
+    }
+  }
+
+  private func renderSearchPage() {
+    guard let page = searchPageTemplate, let search = searchItem else { return }
+    let history = recentQueries.map { query in
+      menu(query, "Search again", symbol: "clock.arrow.circlepath") { [weak self] in
+        self?.open("search-full", title: query, value: query)
+      }
+    }
+    let refresh = menu("Refresh recent searches", "Search on your iPhone when parked, then refresh here", symbol: "arrow.clockwise") { [weak self] in self?.refreshSearchPage() }
+    let status = CPListItem(text: "Keyboard status", detailText: nil, image: UIImage(systemName: "keyboard"))
+    status.isEnabled = false
+    searchStatus = status
+    updateSearchAvailability()
+    let browse = [
+      menu("Recently Played", symbol: "clock") { [weak self] in self?.open("recent", title: "Recently Played") },
+      menu("Artists", symbol: "music.mic") { [weak self] in self?.open("artists", title: "Artists") },
+      menu("Liked Songs", symbol: "heart") { [weak self] in self?.open("liked", title: "Liked Songs") }
+    ]
+    page.updateSections(boundedSections([
+      CPListSection(items: [search, refresh, status], header: "Find music", sectionIndexTitle: nil),
+      CPListSection(items: history, header: "Recent searches", sectionIndexTitle: nil),
+      CPListSection(items: browse, header: "Browse without typing", sectionIndexTitle: nil)
+    ]))
   }
 
   private func showSearch() {
     if sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) == true {
-      let message = CPListItem(text: "Keyboard unavailable", detailText: "Park safely to type a search.")
-      message.isEnabled = false
-      let recent = menu("Recently Played", symbol: "clock") { [weak self] in self?.open("recent", title: "Recently Played") }
-      let liked = menu("Liked Songs", symbol: "heart") { [weak self] in self?.open("liked", title: "Liked Songs") }
-      controller?.pushTemplate(CPListTemplate(title: "Browse Music", sections: [CPListSection(items: [message, recent, liked])]), animated: true, completion: nil)
+      updateSearchAvailability()
       return
     }
-    guard #available(iOS 27.0, *) else { return }
+    guard #available(iOS 27.0, *) else {
+      searchStatus?.setDetailText("Native music keyboard requires iOS 27")
+      return
+    }
     guard let controller = controller, !(controller.topTemplate is CPSearchTemplate) else { return }
     searchText = ""
     keyboardCallbacks = 0
-    searchItem?.setDetailText("Waiting for keyboard input")
     let search = CPSearchTemplate()
-    search.delegate = self
     activeSearchTemplate = search
+    search.delegate = self
     controller.pushTemplate(search, animated: true) { [weak self, weak search] success, _ in
-      if !success, let self = self, self.activeSearchTemplate === search {
+      guard let self = self else { return }
+      if !success, self.activeSearchTemplate === search {
         self.activeSearchTemplate = nil
-        self.searchItem?.setDetailText("Search could not open")
+        self.searchStatus?.setDetailText("System declined the search template")
+      } else if success {
+        // Diagnostic only. Do not change the backing list while typing.
+        NSLog("[DuotoneCarPlay] Native search opened; awaiting keyboard callbacks")
       }
     }
   }
@@ -568,24 +620,30 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, updatedSearchText searchText: String, completionHandler: @escaping ([CPListItem]) -> Void) {
-    // Acknowledge every key immediately on the native side. No JS requests,
-    // artwork downloads or stale asynchronous completions while typing.
-    guard activeSearchTemplate === searchTemplate else { completionHandler([]); return }
+    // Acknowledge native input immediately; do not wait on network or JS.
+    // The framework owns keyboard focus and may deliver callbacks during push.
+    guard controller != nil, activeSearchTemplate != nil else { completionHandler([]); return }
     self.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !searchText.isEmpty {
-      keyboardCallbacks += 1
-      // Do not mutate the underlying list while the keyboard is active.
+    keyboardCallbacks += 1
+    NSLog("[DuotoneCarPlay] Keyboard text callback %d; length %d", keyboardCallbacks, self.searchText.count)
+    var items: [CPListItem] = []
+    if !self.searchText.isEmpty {
+      let item = CPListItem(text: "Search for " + self.searchText, detailText: "Find songs and artists", image: UIImage(systemName: "magnifyingglass"))
+      item.userInfo = self.searchText
+      items.append(item)
     }
-    guard self.searchText.count >= 2 else { completionHandler([]); return }
-    let item = CPListItem(text: "Search for " + self.searchText, detailText: "Find songs and artists", image: UIImage(systemName: "magnifyingglass"))
-    item.userInfo = self.searchText
-    completionHandler([item])
+    let query = self.searchText
+    for recent in recentQueries.filter({ query.isEmpty || $0.localizedCaseInsensitiveContains(query) }).prefix(5) {
+      let item = CPListItem(text: recent, detailText: "Recent search", image: UIImage(systemName: "clock"))
+      item.userInfo = recent
+      items.append(item)
+    }
+    completionHandler(items)
   }
 
   private func submitSearch(_ template: CPSearchTemplate, query: String) {
-    guard activeSearchTemplate === template, controller?.topTemplate === template,
-          sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true, query.count >= 2 else { return }
-    updateSearchAvailability()
+    guard activeSearchTemplate != nil, controller?.topTemplate is CPSearchTemplate,
+          sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true, !query.isEmpty else { return }
     open("search-full", title: "Search Results", value: query)
   }
 

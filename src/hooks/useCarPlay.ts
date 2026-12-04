@@ -13,6 +13,7 @@ import { capaEmAltaResolucao, candidatasDaCapaGrande } from '../lib/capaGrande';
 import { getEscutasRecentes, getHeavyRotation } from '../api/plays';
 import { pesquisarNaBiblioteca } from '../lib/pesquisaLocal';
 import { getPlaylistTracks } from '../api/playlists';
+import { getSearchHistory, addSearchHistoryEntry } from '../api/searchHistory';
 import { pesquisarFaixas } from '../api/search';
 import { useAuth } from '../state/auth';
 import { usePlayer } from '../state/player';
@@ -80,7 +81,10 @@ export function useCarPlay() {
       let rows: Row[] = [];
       const shelfLimit = req.value === 'shelf' ? 6 : 100;
       try {
-        if (owner && req.action === 'liked') {
+        if (owner && req.action === 'search-history') {
+          const history = await within(getSearchHistory(), 3500, [] as string[]);
+          if (active && account() === owner) rows = history.slice(0, 10).map(title => ({title}));
+        } else if (owner && req.action === 'liked') {
           const list = faixasEmCache(getLikedSongs) ?? await within(lerFaixas(getLikedSongs), 6500, [] as Track[]);
           if (active && account() === owner) rows = rowsFor(list, owner, shelfLimit);
         } else if (owner && req.action === 'recent') {
@@ -177,6 +181,7 @@ export function useCarPlay() {
           const timer = setTimeout(() => controller.abort(), budget);
           try {
             const query = req.value.trim().slice(0,150);
+            if (full && query) void addSearchHistoryEntry(query).catch(() => {});
             const cached = faixasEmCache(getLibrary) ?? [];
             const local = within(lerFaixas(getLibrary).then(list => pesquisarNaBiblioteca(query,list.map(comCatalogo),full?40:8)), budget, pesquisarNaBiblioteca(query,cached.map(comCatalogo),full?40:8));
             const remote = within(pesquisarFaixas(query, controller.signal), budget, [] as Track[]);
