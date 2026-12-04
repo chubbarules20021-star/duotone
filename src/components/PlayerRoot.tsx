@@ -1516,7 +1516,7 @@ export function PlayerRoot() {
           </>
         ) : (
           <LinearGradient
-            colors={['rgba(32,18,56,0.18)', 'rgba(8,8,17,0.66)', '#07070e']}
+            colors={['rgba(57,35,99,0.27)', 'rgba(19,16,36,0.74)', '#0A0913']}
             locations={[0, 0.55, 1]}
             style={StyleSheet.absoluteFill}
             pointerEvents="none"
@@ -1789,7 +1789,7 @@ export function PlayerRoot() {
                 accessibilityRole="button"
                 accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                 onPress={togglePlay}
-                style={[styles.playBtn, ap.play === 'anel' && [styles.playAnel, { borderColor: theme.color }], ap.play === 'icone' && styles.playIcone]}
+                style={[styles.playBtn, ap.play === 'cheio' && { backgroundColor: '#E6DFFF', shadowColor: '#B6A3FF' }, ap.play === 'anel' && [styles.playAnel, { borderColor: theme.color }], ap.play === 'icone' && styles.playIcone]}
               >
                 {/* `trocar`: play e pause sao o mesmo botao, e cruzam-se no
                     sitio. Nao `pulsar`: quem carrega no play ja esta a olhar
@@ -2389,6 +2389,10 @@ const styles = StyleSheet.create({
   headerBtn: {
     width: 44,
     height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2537,10 +2541,10 @@ const styles = StyleSheet.create({
   // Mais pequeno do que os 27 de antes: ao centro e numa linha só, um título
   // grande enchia a caixa e desvanecia quase sempre.
   trackTitle: {
-    fontSize: 25,
+    fontSize: 28,
     fontWeight: '800',
     color: colors.text,
-    letterSpacing: -0.4,
+    letterSpacing: -0.85,
   },
   trackArtist: {
     fontSize: 15,

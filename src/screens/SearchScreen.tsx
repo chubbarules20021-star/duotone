@@ -1,6 +1,7 @@
 import { useRecommendationFeedback } from '../state/recommendationFeedback';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FILTROS_DE_VERSAO, filtrosComResultados, versaoPassa, type FiltroDeVersao } from '../lib/filtroDeVersao';
 import {
@@ -240,6 +241,12 @@ export function SearchScreen() {
       capas: capasDaFila(m.faixas), quando: 0,
     })),
   ]), [recentes, atalhos]);
+  const heroQueue = listenAgain.length ? listenAgain : heavyRotation.length ? heavyRotation : descobrir;
+  const heroTrack = heroQueue[0];
+  const heroArt = heroTrack?.artworkUrl ? capaParaLista(heroTrack.artworkUrl) : null;
+  const heroSource = listenAgain.length ? 'ON REPEAT' : heavyRotation.length ? 'HEAVY ROTATION' : 'DISCOVER SOMETHING NEW';
+  const greetingHour = new Date().getHours();
+  const greeting = greetingHour < 12 ? 'Good morning' : greetingHour < 18 ? 'Good afternoon' : 'Good evening';
   const secoesDaHome = useAparencia(useShallow((s) => secoesVisiveis(s)));
   const temMisturaDoDia = useMisturaDoDia((s) => !(s.estado === 'vazio' || (s.estado === 'pronto' && s.faixas.length === 0)));
   const temAno = useAnoNaHome((s) => s.ano !== null);
@@ -643,7 +650,7 @@ export function SearchScreen() {
       case 'lancamentos': return <NovosLancamentos aoAbrir={(l) => setAlbumAberto({ id: l.id, titulo: l.titulo, legenda: legendaDoLancamento(l), capa: l.capa })} />;
       // Só descoberta: música que ele não tem, escolhida pelo que ele ouve. Muda
       // TODOS OS DIAS (`descobertasDoDia`); o que se viu nos últimos 28 dias não volta.
-      case 'descobrir': return renderRecommendationSection('descobrir', 'Discover daily', descobrir, jaChegou('descobrir'), { lista: true });
+      case 'descobrir': return renderRecommendationSection('descobrir', 'Discover daily', descobrir, jaChegou('descobrir'), { largura: 158 });
       // O "Discover daily" vai para FORA (artistas vizinhos, só música que
       // saiu); esta vai para dentro: o que os artistas dele nunca lançaram (ver
       // api/naoLancado.ts). "New to you" é uma promessa que ele cumpre: nada
@@ -849,13 +856,45 @@ export function SearchScreen() {
                 comeca onde sempre comecou -- e por isso que isto pode viver
                 no sitio mais caro do ecra sem custar nada nos dias em que
                 nao ha ninguem online. */}
-            <View style={{ marginHorizontal: spacing.lg, marginTop: 12, marginBottom: 20, padding: 18, borderRadius: 22, backgroundColor: colors.surface, gap: 12 }}>
-              <Text style={[type.micro, {color: corDoTema, letterSpacing: 2}]}>MIDNIGHT • FOR YOU</Text>
-              <Text style={{fontSize: 27, fontWeight: '800', color: colors.text, letterSpacing: -0.8}}>Your music, your mood.</Text>
-              <Text style={type.caption}>Rediscover your favourites or find something new.</Text>
-              <View style={{flexDirection: 'row', gap: 10, flexWrap: 'wrap'}}>
-                <PillButton label="Daily mix" onPress={() => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } })} />
-                <PillButton label="Your listening" variant="ghost" onPress={() => navigation.navigate('ListeningStats')} />
+            <View style={styles.editorialHome}>
+              <View style={styles.editorialHeading}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.editorialEyebrow}>DUOTONE / MIDNIGHT</Text>
+                  <Text accessibilityRole="header" style={styles.editorialGreeting}>{greeting}.</Text>
+                  <Text style={styles.editorialSubtitle}>Soundtrack your day.</Text>
+                </View>
+                <View style={styles.editionMark}><Ionicons name="musical-notes" size={20} color="#E6DFFF" /></View>
+              </View>
+              <View style={styles.editorialHero}>
+                <LinearGradient colors={['#30304C', '#171423', '#101018']} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
+                {heroArt ? <Image source={{ uri: heroArt }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={36} transition={250} /> : null}
+                <LinearGradient colors={['rgba(12,11,23,0.16)', 'rgba(12,11,23,0.76)', '#101018']} locations={[0, 0.55, 1]} style={StyleSheet.absoluteFill} />
+                {heroArt ? <Image source={{ uri: heroArt }} style={styles.editorialCover} contentFit="cover" transition={250} /> : <View style={styles.editorialCoverFallback}><Ionicons name="disc-outline" size={90} color="#C4B5FD" /></View>}
+                <View style={styles.editorialHeroContent}>
+                  <View style={styles.editorialTag}><View style={styles.editorialDot} /><Text style={styles.editorialTagText}>{heroTrack ? heroSource : 'MADE FOR YOU'}</Text></View>
+                  <Text numberOfLines={2} maxFontSizeMultiplier={1.25} style={styles.editorialTitle}>{heroTrack ? tituloDaFaixa(heroTrack) : 'Your daily mix'}</Text>
+                  <Text numberOfLines={1} style={styles.editorialArtist}>{heroTrack ? displayArtist(heroTrack) : 'A fresh selection, every day'}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={heroTrack ? 'Play featured track' : 'Open daily mix'} onPress={() => {
+                    hapticSelection();
+                    if (heroTrack) {
+                      const shelf = listenAgain.length ? 'ouvirDeNovo' : heavyRotation.length ? 'maisTocadas' : 'descobrir';
+                      tocarMusica(heroTrack, heroQueue, true, contextoDaPrateleira(shelf, savedKeys.has(`${heroTrack.source}:${heroTrack.sourceId}`)));
+                    } else navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } });
+                  }} style={({ pressed }) => [styles.editorialPlay, pressed && { opacity: 0.75 }]}>
+                    <Ionicons name={heroTrack ? 'play' : 'arrow-forward'} size={17} color="#171225" />
+                    <Text style={styles.editorialPlayText}>{heroTrack ? 'Play now' : 'Explore mix'}</Text>
+                  </Pressable>
+                </View>
+              </View>
+              <View style={styles.editorialShortcuts}>
+                {([
+                  { title: 'Liked songs', icon: 'heart' as const, color: '#F9A8D4', bg: '#301D32', action: () => voltarA({ chave: chaveDoRecente({ tipo: 'guardadas', nome: 'Liked Songs' }), tipo: 'guardadas', nome: 'Liked Songs', capas: [], quando: 0 }) },
+                  { title: 'Daily mix', icon: 'sparkles' as const, color: '#C4B5FD', bg: '#25213D', action: () => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } }) },
+                  { title: 'Your stats', icon: 'stats-chart' as const, color: '#7DD3FC', bg: '#172D3D', action: () => navigation.navigate('ListeningStats') },
+                ]).map(item => <Pressable key={item.title} accessibilityRole="button" accessibilityLabel={item.title} onPress={item.action} style={({ pressed }) => [styles.editorialShortcut, { backgroundColor: item.bg }, pressed && { opacity: 0.75 }]}>
+                  <Ionicons name={item.icon} size={22} color={item.color} />
+                  <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={styles.editorialShortcutText}>{item.title}</Text>
+                </Pressable>)}
               </View>
             </View>
             {/* A grelha de atalhos, a cabeca da pagina.
@@ -1115,6 +1154,26 @@ function LinhaDoResultado({ capa, titulo, legenda, redonda, onPress }: {
 }
 
 const styles = StyleSheet.create({
+  editorialHome: { marginHorizontal: spacing.xl, marginTop: 12, marginBottom: 14, gap: 16 },
+  editorialHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  editorialEyebrow: { color: '#B7A9EF', fontSize: 10, fontWeight: '800', letterSpacing: 2.2 },
+  editorialGreeting: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: -1.5, marginTop: 4 },
+  editorialSubtitle: { color: colors.textSecondary, fontSize: 13, marginTop: 2 },
+  editionMark: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#211C34', borderWidth: 1, borderColor: '#54476E', alignItems: 'center', justifyContent: 'center' },
+  editorialHero: { minHeight: 290, borderRadius: 26, borderCurve: 'continuous', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(190,175,240,0.25)', backgroundColor: '#171423', justifyContent: 'flex-end' },
+  editorialCover: { position: 'absolute', width: 170, height: 170, top: 18, right: 16, borderRadius: 20, transform: [{ rotate: '8deg' }], opacity: 0.86 },
+  editorialCoverFallback: { position: 'absolute', width: 158, height: 158, top: 16, right: 18, alignItems: 'center', justifyContent: 'center', borderRadius: 79, borderWidth: 1, borderColor: 'rgba(196,181,253,0.35)' },
+  editorialHeroContent: { padding: 20, paddingTop: 104, gap: 7 },
+  editorialTag: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20, backgroundColor: 'rgba(14,12,24,0.8)', borderWidth: 1, borderColor: 'rgba(196,181,253,0.3)' },
+  editorialDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#C4B5FD' },
+  editorialTagText: { fontSize: 9, fontWeight: '800', letterSpacing: 1.2, color: '#E6DFFF' },
+  editorialTitle: { fontSize: 30, fontWeight: '800', letterSpacing: -1.2, color: '#FFFFFF', textShadowColor: '#101018', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 8 },
+  editorialArtist: { fontSize: 14, color: '#DED9EF', fontWeight: '500' },
+  editorialPlay: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', minHeight: 44, paddingHorizontal: 17, borderRadius: 22, backgroundColor: '#E2D8FF', marginTop: 5 },
+  editorialPlayText: { color: '#171225', fontWeight: '800', fontSize: 14 },
+  editorialShortcuts: { flexDirection: 'row', gap: 8 },
+  editorialShortcut: { flex: 1, minWidth: 0, minHeight: 76, padding: 12, gap: 8, borderRadius: 17, borderCurve: 'continuous', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
+  editorialShortcutText: { color: '#F4F1FC', fontSize: 12, fontWeight: '700' },
   destaque: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.xl, marginBottom: spacing.lg,
     padding: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
@@ -1189,9 +1248,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    borderRadius: radii.sm,
+    borderRadius: 14,
     borderCurve: 'continuous',
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   atalhoCapa: {
@@ -1230,9 +1291,9 @@ const styles = StyleSheet.create({
   // 22 pt (3/10, auditoria 1.2): a hierarquia saltava do título de 32 para
   // 16, e as prateleiras liam-se como listas.
   sectionTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.2,
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: -0.65,
     color: colors.text,
   },
   horizontalScroll: {
