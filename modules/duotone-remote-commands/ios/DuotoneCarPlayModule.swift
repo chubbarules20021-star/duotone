@@ -502,6 +502,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func refreshSearchPage() {
     guard searchPageTemplate != nil else { return }
+    updateSearchAvailability()
     let session = connection
     CarPlayRequests.shared.request("search-history", timeout: 5) { [weak self] rows in
       guard let self = self, self.connection == session else { return }
@@ -529,11 +530,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       menu("Artists", symbol: "music.mic") { [weak self] in self?.open("artists", title: "Artists") },
       menu("Liked Songs", symbol: "heart") { [weak self] in self?.open("liked", title: "Liked Songs") }
     ]
-    page.updateSections(boundedSections([
-      CPListSection(items: [search, refresh, status], header: "Find music", sectionIndexTitle: nil),
-      CPListSection(items: history, header: "Recent searches", sectionIndexTitle: nil),
-      CPListSection(items: browse, header: "Browse without typing", sectionIndexTitle: nil)
-    ]))
+    var sections = [CPListSection(items: [search, refresh, status], header: "Find music", sectionIndexTitle: nil)]
+    if !history.isEmpty {
+      sections.append(CPListSection(items: history, header: "Recent searches", sectionIndexTitle: nil))
+    }
+    sections.append(CPListSection(items: browse, header: "Browse without typing", sectionIndexTitle: nil))
+    page.updateSections(boundedSections(sections))
   }
 
   private func showSearch() {
