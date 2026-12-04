@@ -468,7 +468,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func showNowPlaying() {
     guard let controller = controller, !(controller.topTemplate is CPNowPlayingTemplate) else { return }
-    controller.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
+    let now = CPNowPlayingTemplate.shared
+    if controller.templates.contains(where: { $0 === now }) {
+      controller.pop(to: now, animated: true, completion: { _, _ in })
+    } else {
+      controller.pushTemplate(now, animated: true, completion: { _, _ in })
+    }
   }
 
   public func sessionConfiguration(_ sessionConfiguration: CPSessionConfiguration, limitedUserInterfacesChanged limitedUserInterfaces: CPLimitableUserInterface) {
@@ -509,7 +514,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private func open(_ action: String, title: String, value: String = "", artwork: String? = nil) {
     let currentConnection = connection
     let loading = CPListTemplate(title: title, sections: [CPListSection(items: [CPListItem(text: "Loading…", detailText: nil)])])
-    controller?.pushTemplate(loading, animated: true, completion: nil)
+    controller?.pushTemplate(loading, animated: true, completion: { _, _ in })
     CarPlayRequests.shared.request(action, value: value) { [weak self, weak loading] rows in
       guard let self = self, self.connection == currentConnection, let loading = loading else { return }
       var items = rows.prefix(max(1, CPListTemplate.maximumItemCount - 1)).map { row in
