@@ -70,7 +70,7 @@ public final class DuotoneCarPlayModule: Module {
 }
 
 @objc(DuotoneCarPlaySceneDelegate)
-public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate {
+public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate, CPNowPlayingTemplateObserver {
   private weak var controller: CPInterfaceController?
   private var connection = UUID()
   private var activeSearchTemplate: CPSearchTemplate?
@@ -80,6 +80,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private var searchItem: CPListItem?
   private weak var homeTemplate: CPListTemplate?
   private var homeSections: [CPListSection] = []
+  private weak var libraryTemplate: CPListTemplate?
+  private var librarySections: [CPListSection] = []
+  private var libraryShelves: [String: CPListImageRowItem] = [:]
   private var homeShelves: [String: CPListImageRowItem] = [:]
   private var homeGeneration = UUID()
   private var homeLoading = false
@@ -148,12 +151,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       guard $0["token"] != nil else { return false }
       let key = ($0["title"] ?? "") + "|" + ($0["detail"] ?? "")
       return seen.insert(key).inserted
-    }.prefix(max(1, min(4, CPMaximumNumberOfGridImages))))
+    }.prefix(max(1, min(6, CPMaximumNumberOfGridImages))))
     guard !covers.isEmpty else { return nil }
     let placeholder = tileImage(symbol: "music.note", color: UIColor(red: 0.28, green: 0.22, blue: 0.46, alpha: 1))
     var images = covers.map { _ in placeholder }
     let shelf: CPListImageRowItem
-    let useCards = ["daily", "playlists"].contains(action)
+    let useCards = true
     if #available(iOS 26.0, *) {
       if useCards {
         shelf = CPListImageRowItem(text: title, cardElements: makeCards(covers, images: images, action: action), allowsMultipleLines: false)
@@ -164,7 +167,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       shelf = CPListImageRowItem(text: title, images: images)
     }
     let currentConnection = connection
-    if ["recent", "daily", "heavy", "liked", "playlists"].contains(action) {
+    if ["recent", "daily", "heavy", "liked", "playlists", "artists", "albums"].contains(action) {
       shelf.handler = { [weak self] _, done in
         done()
         guard let self = self, self.connection == currentConnection else { return }
@@ -195,10 +198,19 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   @available(iOS 26.0, *)
   private func makeCards(_ rows: [[String: String]], images: [UIImage], action: String) -> [CPListImageRowItemCardElement] {
-    rows.enumerated().map { index, row in
-      CPListImageRowItemCardElement(image: images[index], showsImageFullHeight: false,
-        title: row["title"], subtitle: row["detail"],
-        tintColor: action == "daily" ? UIColor(red: 0.22, green: 0.16, blue: 0.38, alpha: 1) : UIColor(red: 0.12, green: 0.19, blue: 0.31, alpha: 1))
+    let tint: UIColor
+    switch action {
+    case "daily": tint = UIColor(red: 0.35, green: 0.18, blue: 0.56, alpha: 1)
+    case "recent": tint = UIColor(red: 0.12, green: 0.29, blue: 0.48, alpha: 1)
+    case "heavy": tint = UIColor(red: 0.08, green: 0.36, blue: 0.36, alpha: 1)
+    case "liked": tint = UIColor(red: 0.43, green: 0.13, blue: 0.31, alpha: 1)
+    case "albums": tint = UIColor(red: 0.45, green: 0.25, blue: 0.15, alpha: 1)
+    case "artists": tint = UIColor(red: 0.29, green: 0.17, blue: 0.43, alpha: 1)
+    default: tint = UIColor(red: 0.18, green: 0.24, blue: 0.46, alpha: 1)
+    }
+    return rows.enumerated().map { index, row in
+      CPListImageRowItemCardElement(image: images[index], showsImageFullHeight: true,
+        title: row["title"], subtitle: row["detail"], tintColor: tint)
     }
   }
 
@@ -240,24 +252,37 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     return item
   }
 
-  private func renderHome() {
-    guard let home = homeTemplate else { return }
-    let order = ["recent", "playlists", "daily", "heavy", "liked"]
-    let shelves = order.compactMap { homeShelves[$0] }
-    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem })]
-    // The system caps list content; keep navigation shortcuts reachable even with a short display.
-    let maxSections = max(1, CPListTemplate.maximumSectionCount)
-    let maxItems = max(1, CPListTemplate.maximumItemCount)
-    let merged = visual + homeSections
-    var remaining = maxItems
-    var bounded: [CPListSection] = []
-    for section in merged.prefix(maxSections) {
+  // Keep a navigation section within the head unit's actual template limits.
+  private func boundedSections(_ sections: [CPListSection]) -> [CPListSection] {
+    var remaining = max(1, CPListTemplate.maximumItemCount)
+    var result: [CPListSection] = []
+    for section in sections.prefix(max(1, CPListTemplate.maximumSectionCount)) {
       guard remaining > 0 else { break }
       let items = Array(section.items.prefix(remaining))
-      if !items.isEmpty { bounded.append(CPListSection(items: items)) }
+      if !items.isEmpty { result.append(CPListSection(items: items, header: section.header, sectionIndexTitle: nil)) }
       remaining -= items.count
     }
-    home.updateSections(bounded)
+    return result
+  }
+
+  private func renderHome() {
+    guard let home = homeTemplate else { return }
+    let order = ["recent", "daily", "playlists", "heavy", "liked"]
+    let shelves = order.compactMap { homeShelves[$0] }
+    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "For your drive", sectionIndexTitle: nil)]
+    // On small displays, essential navigation stays first.
+    let constrained = CPListTemplate.maximumSectionCount < 2 || CPListTemplate.maximumItemCount < 10
+    let sections = constrained ? homeSections + visual : visual + homeSections
+    home.updateSections(boundedSections(sections))
+    renderLibrary()
+  }
+
+  private func renderLibrary() {
+    guard let library = libraryTemplate else { return }
+    let shelves = ["playlists", "albums", "artists"].compactMap { libraryShelves[$0] }
+    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "Your collection", sectionIndexTitle: nil)]
+    let constrained = CPListTemplate.maximumSectionCount < 2 || CPListTemplate.maximumItemCount < 9
+    library.updateSections(boundedSections(constrained ? librarySections + visual : visual + librarySections))
   }
 
   private func refreshHome(attempt: Int = 0) {
@@ -266,15 +291,16 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let generation = UUID()
     homeGeneration = generation
     let session = connection
-    let requests = [("recent", "Recently Played"), ("daily", "Made for You"), ("heavy", "Heavy Rotation"), ("liked", "Liked Songs"), ("playlists", "Your Playlists")]
+    let requests = [("recent", "Recently Played"), ("daily", "Made for You"), ("heavy", "Heavy Rotation"), ("liked", "Liked Songs"), ("playlists", "Your Playlists"), ("albums", "Albums"), ("artists", "Artists")]
     var remaining = requests.count
     for (action, title) in requests {
-      CarPlayRequests.shared.request(action, timeout: 10) { [weak self] rows in
+      CarPlayRequests.shared.request(action, value: "shelf", timeout: 10) { [weak self] rows in
         guard let self = self, self.connection == session, self.homeGeneration == generation else { return }
-        if let shelf = self.coverShelf(rows, title: title, action: action) {
-          self.homeShelves[action] = shelf
-        } else {
-          self.homeShelves.removeValue(forKey: action)
+        if action != "artists" && action != "albums" {
+          self.homeShelves[action] = self.coverShelf(rows, title: title, action: action)
+        }
+        if ["playlists", "artists", "albums"].contains(action), self.libraryTemplate != nil {
+          self.libraryShelves[action] = self.coverShelf(rows, title: title, action: action)
         }
         self.renderHome()
         remaining -= 1
@@ -296,6 +322,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     connection = UUID()
     homeLoading = false
     homeShelves.removeAll()
+    libraryShelves.removeAll()
     artworkCache.countLimit = 150
     sessionConfiguration = CPSessionConfiguration(delegate: self)
     let search = CPListItem(text: "Search", detailText: "Find music", image: UIImage(systemName: "magnifyingglass"))
@@ -307,6 +334,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     updateSearchAvailability()
     artworkCache.totalCostLimit = 32 * 1024 * 1024
     let homeItems = [
+      feature("Now Playing", "Return to your music", symbol: "waveform", color: .systemCyan) { [weak self] in self?.showNowPlaying() },
       feature("Continue Listening", "Recently played songs", symbol: "clock.arrow.circlepath", color: .systemIndigo) { [weak self] in self?.open("recent", title: "Recently Played") },
       feature("Daily Mix", "Made for you", symbol: "sparkles", color: .systemPurple) { [weak self] in self?.open("daily", title: "Daily Mix") },
       feature("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill", color: .systemTeal) { [weak self] in self?.open("heavy", title: "Heavy Rotation") },
@@ -321,28 +349,32 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     ]
     let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
     homeTemplate = home
-    homeSections = [CPListSection(items: homeItems)]
+    homeSections = [CPListSection(items: homeItems, header: "Quick access", sectionIndexTitle: nil)]
     if #available(iOS 26.0, *), CPTabBarTemplate.maximumTabCount >= 3,
-       CPListTemplate.maximumHeaderGridButtonCount >= 4 {
+       CPListTemplate.maximumHeaderGridButtonCount >= 2 {
       let specs: [(String, String, UIColor, String, String)] = [
+        ("Now Playing", "waveform", .systemCyan, "now", "Now Playing"),
         ("Favourites", "heart.fill", .systemPink, "liked", "Liked Songs"),
         ("Daily Mix", "sparkles", .systemPurple, "daily", "Daily Mix"),
         ("Playlists", "square.stack.fill", .systemIndigo, "playlists", "Playlists"),
         ("Up Next", "list.number", .systemTeal, "queue", "Up Next")
       ]
-      home.headerGridButtons = specs.map { label, symbol, color, action, title in
+      home.headerGridButtons = specs.prefix(CPListTemplate.maximumHeaderGridButtonCount).map { label, symbol, color, action, title in
         CPGridButton(titleVariants: [label], image: tileImage(symbol: symbol, color: color)) { [weak self] _ in
-          self?.open(action, title: title)
+          if action == "now" { self?.showNowPlaying() }
+          else { self?.open(action, title: title) }
         }
       }
-      // Keep the list compact: the header supplies quick access, and shelves
-      // supply the individual songs. Keep a history and heavy rotation fallback.
-      homeSections = [CPListSection(items: [homeItems[0], homeItems[2]])]
+      // History, rotation and any shortcuts that don't fit in the grid remain visible.
+      let quickItems = CPListTemplate.maximumHeaderGridButtonCount >= 4 ? [homeItems[1], homeItems[3]] : Array(homeItems.dropFirst())
+      homeSections = [CPListSection(items: quickItems, header: "Quick access", sectionIndexTitle: nil)]
       home.updateSections(homeSections)
     }
     home.tabTitle = "Home"
-    home.tabImage = UIImage(systemName: "house")
+    home.tabImage = UIImage(systemName: "house.fill")
     let library = CPListTemplate(title: "Library", sections: [CPListSection(items: libraryItems)])
+    libraryTemplate = library
+    librarySections = [CPListSection(items: libraryItems, header: "Browse all", sectionIndexTitle: nil)]
     library.tabTitle = "Library"
     library.tabImage = UIImage(systemName: "music.note.list")
     let searchPage = CPListTemplate(title: "Search", sections: [CPListSection(items: [search])])
@@ -355,6 +387,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       home.updateSections(homeSections)
       interfaceController.setRootTemplate(home, animated: false, completion: nil)
     }
+    CPNowPlayingTemplate.shared.add(self)
+    CPNowPlayingTemplate.shared.upNextTitle = "Up Next"
     CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons() }
     updatePlaybackButtons()
     CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome() }
@@ -363,6 +397,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       self.homeGeneration = UUID()
       self.homeLoading = false
       self.homeShelves.removeAll()
+      self.libraryShelves.removeAll()
       self.renderHome()
       self.refreshHome()
     }
@@ -371,6 +406,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func updatePlaybackButtons() {
     let state = CarPlayRequests.shared.controls
+    CPNowPlayingTemplate.shared.isUpNextButtonEnabled = state["current"] as? Bool == true
     guard state["current"] as? Bool == true else {
       CPNowPlayingTemplate.shared.updateNowPlayingButtons([])
       return
@@ -402,6 +438,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     searchText = ""
     activeSearchTemplate = nil
     homeTemplate = nil
+    libraryTemplate = nil
+    libraryShelves.removeAll()
+    librarySections.removeAll()
+    CPNowPlayingTemplate.shared.isUpNextButtonEnabled = false
+    CPNowPlayingTemplate.shared.remove(self)
     homeShelves.removeAll()
     homeSections.removeAll()
     homeLoading = false
@@ -418,6 +459,11 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let item = CPListItem(text: title, detailText: detail, image: UIImage(systemName: symbol))
     item.handler = { _, done in done(); DispatchQueue.main.async { action() } }
     return item
+  }
+
+  public func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
+    guard controller?.topTemplate === nowPlayingTemplate else { return }
+    open("queue", title: "Up Next")
   }
 
   private func showNowPlaying() {
@@ -484,10 +530,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         items = [empty]
       }
       var sections = [CPListSection(items: items)]
-      if action == "playlists", let shelf = self.coverShelf(rows, title: "Playlist Covers", action: action) {
+      if ["playlists", "artists", "albums"].contains(action),
+         CPListTemplate.maximumSectionCount >= 2,
+         let shelf = self.coverShelf(rows, title: action == "playlists" ? "Playlist Covers" : (action == "albums" ? "Album Covers" : "Artist Collection"), action: action) {
         sections.insert(CPListSection(items: [shelf]), at: 0)
       }
-      loading.updateSections(sections)
+      loading.updateSections(self.boundedSections(sections))
       if #available(iOS 26.4, *), ["playlist", "group", "daily", "liked"].contains(action),
          let token = rows.first?["token"] {
         let playButton = CPButton(image: UIImage(systemName: "play.fill") ?? UIImage()) { [weak self] _ in

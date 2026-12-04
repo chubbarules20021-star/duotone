@@ -67,8 +67,8 @@ export function useCarPlay() {
       }
     });
     publishControls();
-    function rowsFor(list: Track[], owner: string): Row[] {
-      return list.slice(0, 100).map(track => {
+    function rowsFor(list: Track[], owner: string, limit = 100): Row[] {
+      return list.slice(0, limit).map(track => {
         const token = String(++serial);
         tracks.set(token, { track: comCatalogo(cachedAlbumArtwork(track)), queue: list, account: owner });
         if (tracks.size > 1000) tracks.delete(tracks.keys().next().value!);
@@ -78,10 +78,11 @@ export function useCarPlay() {
     const sub = native.addListener('onRequest', async (req: Request) => {
       const owner = account();
       let rows: Row[] = [];
+      const shelfLimit = req.value === 'shelf' ? 6 : 100;
       try {
         if (owner && req.action === 'liked') {
           const list = faixasEmCache(getLikedSongs) ?? await within(lerFaixas(getLikedSongs), 6500, [] as Track[]);
-          if (active && account() === owner) rows = rowsFor(list, owner);
+          if (active && account() === owner) rows = rowsFor(list, owner, shelfLimit);
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
           const sessionTracks = history?.dono === owner ? history.faixas : [];
@@ -92,14 +93,14 @@ export function useCarPlay() {
               const key = track.source + ':' + track.sourceId;
               if (!unique.has(key)) unique.set(key, track);
             }
-            rows = rowsFor([...unique.values()], owner);
+            rows = rowsFor([...unique.values()], owner, shelfLimit);
           }
         } else if (owner && req.action === 'daily') {
           await within(useMisturaDoDia.getState().carregar(), 7000, undefined);
-          if (active && account() === owner) rows = rowsFor(useMisturaDoDia.getState().faixas, owner);
+          if (active && account() === owner) rows = rowsFor(useMisturaDoDia.getState().faixas, owner, shelfLimit);
         } else if (owner && req.action === 'heavy') {
           const list = await within(getHeavyRotation(100), 7000, [] as Track[]);
-          if (active && account() === owner) rows = rowsFor(list, owner);
+          if (active && account() === owner) rows = rowsFor(list, owner, shelfLimit);
         } else if (owner && req.action === 'queue') {
           const player = usePlayer.getState();
           rows = player.upcomingQueue().slice(0, 100).map(({ track }) => {
@@ -113,7 +114,7 @@ export function useCarPlay() {
           if (!usePlaylists.getState().items.length) await within(work,6500,undefined);
           if (active && account() === owner) {
             if (playlistIds.size > 1000) playlistIds.clear();
-            rows = usePlaylists.getState().items.slice(0, 100).map(p => {
+            rows = usePlaylists.getState().items.slice(0, shelfLimit).map(p => {
               const token = String(++serial);
               playlistIds.set(token, { id: p.id, account: owner });
               return { title: p.name, detail: String(p.trackCount) + ' songs', token, artwork: p.artworks[0] ? [capaEmAltaResolucao(p.artworks[0]),p.artworks[0]].join('|') : '' };
@@ -132,7 +133,7 @@ export function useCarPlay() {
               if (found) found.list.push(track);
               else grouped.set(key,{title,detail:req.action==='albums'?artist:'',list:[track]});
             }
-            rows = [...grouped.values()].sort((a,b)=>a.title.localeCompare(b.title)).slice(0,100).map(g=>{
+            rows = [...grouped.values()].sort((a,b)=>a.title.localeCompare(b.title)).slice(0,shelfLimit).map(g=>{
               const token=String(++serial);
               groups.set(token,{list:g.list,account:owner});
               if(groups.size>1000) groups.delete(groups.keys().next().value!);
@@ -165,7 +166,7 @@ export function useCarPlay() {
           const entry = playlistIds.get(req.value);
           if (entry?.account === owner) {
             const list = await getPlaylistTracks(entry.id);
-            if (active && account() === owner) rows = rowsFor(list, owner);
+            if (active && account() === owner) rows = rowsFor(list, owner, shelfLimit);
           }
         } else if (owner && (req.action === 'search' || req.action === 'search-full')) {
           searchAbort?.abort();

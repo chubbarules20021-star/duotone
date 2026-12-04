@@ -45,7 +45,7 @@
       "entitlements": {
         "com.apple.developer.carplay-audio": true
       },
-      "buildNumber": "3"
+      "buildNumber": "4"
     },
     "android": {
       "package": "com.joao.duotone",
@@ -100,7 +100,7 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-v15-embedded",
+    "runtimeVersion": "midnight-ios-v16-embedded",
     "updates": {
       "enabled": false,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",
