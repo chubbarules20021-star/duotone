@@ -70,7 +70,7 @@ public final class DuotoneCarPlayModule: Module {
 }
 
 @objc(DuotoneCarPlaySceneDelegate)
-public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate, CPNowPlayingTemplateObserver {
+public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSearchTemplateDelegate, CPSessionConfigurationDelegate, CPNowPlayingTemplateObserver, CPTabBarTemplateDelegate {
   private weak var controller: CPInterfaceController?
   private var connection = UUID()
   private var activeSearchTemplate: CPSearchTemplate?
@@ -92,6 +92,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   private var navigationBusy = false
   private var playBusy = false
   private var lastControlsKey: String?
+  private var heroKey: String?
+  private var heroRow: CPListItem?
+  private let tileCache = NSCache<NSString, UIImage>()
   private var artworkPending: [String: [(UIImage?) -> Void]] = [:]
   private var artworkJobs: [() -> Void] = []
   private var artworkRunning = 0
@@ -249,12 +252,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let tint: UIColor
     switch action {
     case "daily": tint = UIColor(red: 0.35, green: 0.18, blue: 0.56, alpha: 1)
-    case "recent": tint = UIColor(red: 0.12, green: 0.29, blue: 0.48, alpha: 1)
+    case "recent": tint = UIColor(red: 0.12, green: 0.24, blue: 0.38, alpha: 1)
     case "heavy": tint = UIColor(red: 0.08, green: 0.36, blue: 0.36, alpha: 1)
-    case "liked": tint = UIColor(red: 0.43, green: 0.13, blue: 0.31, alpha: 1)
+    case "liked": tint = UIColor(red: 0.37, green: 0.22, blue: 0.29, alpha: 1)
     case "albums": tint = UIColor(red: 0.45, green: 0.25, blue: 0.15, alpha: 1)
     case "artists": tint = UIColor(red: 0.29, green: 0.17, blue: 0.43, alpha: 1)
-    default: tint = UIColor(red: 0.18, green: 0.24, blue: 0.46, alpha: 1)
+    default: tint = UIColor(red: 0.15, green: 0.31, blue: 0.30, alpha: 1)
     }
     return rows.enumerated().map { index, row in
       CPListImageRowItemCardElement(image: images[index], showsImageFullHeight: true,
@@ -270,6 +273,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   private func tileImage(symbol: String, color: UIColor) -> UIImage {
+    let cacheKey = (symbol + "|" + color.description) as NSString
+    if let cached = tileCache.object(forKey: cacheKey) { return cached }
     let size = CGSize(width: 120, height: 120)
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
@@ -286,12 +291,18 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glow, locations: [0,1]) {
         ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 25, y: 15), startRadius: 0, endCenter: CGPoint(x: 25, y: 15), endRadius: 110, options: [])
       }
-      let config = UIImage.SymbolConfiguration(pointSize: 48, weight: .semibold)
+      // A consistent metallic border and restrained inner highlight.
+      ctx.cgContext.setStrokeColor(UIColor.white.withAlphaComponent(0.22).cgColor)
+      ctx.cgContext.setLineWidth(1.25)
+      ctx.cgContext.strokeEllipse(in: CGRect(x: 20, y: 20, width: 80, height: 80))
+      let config = UIImage.SymbolConfiguration(pointSize: 42, weight: .medium)
       if let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
         glyph.draw(in: CGRect(x: (120-glyph.size.width)/2, y: (120-glyph.size.height)/2, width: glyph.size.width, height: glyph.size.height))
       }
     }
-    return image.withRenderingMode(.alwaysOriginal)
+    let result = image.withRenderingMode(.alwaysOriginal)
+    tileCache.setObject(result, forKey: cacheKey)
+    return result
   }
 
   private func feature(_ title: String, _ detail: String, symbol: String, color: UIColor, action: @escaping () -> Void) -> CPListItem {
@@ -315,14 +326,13 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   private func renderHome() {
     guard let home = homeTemplate else { return }
-    let order = ["recent", "daily", "playlists", "heavy", "liked"]
+    let order = ["recent", "playlists", "liked"]
     let shelves = order.compactMap { homeShelves[$0] }
-    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "For your drive", sectionIndexTitle: nil)]
+    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "Your rotation", sectionIndexTitle: nil)]
     // On small displays, essential navigation stays first.
     let constrained = CPListTemplate.maximumSectionCount < 2 || CPListTemplate.maximumItemCount < 10
     let sections = constrained ? homeSections + visual : visual + homeSections
     home.updateSections(boundedSections(sections))
-    renderLibrary()
   }
 
   private func renderLibrary() {
@@ -364,6 +374,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     navigationBusy = false
     playBusy = false
     lastControlsKey = nil
+    heroKey = nil
+    heroRow = nil
+    tileCache.countLimit = 32
     homeShelves.removeAll()
     libraryShelves.removeAll()
     artworkCache.countLimit = 150
@@ -376,8 +389,14 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     searchItem = search
     updateSearchAvailability()
     artworkCache.totalCostLimit = 32 * 1024 * 1024
+    let hero = feature("Now Playing", "Start listening to your music", symbol: "waveform", color: UIColor(red: 0.16, green: 0.42, blue: 0.43, alpha: 1)) { [weak self] in
+      guard let self = self else { return }
+      if CarPlayRequests.shared.controls["current"] as? Bool == true { self.showNowPlaying() }
+      else { self.open("recent", title: "Recently Played") }
+    }
+    heroRow = hero
     let homeItems = [
-      feature("Now Playing", "Return to your music", symbol: "waveform", color: .systemCyan) { [weak self] in self?.showNowPlaying() },
+      hero,
       feature("Continue Listening", "Recently played songs", symbol: "clock.arrow.circlepath", color: .systemIndigo) { [weak self] in self?.open("recent", title: "Recently Played") },
       feature("Daily Mix", "Made for you", symbol: "sparkles", color: .systemPurple) { [weak self] in self?.open("daily", title: "Daily Mix") },
       feature("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill", color: .systemTeal) { [weak self] in self?.open("heavy", title: "Heavy Rotation") },
@@ -390,10 +409,10 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       feature("Albums", "Browse releases", symbol: "square.stack.fill", color: .systemOrange) { [weak self] in self?.open("albums", title: "Albums") },
       feature("Up Next", "Playback queue", symbol: "list.number", color: .systemTeal) { [weak self] in self?.open("queue", title: "Up Next") }
     ]
-    let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
+    let home = CPListTemplate(title: "Duotone", sections: [CPListSection(items: homeItems)])
     homeTemplate = home
     homeSections = [CPListSection(items: homeItems, header: "Quick access", sectionIndexTitle: nil)]
-    if #available(iOS 26.0, *), CPTabBarTemplate.maximumTabCount >= 3,
+    if #available(iOS 26.0, *), !supportsFeaturedHeader, CPTabBarTemplate.maximumTabCount >= 3,
        CPListTemplate.maximumHeaderGridButtonCount >= 2 {
       let specs: [(String, String, UIColor, String, String)] = [
         ("Now Playing", "waveform", .systemCyan, "now", "Now Playing"),
@@ -409,7 +428,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         }
       }
       // History, rotation and any shortcuts that don't fit in the grid remain visible.
-      let quickItems = CPListTemplate.maximumHeaderGridButtonCount >= 4 ? [homeItems[1], homeItems[3]] : Array(homeItems.dropFirst())
+      let quickItems = CPListTemplate.maximumHeaderGridButtonCount >= 4 ? [homeItems[0], homeItems[1], homeItems[3]] : homeItems
       homeSections = [CPListSection(items: quickItems, header: "Quick access", sectionIndexTitle: nil)]
       home.updateSections(homeSections)
     }
@@ -425,7 +444,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     searchPage.tabTitle = "Search"
     searchPage.tabImage = UIImage(systemName: "magnifyingglass")
     if CPTabBarTemplate.maximumTabCount >= 3 {
-      interfaceController.setRootTemplate(CPTabBarTemplate(templates: [home, library, searchPage]), animated: false, completion: nil)
+      let tabs = CPTabBarTemplate(templates: [home, library, searchPage])
+      tabs.delegate = self
+      interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
     } else {
       homeSections = [CPListSection(items: homeItems + [search]), CPListSection(items: libraryItems)]
       home.updateSections(homeSections)
@@ -433,8 +454,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     }
     CPNowPlayingTemplate.shared.add(self)
     CPNowPlayingTemplate.shared.upNextTitle = "Up Next"
-    CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons() }
+    CarPlayRequests.shared.controlsChanged = { [weak self] in self?.updatePlaybackButtons(); self?.updateHomeHero() }
     updatePlaybackButtons()
+    updateHomeHero()
     CarPlayRequests.shared.bridgeReady = { [weak self] in self?.refreshHome(); self?.refreshSearchPage() }
     CarPlayRequests.shared.homeInvalidated = { [weak self] in
       guard let self = self else { return }
@@ -443,6 +465,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       self.homeShelves.removeAll()
       self.libraryShelves.removeAll()
       self.renderHome()
+      self.renderLibrary()
+      self.updateHomeHero()
       self.refreshHome()
       self.recentQueries.removeAll()
       self.refreshSearchPage()
@@ -453,6 +477,58 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       guard let self = self, self.connection == session else { return }
       self.refreshHome()
       self.refreshSearchPage()
+    }
+  }
+
+  private var supportsFeaturedHeader: Bool {
+    if #available(iOS 26.4, *) { return true }
+    return false
+  }
+
+  // Use the actual current song, not decorative or simulated playback data.
+  // Updating a single row/header only when track metadata changes avoids extra refreshes.
+  private func updateHomeHero() {
+    guard let home = homeTemplate, let row = heroRow else { return }
+    guard !(controller?.topTemplate is CPSearchTemplate) else { return }
+    let state = CarPlayRequests.shared.controls
+    let hasTrack = state["current"] as? Bool == true
+    let title = hasTrack ? (state["trackTitle"] as? String ?? "Now Playing") : "Now Playing"
+    let artist = hasTrack ? (state["trackArtist"] as? String ?? "") : "Start listening to your music"
+    let artwork = hasTrack ? (state["trackArtwork"] as? String ?? "") : ""
+    let key = "\(hasTrack)|\(state["trackID"] as? String ?? "")|\(title)|\(artist)|\(artwork)"
+    guard heroKey != key else { return }
+    heroKey = key
+    let placeholder = tileImage(symbol: "waveform", color: UIColor(red: 0.16, green: 0.42, blue: 0.43, alpha: 1))
+    row.setText(title)
+    row.setDetailText(hasTrack ? "Now Playing · " + artist : artist)
+    row.setImage(placeholder)
+    if #available(iOS 26.4, *) {
+      if hasTrack {
+        let player = CPButton(image: UIImage(systemName: "waveform") ?? UIImage()) { [weak self] _ in self?.showNowPlaying() }
+        let queue = CPButton(image: UIImage(systemName: "list.number") ?? UIImage()) { [weak self] _ in self?.open("queue", title: "Up Next") }
+        let header = CPListTemplateDetailsHeader(thumbnail: CPThumbnailImage(image: placeholder), title: title, subtitle: artist, actionButtons: [player, queue])
+        home.listHeader = header
+        loadArtwork(artwork) { [weak self, weak header, weak row] image in
+          guard self?.heroKey == key else { return }
+          header?.thumbnail = CPThumbnailImage(image: image)
+          row?.setImage(image)
+        }
+        return
+      }
+      home.listHeader = nil
+    }
+    loadArtwork(artwork) { [weak self, weak row] image in
+      guard self?.heroKey == key else { return }
+      row?.setImage(image)
+    }
+  }
+
+  public func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
+    if selectedTemplate === homeTemplate {
+      updateHomeHero()
+      renderHome()
+    } else if selectedTemplate === searchPageTemplate {
+      updateSearchAvailability()
     }
   }
 
@@ -491,6 +567,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     navigationBusy = false
     playBusy = false
     lastControlsKey = nil
+    heroKey = nil
+    heroRow = nil
     sessionConfiguration = nil
     searchItem = nil
     searchPageTemplate = nil

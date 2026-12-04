@@ -53,9 +53,14 @@ export function useCarPlay() {
     let lastControls = '';
     function publishControls() {
       const p = usePlayer.getState();
+      const track = account() ? p.current : null;
       const next = JSON.stringify({
-        current: !!p.current && !!account(), liked: !!p.current && useSaved.getState().isSaved(p.current),
+        current: !!track, liked: !!track && useSaved.getState().isSaved(track),
         shuffle: p.shuffle, repeat: p.repeatMode,
+        trackID: track ? track.source + ':' + track.sourceId : '',
+        trackTitle: track ? tituloDaFaixa(track) : '',
+        trackArtist: track ? displayArtist(track) : '',
+        trackArtwork: track ? cover(track) : '',
       });
       if (next !== lastControls) { lastControls = next; native?.setPlaybackControls?.(next); }
     }
