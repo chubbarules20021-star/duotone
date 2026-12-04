@@ -1,6 +1,6 @@
 workflows:
-  carplay-v16:
-    name: Duotone V16 Midnight Ultra CarPlay
+  carplay-v16-stability:
+    name: Duotone V16 CarPlay Stability
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -98,7 +98,7 @@ workflows:
           test -n "$app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist" | grep -Fx 7.10.0
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 4
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 5
           python3 - "$app" <<'VERIFY_OTA'
           import pathlib, plistlib, sys
           root = pathlib.Path(sys.argv[1])
@@ -127,16 +127,16 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V16-MidnightUltra.ipa
+          ditto -c -k --keepParent Payload Duotone-CarPlay-V16-Stability.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-CarPlay-V16-MidnightUltra.ipa build-diagnostics/Duotone-CarPlay-V16-MidnightUltra.ipa
+          cp ios/wax-output/Duotone-CarPlay-V16-Stability.ipa build-diagnostics/Duotone-CarPlay-V16-Stability.ipa
           cd build-diagnostics
-          zip -0 Duotone-CarPlay-V16-MidnightUltra-iPhone.zip Duotone-CarPlay-V16-MidnightUltra.ipa
-          unzip -t Duotone-CarPlay-V16-MidnightUltra-iPhone.zip
+          zip -0 Duotone-CarPlay-V16-Stability-iPhone.zip Duotone-CarPlay-V16-Stability.ipa
+          unzip -t Duotone-CarPlay-V16-Stability-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-CarPlay-V16-MidnightUltra-iPhone.zip
+      - build-diagnostics/Duotone-CarPlay-V16-Stability-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-CarPlay-V16-MidnightUltra.ipa
+      - ios/wax-output/Duotone-CarPlay-V16-Stability.ipa

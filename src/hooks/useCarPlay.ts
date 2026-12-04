@@ -50,12 +50,14 @@ export function useCarPlay() {
     const playlistIds = new Map<string, { id: string; account: string }>();
     const groups = new Map<string, {list: Track[]; account: string}>();
     let changingLike = false;
+    let lastControls = '';
     function publishControls() {
       const p = usePlayer.getState();
-      native?.setPlaybackControls?.(JSON.stringify({
+      const next = JSON.stringify({
         current: !!p.current && !!account(), liked: !!p.current && useSaved.getState().isSaved(p.current),
         shuffle: p.shuffle, repeat: p.repeatMode,
-      }));
+      });
+      if (next !== lastControls) { lastControls = next; native?.setPlaybackControls?.(next); }
     }
     const offPlayer = usePlayer.subscribe((a,b) => {
       if (a.current !== b.current || a.shuffle !== b.shuffle || a.repeatMode !== b.repeatMode) publishControls();
@@ -79,7 +81,7 @@ export function useCarPlay() {
     const sub = native.addListener('onRequest', async (req: Request) => {
       const owner = account();
       let rows: Row[] = [];
-      const shelfLimit = req.value === 'shelf' ? 6 : 100;
+      const shelfLimit = req.value === 'shelf' ? 4 : 100;
       try {
         if (owner && req.action === 'search-history') {
           const history = await within(getSearchHistory(), 3500, [] as string[]);
@@ -90,7 +92,7 @@ export function useCarPlay() {
         } else if (owner && req.action === 'recent') {
           const history = usePlayer.getState().escutasDaSessao;
           const sessionTracks = history?.dono === owner ? history.faixas : [];
-          const recent = await within(getEscutasRecentes(30, 100), 3500, [] as {track:Track;em:number}[]);
+          const recent = req.value === 'shelf' && sessionTracks.length >= 4 ? [] : await within(getEscutasRecentes(30, req.value === 'shelf' ? 12 : 100), 3000, [] as {track:Track;em:number}[]);
           if (active && account() === owner) {
             const unique = new Map<string, Track>();
             for (const track of [...sessionTracks, ...recent.map(x => x.track)]) {
@@ -114,8 +116,7 @@ export function useCarPlay() {
             return { title: tituloDaFaixa(track), detail: displayArtist(track), token, artwork: cover(track) };
           });
         } else if (owner && req.action === 'playlists') {
-          const work = usePlaylists.getState().carregar();
-          if (!usePlaylists.getState().items.length) await within(work,6500,undefined);
+          if (!usePlaylists.getState().items.length) await within(usePlaylists.getState().carregar(),4500,undefined);
           if (active && account() === owner) {
             if (playlistIds.size > 1000) playlistIds.clear();
             rows = usePlaylists.getState().items.slice(0, shelfLimit).map(p => {
@@ -177,13 +178,13 @@ export function useCarPlay() {
           const controller = new AbortController();
           searchAbort = controller;
           const full = req.action === 'search-full';
-          const budget = full ? 8000 : 2200;
+          const budget = full ? 5000 : 2200;
           const timer = setTimeout(() => controller.abort(), budget);
           try {
             const query = req.value.trim().slice(0,150);
             if (full && query) void addSearchHistoryEntry(query).catch(() => {});
             const cached = faixasEmCache(getLibrary) ?? [];
-            const local = within(lerFaixas(getLibrary).then(list => pesquisarNaBiblioteca(query,list.map(comCatalogo),full?40:8)), budget, pesquisarNaBiblioteca(query,cached.map(comCatalogo),full?40:8));
+            const local = cached.length ? Promise.resolve(pesquisarNaBiblioteca(query,cached.map(comCatalogo),full?40:8)) : within(lerFaixas(getLibrary).then(list => pesquisarNaBiblioteca(query,list.map(comCatalogo),full?40:8)), budget, [] as Track[]);
             const remote = within(pesquisarFaixas(query, controller.signal), budget, [] as Track[]);
             const [saved, results] = await Promise.all([local,remote]);
             if (active && searchAbort === controller && account() === owner) {

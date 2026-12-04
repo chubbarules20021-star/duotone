@@ -1,0 +1,3 @@
+# CarPlay V16 stability
+
+Startup requests reduced from seven shelves to three. Lazy album/artist/mix/rotation browsing via existing shortcuts. Four-card maximum, three simultaneous artwork jobs, bounded queue and coalesced duplicate downloads, 320px list art, 12 row images per opened list, batched shelf updates. Navigation waits for push completion; duplicate play and push taps guarded. Native and JS control state deduplicated. Search uses cached library when available and shorter remote deadline. Native keyboard restriction respected. Audio engine and auth untouched, OTA disabled. Source-level changes only: build, head-unit performance, keyboard and playback require validation.
