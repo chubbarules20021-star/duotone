@@ -1,4 +1,4 @@
-import { useCarPlay } from './src/hooks/useCarPlay';
+import { useCarPlay, useCarPlayConnection } from './src/hooks/useCarPlay';
 import 'react-native-url-polyfill/auto';
 import { confirmarLigacao,desconfirmarLigacao,startConnectivity,useConnectivity } from './src/state/connectivity';
 import { aoChegarRespostaDoSupabase } from './src/lib/fetchDoSupabase';
@@ -466,6 +466,7 @@ export default function App() {
     const aplicar = () => {
       const precisa = Platform.OS === 'web'
         || AppState.currentState === 'active'
+        || useCarPlayConnection.getState().connected
         || usePlayer.getState().isPlaying;
       if (precisa && !useConnectivity.getState().offline) supabase.auth.startAutoRefresh();
       else supabase.auth.stopAutoRefresh();
@@ -473,7 +474,8 @@ export default function App() {
     aplicar();
     const sub = AppState.addEventListener('change', aplicar);
     const pararDeOuvir = usePlayer.subscribe((s, p) => { if (s.isPlaying !== p.isPlaying) aplicar(); });
-    return () => { sub.remove(); pararDeOuvir(); };
+    const pararCarPlay = useCarPlayConnection.subscribe((s, p) => { if (s.connected !== p.connected) aplicar(); });
+    return () => { sub.remove(); pararDeOuvir(); pararCarPlay(); };
   }, []);
 
   // O relógio do sleep timer só existe quando há um timer armado. Antes a app

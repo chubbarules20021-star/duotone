@@ -2,6 +2,7 @@ import { comCatalogo } from '../state/catalogoDeFaixas';
 import { cachedAlbumArtwork, resolveAlbumArtwork } from '../api/albumArtwork';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect } from 'react';
+import { create } from 'zustand';
 import { Platform } from 'react-native';
 import { displayArtist, tituloDaFaixa } from '../lib/artistName';
 import { faixasEmCache, lerFaixas } from '../lib/cacheDaBiblioteca';
@@ -37,6 +38,23 @@ const account = () => {
   const auth = useAuth.getState();
   return auth.session?.user.id ?? auth.offlineUserId ?? null;
 };
+
+// CarPlay can be active even while the phone UIWindowScene is inactive.
+export const useCarPlayConnection = create<{ connected: boolean }>(() => ({ connected: false }));
+
+function waitForAuth(): Promise<void> {
+  const ready = () => {
+    const auth = useAuth.getState();
+    return !!auth.session || (auth.initialized && !auth.offlineUserId);
+  };
+  if (ready()) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => { clearTimeout(timer); off(); resolve(); };
+    const off = useAuth.subscribe(() => { if (ready()) finish(); });
+    const timer = setTimeout(finish, 4500);
+    if (ready()) finish();
+  });
+}
 
 export function useCarPlay() {
   useEffect(() => {
@@ -84,6 +102,12 @@ export function useCarPlay() {
       });
     }
     const sub = native.addListener('onRequest', async (req: Request) => {
+      if (req.action === 'connection') {
+        useCarPlayConnection.setState({ connected: req.value === 'connected' });
+        return;
+      }
+      await waitForAuth();
+      if (!active) return;
       const owner = account();
       let rows: Row[] = [];
       const shelfLimit = req.value === 'shelf' ? 4 : 100;
@@ -221,6 +245,6 @@ export function useCarPlay() {
         if (active) native.respond(req.id, JSON.stringify(account() === owner ? rows : []));
       }
     });
-    return () => { active = false; sub.remove(); unsubscribeAuth(); offPlayer(); offSaved(); searchAbort?.abort(); tracks.clear(); playlistIds.clear(); groups.clear(); };
+    return () => { active = false; useCarPlayConnection.setState({ connected: false }); sub.remove(); unsubscribeAuth(); offPlayer(); offSaved(); searchAbort?.abort(); tracks.clear(); playlistIds.clear(); groups.clear(); };
   }, []);
 }

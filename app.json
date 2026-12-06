@@ -40,12 +40,15 @@
             "UIApplicationShortcutItemTitle": "Shuffle Liked Songs",
             "UIApplicationShortcutItemIconSymbolName": "shuffle"
           }
+        ],
+        "UIBackgroundModes": [
+          "audio"
         ]
       },
       "entitlements": {
         "com.apple.developer.carplay-audio": true
       },
-      "buildNumber": "6"
+      "buildNumber": "7"
     },
     "android": {
       "package": "com.joao.duotone",
@@ -100,7 +103,7 @@
         "projectId": "169972c5-726f-4156-b224-0c98288b9efc"
       }
     },
-    "runtimeVersion": "midnight-ios-v17-signature",
+    "runtimeVersion": "midnight-ios-v17-carplay-background",
     "updates": {
       "enabled": false,
       "url": "https://u.expo.dev/169972c5-726f-4156-b224-0c98288b9efc",

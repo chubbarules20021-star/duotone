@@ -16,6 +16,9 @@ def register_carplay(plist):
         "UISceneDelegateClassName": "DuotoneCarPlaySceneDelegate",
     }]
     manifest["UIApplicationSupportsMultipleScenes"] = True
+    modes = plist.setdefault("UIBackgroundModes", [])
+    if "audio" not in modes:
+        modes.append("audio")
 
 def main():
     candidates = [p for p in Path("ios").glob("*/Info.plist")

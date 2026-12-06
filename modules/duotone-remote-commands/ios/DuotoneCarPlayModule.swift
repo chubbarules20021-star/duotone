@@ -14,23 +14,57 @@ private final class CarPlayRequests {
   var bridgeReady: (() -> Void)?
   var homeInvalidated: (() -> Void)?
   private var pending: [String: ([[String: String]]) -> Void] = [:]
+  private var queued: [String: [String: Any]] = [:]
+  private var backgroundTasks: [String: UIBackgroundTaskIdentifier] = [:]
+  private var connected = false
+
+  func setConnected(_ value: Bool) {
+    connected = value
+    emit?(["id": "", "action": "connection", "value": value ? "connected" : "disconnected"])
+  }
+
+  func listenerReady() {
+    emit?(["id": "", "action": "connection", "value": connected ? "connected" : "disconnected"])
+    let waiting = Array(queued.values)
+    queued.removeAll()
+    for payload in waiting { emit?(payload) }
+    bridgeReady?()
+  }
 
   func request(_ action: String, value: String = "", timeout: TimeInterval = 12, reply: @escaping ([[String: String]]) -> Void) {
-    guard let emit = emit else { reply([]); return }
     let id = UUID().uuidString
     pending[id] = reply
-    emit(["id": id, "action": action, "value": value])
+    // Only a finite, user-initiated operation gets additional time; never
+    // start silent audio or an indefinite task just to keep the app alive.
+    if value != "shelf" && action != "search-history" {
+      let task = UIApplication.shared.beginBackgroundTask(withName: "Duotone CarPlay request") { [weak self] in
+        DispatchQueue.main.async { self?.finish(id, rows: []) }
+      }
+      if task != .invalid { backgroundTasks[id] = task }
+    }
+    let payload: [String: Any] = ["id": id, "action": action, "value": value]
+    if let emit = emit { emit(payload) }
+    else {
+      queued[id] = payload
+      NotificationCenter.default.post(name: Notification.Name("DuotoneCarPlayStartRuntime"), object: nil)
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
       self?.finish(id, rows: [])
     }
   }
+
   func finish(_ id: String, rows: [[String: String]]) {
-    pending.removeValue(forKey: id)?(rows)
+    queued.removeValue(forKey: id)
+    let callback = pending.removeValue(forKey: id)
+    callback?(rows)
+    if let task = backgroundTasks.removeValue(forKey: id) {
+      UIApplication.shared.endBackgroundTask(task)
+    }
   }
+
   func cancelAll() {
-    let callbacks = Array(pending.values)
-    pending.removeAll()
-    callbacks.forEach { $0([]) }
+    let ids = Array(pending.keys)
+    ids.forEach { finish($0, rows: []) }
   }
 }
 
@@ -41,7 +75,7 @@ public final class DuotoneCarPlayModule: Module {
     OnStartObserving { [weak self] in
       DispatchQueue.main.async {
         CarPlayRequests.shared.emit = { [weak self] payload in self?.sendEvent("onRequest", payload) }
-        CarPlayRequests.shared.bridgeReady?()
+        CarPlayRequests.shared.listenerReady()
       }
     }
     OnStopObserving {
@@ -353,7 +387,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let requests = [("recent", "Recently Played"), ("liked", "Liked Songs"), ("playlists", "Your Playlists")]
     var remaining = requests.count
     for (action, title) in requests {
-      CarPlayRequests.shared.request(action, value: "shelf", timeout: 6) { [weak self] rows in
+      CarPlayRequests.shared.request(action, value: "shelf", timeout: 12) { [weak self] rows in
         guard let self = self, self.connection == session, self.homeGeneration == generation else { return }
         if !rows.isEmpty {
           self.homeShelves[action] = self.coverShelf(rows, title: title, action: action)
@@ -471,6 +505,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       self.recentQueries.removeAll()
       self.refreshSearchPage()
     }
+    CarPlayRequests.shared.setConnected(true)
+    NotificationCenter.default.post(name: Notification.Name("DuotoneCarPlayStartRuntime"), object: nil)
     // Install the root before asking JavaScript for content.
     let session = connection
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -591,6 +627,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     CarPlayRequests.shared.controlsChanged = nil
     CPNowPlayingTemplate.shared.updateNowPlayingButtons([])
     keyboardCallbacks = 0
+    CarPlayRequests.shared.setConnected(false)
     CarPlayRequests.shared.cancelAll()
   }
 
@@ -707,7 +744,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       guard let self = self, self.connection == currentConnection else { return }
       self.navigationBusy = false
       guard success, let loading = loading else { return }
-      CarPlayRequests.shared.request(action, value: value, timeout: 10) { [weak self, weak loading] rows in
+      CarPlayRequests.shared.request(action, value: value, timeout: 15) { [weak self, weak loading] rows in
       guard let self = self, self.connection == currentConnection, let loading = loading,
             self.controller?.templates.contains(where: { $0 === loading }) == true else { return }
       var items = rows.prefix(max(1, CPListTemplate.maximumItemCount - 1)).enumerated().map { index, row in
@@ -723,7 +760,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
         return item
       }
       if items.isEmpty {
-        let empty = CPListItem(text: "No music available", detailText: "Open the phone app while parked, then retry.")
+        let empty = CPListItem(text: "No music available", detailText: "Music service not ready or no results. Retry from Home.")
         empty.isEnabled = false
         items = [empty]
       }
