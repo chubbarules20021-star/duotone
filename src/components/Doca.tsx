@@ -1,4 +1,3 @@
-import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
@@ -71,7 +70,6 @@ export function Doca() {
       {/* Sem `pointerEvents`: o vidro engole os toques que não acertam num botão,
           para não irem parar à lista por baixo. */}
       <Animated.View style={[styles.vidro, { height: altura, transform: [{ translateY: desvioDoVidro }] }]}>
-        <BlurView tint="dark" intensity={85} style={StyleSheet.absoluteFill} />
         <TintaDaDoca />
       </Animated.View>
       <Animated.View
@@ -104,7 +102,7 @@ function TintaDaDoca() {
       <View style={[StyleSheet.absoluteFill, styles.tinta]} />
       {segue ? (
         <LinearGradient
-          colors={[comAlfa(cor, 0.26), comAlfa(cor, 0)]}
+          colors={[comAlfa(cor, 0.12), comAlfa(cor, 0)]}
           locations={[0, 0.6]}
           style={StyleSheet.absoluteFill}
         />
@@ -119,8 +117,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
     borderCurve: 'continuous',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255,255,255,0.14)',
@@ -130,7 +128,7 @@ const styles = StyleSheet.create({
   // texto das listas por baixo dos nomes dos separadores ("you were good to
   // me" entre "Songs" e "Artists"): mais desfoque e um pouco mais de tinta. A
   // cor do que passa continua a ver-se; as letras não.
-  tinta: { backgroundColor: 'rgba(6,6,8,0.74)' },
+  tinta: { backgroundColor: '#151515' },
   icones: {
     position: 'absolute',
     left: 0,

@@ -148,11 +148,11 @@ export type Aparencia = {
 export const VIDRO_DE_ORIGEM = { vidro: true, opacidadeDoVidro: 15, desfocadoDoVidro: 5 } as const;
 
 export const PADRAO: Aparencia = {
-  fundoApp: 'dark', listas: 'comfortable', rotulos: true,
-  topo: 'marca', titulo: 'centro', barra: 'fina', play: 'cheio', metalNoPlay: false, controlos: 'destaque', posterImagem: 'artista', posterMono: false,
-  botoes: ['fila', 'letras', 'eq'], flutuar: true, fundoLeitor: 'capa', brilho: 50,
+  fundoApp: 'oled', listas: 'comfortable', rotulos: true,
+  topo: 'origem', titulo: 'esquerda', barra: 'grossa', play: 'cheio', metalNoPlay: true, controlos: 'branco', posterImagem: 'artista', posterMono: false,
+  botoes: ['fila', 'letras', 'eq'], flutuar: false, fundoLeitor: 'cor', brilho: 45,
   titulos: 'padrao', tamanhoDasLetras: 'm', abrirNasLetras: false, molaNaLetra: false,
-  ...VIDRO_DE_ORIGEM, vidroDeOrigem: true, fundoDaMusica: false,
+  ...VIDRO_DE_ORIGEM, vidro: false, vidroDeOrigem: true, fundoDaMusica: false,
   secoesDaHome: [...SECOES_DA_HOME], escondidasDaHome: [],
 };
 
@@ -190,7 +190,7 @@ export type Tema = { id: IdDoTema; nome: string; campos: Pick<Aparencia, ChaveDo
 const ASPETO_PADRAO = Object.fromEntries(CHAVES_DO_TEMA.map((k) => [k, PADRAO[k]])) as Pick<Aparencia, ChaveDoTema>;
 
 export const TEMAS: readonly Tema[] = [
-  { id: 'duotone', nome: 'Duotone', capa: 'floating', campos: ASPETO_PADRAO },
+  { id: 'duotone', nome: 'Duotone', capa: 'simple', campos: ASPETO_PADRAO },
   { id: 'minimal', nome: 'Minimal', capa: 'simple', campos: {
     ...ASPETO_PADRAO, listas: 'compact', topo: 'origem', titulo: 'esquerda', play: 'icone', flutuar: false, fundoLeitor: 'preto',
   } },
@@ -274,7 +274,9 @@ export function lerAparencia(guardado: unknown): Aparencia {
   if (typeof g.desfocadoDoVidro === 'number' && Number.isFinite(g.desfocadoDoVidro)) fora.desfocadoDoVidro = Math.min(100, Math.max(0, Math.round(g.desfocadoDoVidro)));
   if (typeof g.fundoDaMusica === 'boolean') fora.fundoDaMusica = g.fundoDaMusica;
   // O play de metal passou a ser o de origem (23/11): o `cheio` de antes dele vira metal, uma vez.
-  if (fora.play === 'cheio' && g.metalNoPlay !== true) fora.play = 'metal';
+  if (g.play === 'cheio' && g.metalNoPlay !== true) fora.play = 'metal';
+  if (typeof g.metalNoPlay === 'boolean') fora.metalNoPlay = g.metalNoPlay;
+  if (typeof g.vidroDeOrigem === 'boolean') fora.vidroDeOrigem = g.vidroDeOrigem;
   if (typeof g.brilho === 'number' && Number.isFinite(g.brilho)) fora.brilho = Math.min(100, Math.max(0, Math.round(g.brilho)));
   if (typeof g.opacidadeDoVidro === 'number' && Number.isFinite(g.opacidadeDoVidro)) fora.opacidadeDoVidro = Math.min(100, Math.max(0, Math.round(g.opacidadeDoVidro)));
   if (Array.isArray(g.botoes)) {

@@ -313,22 +313,12 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+      // Solid, subdued tiles; album artwork supplies the visual identity.
       let base = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
-      let colors = [base.cgColor, base.withAlphaComponent(0.30).cgColor] as CFArray
-      UIColor(red: 0.06, green: 0.07, blue: 0.13, alpha: 1).setFill()
+      UIColor(white: 0.10, alpha: 1).setFill()
       ctx.fill(CGRect(origin: .zero, size: size))
-      if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0,1]) {
-        ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 120, y: 120), options: [])
-      }
-      // Layer a restrained highlight over the indigo base for a consistent premium look.
-      let glow = [UIColor.white.withAlphaComponent(0.14).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
-      if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glow, locations: [0,1]) {
-        ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 25, y: 15), startRadius: 0, endCenter: CGPoint(x: 25, y: 15), endRadius: 110, options: [])
-      }
-      // A consistent metallic border and restrained inner highlight.
-      ctx.cgContext.setStrokeColor(UIColor.white.withAlphaComponent(0.22).cgColor)
-      ctx.cgContext.setLineWidth(1.25)
-      ctx.cgContext.strokeEllipse(in: CGRect(x: 20, y: 20, width: 80, height: 80))
+      base.withAlphaComponent(0.33).setFill()
+      ctx.fill(CGRect(origin: .zero, size: size))
       let config = UIImage.SymbolConfiguration(pointSize: 42, weight: .medium)
       if let glyph = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
         glyph.draw(in: CGRect(x: (120-glyph.size.width)/2, y: (120-glyph.size.height)/2, width: glyph.size.width, height: glyph.size.height))
@@ -362,7 +352,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     guard let home = homeTemplate else { return }
     let order = ["recent", "playlists", "liked"]
     let shelves = order.compactMap { homeShelves[$0] }
-    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "Your rotation", sectionIndexTitle: nil)]
+    let visual = shelves.isEmpty ? [] : [CPListSection(items: shelves.map { $0 as CPListTemplateItem }, header: "Recently listened", sectionIndexTitle: nil)]
     // On small displays, essential navigation stays first.
     let constrained = CPListTemplate.maximumSectionCount < 2 || CPListTemplate.maximumItemCount < 10
     let sections = constrained ? homeSections + visual : visual + homeSections
@@ -443,9 +433,9 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       feature("Albums", "Browse releases", symbol: "square.stack.fill", color: .systemOrange) { [weak self] in self?.open("albums", title: "Albums") },
       feature("Up Next", "Playback queue", symbol: "list.number", color: .systemTeal) { [weak self] in self?.open("queue", title: "Up Next") }
     ]
-    let home = CPListTemplate(title: "Duotone", sections: [CPListSection(items: homeItems)])
+    let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
     homeTemplate = home
-    homeSections = [CPListSection(items: homeItems, header: "Quick access", sectionIndexTitle: nil)]
+    homeSections = [CPListSection(items: homeItems, header: "Browse", sectionIndexTitle: nil)]
     if #available(iOS 26.0, *), !supportsFeaturedHeader, CPTabBarTemplate.maximumTabCount >= 3,
        CPListTemplate.maximumHeaderGridButtonCount >= 2 {
       let specs: [(String, String, UIColor, String, String)] = [

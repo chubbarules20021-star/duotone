@@ -6,10 +6,9 @@ import React from 'react';
 import { Animated, InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StateIcon } from '../components/StateIcon';
 import { useReducedMotion } from '../hooks/useReducedMotion';
-import { ESTADO, SEPARADOR_ACTIVO } from '../lib/movimento';
+import { ESTADO } from '../lib/movimento';
 import { publicarSeparadores, useDoca } from '../state/doca';
 import { useNotifications } from '../state/notifications';
-import { useTheme } from '../state/theme';
 import { colors, ESCALA_MAXIMA } from '../theme';
 import { pedirFluidez } from '../state/fluidez';
 import { useAbertura } from '../state/abertura';
@@ -32,9 +31,9 @@ const ICONES_DOS_SEPARADORES: Record<string, keyof typeof Ionicons.glyphMap> = {
  * O mesmo com as `Songs`: chamam-se "Liked Songs" como no PC (1/11, decisão do
  * João, pendente desde 5/10), e a rota não muda.
  */
-const NOMES_DOS_SEPARADORES: Record<string, string> = { Search: 'Home', Songs: 'Liked Songs' };
+const NOMES_DOS_SEPARADORES: Record<string, string> = { Search: 'Home', Songs: 'Liked' };
 
-const TAMANHO = 24;
+const TAMANHO = 23;
 
 /**
  * O separador escolhido levanta-se um bocadinho.
@@ -73,7 +72,7 @@ function SeparadorActivo({ activo, tamanho, children }: {
         justifyContent: 'center',
         alignItems: 'center',
         transform: [{
-          scale: levantado.interpolate({ inputRange: [0, 1], outputRange: [1, SEPARADOR_ACTIVO] }),
+          scale: levantado.interpolate({ inputRange: [0, 1], outputRange: [1, 1] }),
         }],
       }}
     >
@@ -171,7 +170,6 @@ export function IconesDosSeparadores({ state, navigation }: Pick<MaterialTopTabB
   const hasNotification = useNotifications((s) => s.hasNotification);
   // O destino e não a cor animada: a navegação inteira não precisa de
   // redesenhar a cada passo da animação do tema.
-  const theme = useTheme((s) => s.destino);
 
   return (
     <View style={styles.linha}>
@@ -184,7 +182,7 @@ export function IconesDosSeparadores({ state, navigation }: Pick<MaterialTopTabB
           `state.index`, que conta as rotas todas. */}
       {state.routes.filter((route) => route.name !== 'Social').map((route) => {
         const escolhido = state.routes[state.index]?.key === route.key;
-        const cor = escolhido ? theme.color : colors.textTertiary;
+        const cor = escolhido ? colors.text : colors.textTertiary;
         // O mapa dos ícones vive aqui e não nas opções de cada ecrã: passá-lo
         // por `options` obrigava a alargar os tipos do navegador ou a cinco
         // `as any`, e a barra é o único sítio que precisa de o saber.

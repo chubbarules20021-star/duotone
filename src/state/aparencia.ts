@@ -44,14 +44,28 @@ export const useAparencia = create<Estado>((set, get) => ({
   carregar: async () => {
     try {
       const v = await AsyncStorage.getItem(CHAVE);
-      if (!v) return; // nada guardado: fica o de origem (o PADRAO, já com o vidro)
+      if (!v) { await AsyncStorage.setItem('pref:studio-v18', '1'); return; }
       const guardado = JSON.parse(v);
       const lida = lerAparencia(guardado);
       // O vidro de origem (1/12): quem o tinha desligado passa uma vez a tê-lo, e
       // guarda-se logo que passou, para que desligá-lo depois fique.
-      const comVidro = comVidroDeOrigem(guardado, lida);
-      set(comVidro);
-      if (comVidro !== lida) guardar(comVidro);
+      const studio = await AsyncStorage.getItem('pref:studio-v18');
+      if (!studio) {
+        // Preserve the previous appearance for recovery; only presentation changes.
+        await AsyncStorage.setItem('pref:studio-v18:previous', v);
+        const clean = { ...lida, fundoApp: PADRAO.fundoApp, topo: PADRAO.topo,
+          titulo: PADRAO.titulo, barra: PADRAO.barra, play: PADRAO.play,
+          metalNoPlay: true, controlos: PADRAO.controlos, flutuar: false,
+          fundoLeitor: PADRAO.fundoLeitor, vidro: false, vidroDeOrigem: true,
+          fundoDaMusica: false };
+        set(clean);
+        await AsyncStorage.setItem(CHAVE, JSON.stringify(clean));
+        await AsyncStorage.setItem('pref:studio-v18', '1');
+      } else {
+        const comVidro = comVidroDeOrigem(guardado, lida);
+        set(comVidro);
+        if (comVidro !== lida) guardar(comVidro);
+      }
     } catch { /* fica o de sempre */ }
   },
   mudar: (chave, valor) => {

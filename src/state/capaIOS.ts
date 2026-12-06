@@ -13,7 +13,7 @@ export const useCapaIOS = create<{
   loaded: boolean;
   setStyle: (style: EstiloDaCapaIOS) => void;
 }>((set, get) => ({
-  style: 'floating',
+  style: 'simple',
   loaded: false,
   setStyle: style => {
     if (get().style === style && get().loaded) return;
@@ -26,9 +26,14 @@ export const useCapaIOS = create<{
 export function loadCapaIOS(): Promise<void> {
   if (!loading) {
     const started = revision;
-    loading = Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(LEGACY_KEY)]).then(([value, legacy]) => {
+    loading = Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(LEGACY_KEY), AsyncStorage.getItem('pref:studio-v18:art')]).then(async ([value, legacy, studio]) => {
       if (started !== revision) return;
-      const style = interpretarEstiloDaCapa(value, legacy);
+      const style = studio ? interpretarEstiloDaCapa(value, legacy) : 'simple';
+      if (!studio) {
+        if (value) await AsyncStorage.setItem('pref:studio-v18:previous-art', value);
+        await AsyncStorage.setItem('pref:studio-v18:art', '1');
+      }
+      if (started !== revision) return;
       useCapaIOS.setState({ style, loaded: true });
       // Grava já a migração para não depender para sempre da chave do glitch.
       if (value !== style) writing = writing.then(() => AsyncStorage.setItem(KEY, style)).catch(() => {});

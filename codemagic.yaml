@@ -1,6 +1,6 @@
 workflows:
-  carplay-v17-background:
-    name: Duotone V17 CarPlay Background Fix
+  carplay-v18-studio:
+    name: Duotone V18 Studio
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -100,7 +100,7 @@ workflows:
           test -n "$app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist" | grep -Fx 7.10.0
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 7
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 8
           /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$app/Info.plist" | grep -w audio
           python3 - "$app" <<'VERIFY_OTA'
           import pathlib, plistlib, sys
@@ -130,16 +130,16 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-CarPlay-V17-BackgroundFix.ipa
+          ditto -c -k --keepParent Payload Duotone-V18-Studio.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-CarPlay-V17-BackgroundFix.ipa build-diagnostics/Duotone-CarPlay-V17-BackgroundFix.ipa
+          cp ios/wax-output/Duotone-V18-Studio.ipa build-diagnostics/Duotone-V18-Studio.ipa
           cd build-diagnostics
-          zip -0 Duotone-CarPlay-V17-BackgroundFix-iPhone.zip Duotone-CarPlay-V17-BackgroundFix.ipa
-          unzip -t Duotone-CarPlay-V17-BackgroundFix-iPhone.zip
+          zip -0 Duotone-V18-Studio-iPhone.zip Duotone-V18-Studio.ipa
+          unzip -t Duotone-V18-Studio-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-CarPlay-V17-BackgroundFix-iPhone.zip
+      - build-diagnostics/Duotone-V18-Studio-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-CarPlay-V17-BackgroundFix.ipa
+      - ios/wax-output/Duotone-V18-Studio.ipa

@@ -696,7 +696,7 @@ export function SearchScreen() {
               <Input
                 inputRef={inputDaPesquisa}
                 icon="search"
-                placeholder="Songs, artists, playlists…"
+                placeholder="What do you want to listen to?"
                 value={query}
                 onChangeText={setQuery}
                 onClear={() => setQuery('')}
@@ -826,7 +826,7 @@ export function SearchScreen() {
                 </Text>
               </Pressable>
             ))}
-            <Text style={[type.micro, {marginTop: 22, marginBottom: 12}]}>EXPLORE MUSIC</Text>
+            <Text style={[type.micro, {marginTop: 22, marginBottom: 12}]}>Browse genres</Text>
             <View style={{flexDirection:'row', flexWrap:'wrap', gap:8}}>
               {['Pop','Hip hop','R&B','Dance','Rock','Country','Indie','Chill'].map(genre => <Pressable key={genre} accessibilityRole="button" onPress={() => {setQuery(genre + ' music'); Keyboard.dismiss();}} style={{width:'48%', padding:18, borderRadius:15, backgroundColor:colors.surface}}><Text style={[type.body,{fontWeight:'700'}]}>{genre}</Text></Pressable>)}
             </View>
@@ -849,14 +849,15 @@ export function SearchScreen() {
                 comeca onde sempre comecou -- e por isso que isto pode viver
                 no sitio mais caro do ecra sem custar nada nos dias em que
                 nao ha ninguem online. */}
-            <View style={{ marginHorizontal: spacing.lg, marginTop: 12, marginBottom: 20, padding: 18, borderRadius: 22, backgroundColor: colors.surface, gap: 12 }}>
-              <Text style={[type.micro, {color: corDoTema, letterSpacing: 2}]}>MIDNIGHT • FOR YOU</Text>
-              <Text style={{fontSize: 27, fontWeight: '800', color: colors.text, letterSpacing: -0.8}}>Your music, your mood.</Text>
-              <Text style={type.caption}>Rediscover your favourites or find something new.</Text>
-              <View style={{flexDirection: 'row', gap: 10, flexWrap: 'wrap'}}>
-                <PillButton label="Daily mix" onPress={() => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } })} />
-                <PillButton label="Your listening" variant="ghost" onPress={() => navigation.navigate('ListeningStats')} />
-              </View>
+            <View style={styles.homeActions}>
+              <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Prateleira', { titulo: 'Daily mix', fonte: { tipo: 'doDia' } })} style={styles.homeAction}>
+                <Ionicons name="musical-notes-outline" size={18} color={colors.text} />
+                <Text style={styles.homeActionLabel}>Made for you</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => navigation.navigate('ListeningStats')} style={styles.homeAction}>
+                <Ionicons name="stats-chart-outline" size={18} color={colors.text} />
+                <Text style={styles.homeActionLabel}>Listening history</Text>
+              </Pressable>
             </View>
             {/* A grelha de atalhos, a cabeca da pagina.
                 ------------------------------------------------------------
@@ -1115,6 +1116,9 @@ function LinhaDoResultado({ capa, titulo, legenda, redonda, onPress }: {
 }
 
 const styles = StyleSheet.create({
+  homeActions: { flexDirection: 'row', gap: 8, paddingHorizontal: spacing.xl, marginBottom: spacing.lg },
+  homeAction: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.surface, borderRadius: 8, paddingHorizontal: 8 },
+  homeActionLabel: { color: colors.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
   destaque: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.xl, marginBottom: spacing.lg,
     padding: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
@@ -1230,9 +1234,9 @@ const styles = StyleSheet.create({
   // 22 pt (3/10, auditoria 1.2): a hierarquia saltava do título de 32 para
   // 16, e as prateleiras liam-se como listas.
   sectionTitle: {
-    fontSize: 22,
+    fontSize: 23,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.5,
     color: colors.text,
   },
   horizontalScroll: {
@@ -1246,8 +1250,7 @@ const styles = StyleSheet.create({
   cardArt: {
     width: 120,
     height: 120,
-    borderRadius: radii.md,
-    borderCurve: 'continuous',
+    borderRadius: 6,
     backgroundColor: colors.surface,
   },
   artFallback: {
@@ -1255,13 +1258,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cardTitle: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
     color: colors.text,
     marginTop: 4,
   },
   cardArtist: {
-    fontSize: 11,
+    fontSize: 12,
     color: colors.textSecondary,
   },
   sectionNota: { fontSize: 12, color: colors.textTertiary, marginTop: 2 },
