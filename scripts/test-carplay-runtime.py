@@ -13,6 +13,7 @@ class Demo {
 '''
 patched=runtime.patch_expo(source)
 assert "factory.recreateRootView" in patched
+assert "provider.reactNativeFactory as? ExpoReactNativeFactory" in patched
 assert "prepared.removeFromSuperview()" in patched
 assert runtime.patch_expo(patched)==patched
 app='''class AppDelegate: ExpoAppDelegate {

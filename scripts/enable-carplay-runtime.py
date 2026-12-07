@@ -53,7 +53,7 @@ public enum DuotoneCarPlayRuntime {
   public static func startIfNeeded() {
     guard rootView == nil,
           let provider = UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider,
-          let factory = provider.reactNativeFactory else { return }
+          let factory = provider.reactNativeFactory as? ExpoReactNativeFactory else { return }
     // The phone scene owns the root when it already exists.
     if let view = provider.window?.rootViewController?.view {
       rootView = view
