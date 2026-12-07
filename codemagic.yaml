@@ -1,6 +1,6 @@
 workflows:
-  carplay-v18-studio:
-    name: Duotone V18 Studio
+  carplay-v19-stability:
+    name: Duotone V19 Stability Audit
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -81,6 +81,11 @@ workflows:
           npm run typecheck > build-diagnostics/typescript.txt 2>&1 || status=$?
           cat build-diagnostics/typescript.txt
           exit "$status"
+      - name: CarPlay regression checks
+        script: |
+          set -e
+          node --experimental-strip-types scripts/test-carplay-browse.mjs
+          python3 scripts/test-carplay-runtime.py
       - name: Generate iOS project
         script: npx expo prebuild --platform ios --clean --no-install
       - name: Register CarPlay scene
@@ -100,7 +105,7 @@ workflows:
           test -n "$app"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -Fx com.tyrobertson1
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist" | grep -Fx 7.10.0
-          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 8
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist" | grep -Fx 9
           /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$app/Info.plist" | grep -w audio
           python3 - "$app" <<'VERIFY_OTA'
           import pathlib, plistlib, sys
@@ -130,16 +135,16 @@ workflows:
           mkdir -p ios/wax-output/Payload
           ditto "$app" "ios/wax-output/Payload/$(basename "$app")"
           cd ios/wax-output
-          ditto -c -k --keepParent Payload Duotone-V18-Studio.ipa
+          ditto -c -k --keepParent Payload Duotone-V19-Stability.ipa
       - name: Package IPA for iPhone Files download
         script: |
           set -euo pipefail
           mkdir -p build-diagnostics
-          cp ios/wax-output/Duotone-V18-Studio.ipa build-diagnostics/Duotone-V18-Studio.ipa
+          cp ios/wax-output/Duotone-V19-Stability.ipa build-diagnostics/Duotone-V19-Stability.ipa
           cd build-diagnostics
-          zip -0 Duotone-V18-Studio-iPhone.zip Duotone-V18-Studio.ipa
-          unzip -t Duotone-V18-Studio-iPhone.zip
+          zip -0 Duotone-V19-Stability-iPhone.zip Duotone-V19-Stability.ipa
+          unzip -t Duotone-V19-Stability-iPhone.zip
     artifacts:
-      - build-diagnostics/Duotone-V18-Studio-iPhone.zip
+      - build-diagnostics/Duotone-V19-Stability-iPhone.zip
       - build-diagnostics/typescript.txt
-      - ios/wax-output/Duotone-V18-Studio.ipa
+      - ios/wax-output/Duotone-V19-Stability.ipa

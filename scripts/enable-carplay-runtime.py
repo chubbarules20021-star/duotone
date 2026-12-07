@@ -31,6 +31,7 @@ def patch_expo(source):
         raise ValueError("Unexpected Expo startup indentation")
     replacement = """if let prepared = DuotoneCarPlayRuntime.rootView {
       let controller = UIViewController()
+      prepared.removeFromSuperview()
       controller.view = prepared
       window.rootViewController = controller
       window.makeKeyAndVisible()
@@ -44,6 +45,7 @@ def patch_expo(source):
         raise ValueError("Unexpected Expo scene conditional")
     helper = """
 // V17 CarPlay: one shared surface, including a CarPlay-only cold launch.
+@available(iOSApplicationExtension, unavailable)
 @MainActor
 public enum DuotoneCarPlayRuntime {
   static var rootView: UIView?
@@ -57,7 +59,7 @@ public enum DuotoneCarPlayRuntime {
       rootView = view
       return
     }
-    rootView = factory.rootViewFactory.view(withModuleName: "main", initialProperties: nil, launchOptions: nil)
+    rootView = factory.recreateRootView(withBundleURL: nil, moduleName: provider.reactNativeFactoryModuleName, initialProps: nil, launchOptions: nil)
     NSLog("[DuotoneCarPlay] Shared React root created without phone scene")
   }
 }

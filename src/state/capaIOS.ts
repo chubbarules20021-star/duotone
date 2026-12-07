@@ -28,9 +28,11 @@ export function loadCapaIOS(): Promise<void> {
     const started = revision;
     loading = Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(LEGACY_KEY), AsyncStorage.getItem('pref:studio-v18:art')]).then(async ([value, legacy, studio]) => {
       if (started !== revision) return;
-      const style = studio ? interpretarEstiloDaCapa(value, legacy) : 'simple';
+      const style = studio && value ? interpretarEstiloDaCapa(value, legacy) : 'simple';
       if (!studio) {
         if (value) await AsyncStorage.setItem('pref:studio-v18:previous-art', value);
+        if (started !== revision) return;
+        await AsyncStorage.setItem(KEY, style);
         await AsyncStorage.setItem('pref:studio-v18:art', '1');
       }
       if (started !== revision) return;

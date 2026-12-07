@@ -31,32 +31,33 @@ private final class CarPlayRequests {
     bridgeReady?()
   }
 
-  func request(_ action: String, value: String = "", timeout: TimeInterval = 12, reply: @escaping ([[String: String]]) -> Void) {
+  func request(_ action: String, value: String = "", timeout: TimeInterval = 12, limit: Int = 100, reply: @escaping ([[String: String]]) -> Void) {
     let id = UUID().uuidString
     pending[id] = reply
     // Only a finite, user-initiated operation gets additional time; never
     // start silent audio or an indefinite task just to keep the app alive.
     if value != "shelf" && action != "search-history" {
       let task = UIApplication.shared.beginBackgroundTask(withName: "Duotone CarPlay request") { [weak self] in
-        DispatchQueue.main.async { self?.finish(id, rows: []) }
+        DispatchQueue.main.async { self?.finish(id, rows: [], cancelled: true) }
       }
       if task != .invalid { backgroundTasks[id] = task }
     }
-    let payload: [String: Any] = ["id": id, "action": action, "value": value]
+    let payload: [String: Any] = ["id": id, "action": action, "value": value, "limit": limit]
     if let emit = emit { emit(payload) }
     else {
       queued[id] = payload
       NotificationCenter.default.post(name: Notification.Name("DuotoneCarPlayStartRuntime"), object: nil)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
-      self?.finish(id, rows: [])
+      self?.finish(id, rows: [], cancelled: true)
     }
   }
 
-  func finish(_ id: String, rows: [[String: String]]) {
+  func finish(_ id: String, rows: [[String: String]], cancelled: Bool = false) {
     queued.removeValue(forKey: id)
-    let callback = pending.removeValue(forKey: id)
-    callback?(rows)
+    guard let callback = pending.removeValue(forKey: id) else { return }
+    if cancelled { emit?(["id": id, "action": "cancel", "value": ""]) }
+    callback(rows)
     if let task = backgroundTasks.removeValue(forKey: id) {
       UIApplication.shared.endBackgroundTask(task)
     }
@@ -64,7 +65,7 @@ private final class CarPlayRequests {
 
   func cancelAll() {
     let ids = Array(pending.keys)
-    ids.forEach { finish($0, rows: []) }
+    ids.forEach { finish($0, rows: [], cancelled: true) }
   }
 }
 
@@ -144,14 +145,16 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
 
   // Coalesce identical artwork requests and cap simultaneous downloads globally.
   private func loadArtwork(_ value: String?, completion: @escaping (UIImage) -> Void) {
-    let candidates = Array((value ?? "").split(separator: "|").map(String.init).prefix(3))
+    let all = (value ?? "").split(separator: "|").map(String.init)
+    let candidates = all.count > 3 ? Array(all.prefix(2)) + Array(all.suffix(1)) : all
     guard !candidates.isEmpty else { return }
-    let key = candidates.joined(separator: "|")
+    let key = connection.uuidString + "|" + candidates.joined(separator: "|")
     let callback: (UIImage?) -> Void = { if let image = $0 { completion(image) } }
     if artworkPending[key] != nil {
       artworkPending[key]?.append(callback)
       return
     }
+    if let url = URL(string: candidates[0]), let cached = artworkCache.object(forKey: url as NSURL) { completion(cached); return }
     guard artworkJobs.count < 36 else { return }
     artworkPending[key] = [callback]
     let session = connection
@@ -368,7 +371,8 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   private func refreshHome() {
-    guard homeTemplate != nil, !homeLoading, CarPlayRequests.shared.emit != nil else { return }
+    guard homeTemplate != nil, !homeLoading, CarPlayRequests.shared.emit != nil,
+          !(controller?.topTemplate is CPSearchTemplate) else { return }
     homeLoading = true
     let generation = UUID()
     homeGeneration = generation
@@ -426,6 +430,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       feature("Heavy Rotation", "Your most played songs", symbol: "chart.bar.fill", color: .systemTeal) { [weak self] in self?.open("heavy", title: "Heavy Rotation") },
       feature("Liked Songs", "Your favourites", symbol: "heart.fill", color: .systemPink) { [weak self] in self?.open("liked", title: "Liked Songs") }
     ]
+    let refreshHomeItem = menu("Refresh Home", "Reload your music", symbol: "arrow.clockwise") { [weak self] in self?.refreshHome() }
     let libraryItems = [
       feature("Liked Songs", "Your favourites", symbol: "heart.fill", color: .systemPink) { [weak self] in self?.open("liked", title: "Liked Songs") },
       feature("Playlists", "Your collections", symbol: "square.stack", color: .systemIndigo) { [weak self] in self?.open("playlists", title: "Playlists") },
@@ -435,7 +440,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     ]
     let home = CPListTemplate(title: "Home", sections: [CPListSection(items: homeItems)])
     homeTemplate = home
-    homeSections = [CPListSection(items: homeItems, header: "Browse", sectionIndexTitle: nil)]
+    homeSections = [CPListSection(items: homeItems + [refreshHomeItem], header: "Browse", sectionIndexTitle: nil)]
     if #available(iOS 26.0, *), !supportsFeaturedHeader, CPTabBarTemplate.maximumTabCount >= 3,
        CPListTemplate.maximumHeaderGridButtonCount >= 2 {
       let specs: [(String, String, UIColor, String, String)] = [
@@ -453,7 +458,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       }
       // History, rotation and any shortcuts that don't fit in the grid remain visible.
       let quickItems = CPListTemplate.maximumHeaderGridButtonCount >= 4 ? [homeItems[0], homeItems[1], homeItems[3]] : homeItems
-      homeSections = [CPListSection(items: quickItems, header: "Quick access", sectionIndexTitle: nil)]
+      homeSections = [CPListSection(items: quickItems + [refreshHomeItem], header: "Quick access", sectionIndexTitle: nil)]
       home.updateSections(homeSections)
     }
     home.tabTitle = "Home"
@@ -472,7 +477,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       tabs.delegate = self
       interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
     } else {
-      homeSections = [CPListSection(items: homeItems + [search]), CPListSection(items: libraryItems)]
+      homeSections = [CPListSection(items: [search] + homeItems + [refreshHomeItem]), CPListSection(items: libraryItems)]
       home.updateSections(homeSections)
       interfaceController.setRootTemplate(home, animated: false, completion: nil)
     }
@@ -555,6 +560,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       renderHome()
     } else if selectedTemplate === searchPageTemplate {
       updateSearchAvailability()
+      refreshSearchPage()
     }
   }
 
@@ -734,49 +740,55 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
       guard let self = self, self.connection == currentConnection else { return }
       self.navigationBusy = false
       guard success, let loading = loading else { return }
-      CarPlayRequests.shared.request(action, value: value, timeout: 15) { [weak self, weak loading] rows in
+      self.loadList(action, title: title, value: value, artwork: artwork, into: loading)
+    }
+  }
+
+  private func loadList(_ action: String, title: String, value: String, artwork: String?, into loading: CPListTemplate) {
+    let currentConnection = connection
+    let pending = CPListItem(text: "Loading…", detailText: nil)
+    pending.isEnabled = false
+    loading.updateSections([CPListSection(items: [pending])])
+    let limit = max(1, min(100, CPListTemplate.maximumItemCount))
+    CarPlayRequests.shared.request(action, value: value, timeout: 16, limit: limit) { [weak self, weak loading] rows in
       guard let self = self, self.connection == currentConnection, let loading = loading,
             self.controller?.templates.contains(where: { $0 === loading }) == true else { return }
-      var items = rows.prefix(max(1, CPListTemplate.maximumItemCount - 1)).enumerated().map { index, row in
-        let item = self.menu(row["title"] ?? "Untitled", row["detail"]) { [weak self] in
-          guard let self = self, let token = row["token"] else { return }
-          if action == "playlists" {
+      var items = rows.prefix(limit).enumerated().map { index, row in
+        let kind = row["kind"] ?? ""
+        let item = self.menu(row["title"] ?? "Untitled", row["detail"], symbol: kind == "page" ? "arrow.left.arrow.right" : "music.note") { [weak self, weak loading] in
+          guard let self = self, self.connection == currentConnection, let token = row["token"] else { return }
+          if kind == "page", let loading = loading {
+            self.loadList("page", title: title, value: token, artwork: artwork, into: loading)
+          } else if kind == "playlist" || action == "playlists" {
             self.open("playlist", title: row["title"] ?? "Playlist", value: token, artwork: row["artwork"])
-          } else if action == "artists" || action == "albums" {
+          } else if kind == "group" || action == "artists" || action == "albums" {
             self.open("group", title: row["title"] ?? "Music", value: token, artwork: row["artwork"])
           } else { self.play(token) }
         }
-        if index < 12 { self.attachArtwork(row["artwork"], to: item) }
+        if index < 12 && kind != "page" { self.attachArtwork(row["artwork"], to: item) }
         return item
       }
       if items.isEmpty {
-        let empty = CPListItem(text: "No music available", detailText: "Music service not ready or no results. Retry from Home.")
-        empty.isEnabled = false
-        items = [empty]
+        items = [self.menu("Try again", "No results or music service unavailable", symbol: "arrow.clockwise") { [weak self, weak loading] in
+          guard let self = self, let loading = loading, self.connection == currentConnection else { return }
+          self.loadList(action, title: title, value: value, artwork: artwork, into: loading)
+        }]
       }
-      var sections = [CPListSection(items: items)]
-      if action == "playlists",
-         CPListTemplate.maximumSectionCount >= 2,
-         let shelf = self.coverShelf(rows, title: action == "playlists" ? "Playlist Covers" : (action == "albums" ? "Album Covers" : "Artist Collection"), action: action) {
-        sections.insert(CPListSection(items: [shelf]), at: 0)
-      }
-      loading.updateSections(self.boundedSections(sections))
+      loading.updateSections([CPListSection(items: items)])
       if #available(iOS 26.4, *), ["playlist", "group", "daily", "liked"].contains(action),
-         let token = rows.first?["token"] {
+         let first = rows.first(where: { $0["kind"] != "page" }), let token = first["token"] {
         let playButton = CPButton(image: UIImage(systemName: "play.fill") ?? UIImage()) { [weak self] _ in
           guard let self = self, self.connection == currentConnection else { return }
           self.play(token)
         }
         let fallback = self.tileImage(symbol: action == "liked" ? "heart.fill" : "music.note.list", color: .systemIndigo)
-        let subtitle = rows.count >= 100 ? "100+ tracks" : "\(rows.count) tracks"
-        let header = CPListTemplateDetailsHeader(thumbnail: CPThumbnailImage(image: fallback), title: title, subtitle: subtitle, actionButtons: [playButton])
+        let header = CPListTemplateDetailsHeader(thumbnail: CPThumbnailImage(image: fallback), title: title, subtitle: "Songs", actionButtons: [playButton])
         loading.listHeader = header
-        self.loadArtwork(artwork ?? rows.first?["artwork"]) { [weak self, weak header] image in
+        self.loadArtwork(artwork ?? first["artwork"]) { [weak self, weak header] image in
           guard self?.connection == currentConnection else { return }
           header?.thumbnail = CPThumbnailImage(image: image)
         }
-      }
-      }
+      } else if #available(iOS 26.4, *) { loading.listHeader = nil }
     }
   }
 
@@ -784,10 +796,13 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
     guard !playBusy else { return }
     playBusy = true
     let currentConnection = connection
-    CarPlayRequests.shared.request("play", value: token) { [weak self] rows in
+    CarPlayRequests.shared.request("play", value: token, timeout: 18) { [weak self] rows in
       guard let self = self, self.connection == currentConnection else { return }
       self.playBusy = false
-      guard !rows.isEmpty else { return }
+      guard !rows.isEmpty else {
+        NSLog("[DuotoneCarPlay] Playback selection failed or expired")
+        return
+      }
       self.showNowPlaying()
     }
   }
@@ -795,7 +810,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   public func searchTemplate(_ searchTemplate: CPSearchTemplate, updatedSearchText searchText: String, completionHandler: @escaping ([CPListItem]) -> Void) {
     // Acknowledge native input immediately; do not wait on network or JS.
     // The framework owns keyboard focus and may deliver callbacks during push.
-    guard controller != nil, activeSearchTemplate != nil else { completionHandler([]); return }
+    guard controller != nil, activeSearchTemplate === searchTemplate else { completionHandler([]); return }
     self.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     keyboardCallbacks += 1
     if keyboardCallbacks == 1 { NSLog("[DuotoneCarPlay] First keyboard text callback received") }
@@ -815,7 +830,7 @@ public final class DuotoneCarPlaySceneDelegate: UIResponder, CPTemplateApplicati
   }
 
   private func submitSearch(_ template: CPSearchTemplate, query: String) {
-    guard activeSearchTemplate != nil, controller?.topTemplate is CPSearchTemplate,
+    guard activeSearchTemplate === template, controller?.topTemplate === template,
           sessionConfiguration?.limitedUserInterfaces.contains(.keyboard) != true, !query.isEmpty else { return }
     open("search-full", title: "Search Results", value: query)
   }
